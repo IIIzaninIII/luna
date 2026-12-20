@@ -263,3 +263,24 @@ fastest) and used 13 MB of RAM against 79 MB.
 - **Result:** the hits were the same as r2 at 0.45, but the micro model costs 6.3 ms/s against r2's 7.9.
   The cascade saves at most about 1.4 ms/s. The default stays r2 alone. Details in
   `train\ei_luna_r2_micro\RESULTS.md`.
+
+## Vectorized resampler (2026-12-20)
+
+`src\resample.rs` took 3.6 ms per second of 48 kHz audio, almost half of what r2 costs (7.5 ms/s). Its
+filter is the same, but the dot product now runs over contiguous slices in 8 independent lanes, which the
+compiler turns into SIMD (plain SSE2, no `unsafe`). Benchmark of the filter alone, 80 ms blocks:
+
+| resampler | ms per second of 48 kHz audio | filter |
+|---|---|---|
+| before (one accumulator) | 3.56 | livekit's `_resample.py` (343 taps at 48 kHz, ~94–100 dB at 8.2–8.5 kHz) |
+| **now (8 lanes, SSE2)** | **0.53** | the same (outputs within 8e-7) |
+| 8 lanes with AVX2+FMA | 0.40 | the same; not used: needs `unsafe` and CPU detection |
+| `resampler` 0.4 crate (used by livekit's official Rust crate) | 0.21 | 128 taps; only 26–46 dB at 8.2–8.5 kHz, which folds into the model's band |
+
+- **Scores:** the four old T4 files upsampled to 48 kHz give the same detections at all 10 thresholds
+  with the old and the new exe. The per-frame difference is at most 3.7e-4, from rounding to int16 after
+  resampling. A new unit test checks the output against the one-accumulator loop at 48, 44.1 and 22.05 kHz.
+- **Live, A50 headset at 48 kHz, 5 min:** both exes listened at the same time, with r2 and default
+  settings. CPU went from **2.13% to 1.95% of one core**, about −8.5%. The working set stayed the same
+  (13.7 against 13.6 MB). The gain is smaller than the benchmark suggests (−1.8 ms/s instead of −3).
+  This is one 5-minute run.
