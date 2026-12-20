@@ -19,6 +19,8 @@ It runs on a custom Rust engine (`luna_engine`), which uses about 13 MB of RAM a
 | Confusables ("ei lua", "ei lona", "ei lula", "aluna"…) | **0/19** | 0 |
 | Held-out real recordings, never used in training | **98%** (126/129) | ≥ 95% |
 
+For comparison, sherpa-onnx's off-the-shelf keyword spotter (English, no training) catches at best 10/20 near the microphone and 0/20 with the TV on, with 0.12 false alarms per hour; see `train/sherpa_baseline/RESULTS.md`.
+
 Measured with a headset (Astro A50). A very quiet voice still fails. The full history of the models (v1,
 v2_tts, r1, r2 and micro) is in the `RESULTS.md` of each folder under `train/`.
 
@@ -28,7 +30,7 @@ v2_tts, r1, r2 and micro) is in the `RESULTS.md` of each folder under `train/`.
 |---|---|
 | `engine/` | Rust engine, with WASAPI capture and a 1-thread ONNX Runtime. Modes: microphone, WAV file and stdin/JSON protocol. It also has the micro → standard cascade and trigger mining. See `engine/REPORT.md`. |
 | `models/` | `ei_luna_r2.onnx`: the streaming model in use (7.4 MB). `ei_luna_r2_micro_audio.onnx`: micro model for the cascade, takes audio. `ei_luna_r2_micro.onnx`: the same micro model in livekit's format, takes log-mels. |
-| `train/` | `train_standard.py`: standard model, from the Parquet datasets. `train_micro.py`: distills the micro model from the standard one. `export_micro_audio.py`: exports the micro model with the log-mel built in. Evaluations and reports for each version. |
+| `train/` | `train_standard.py`: standard model, from the Parquet datasets. `train_micro.py`: distills the micro model from the standard one. `export_micro_audio.py`: exports the micro model with the log-mel built in. Evaluations and reports for each version. `compare_sherpa.py`: baseline against sherpa-onnx keyword spotting. |
 | `collect/` | `record.py`: guided recording, with an on-screen prompt every 4 s. `cut.py`: cuts the utterances and builds the training Parquet dataset. |
 | `tts/` | Synthetic pt-BR speech generation (Piper, Kokoro, XTTS-v2 and F5-TTS) and Parquet building. |
 | `verifier/` | Second-stage experiment: owner's voice (CAM++) and text check (Whisper). Not put into use. See `verifier/RESULTS.md`. |
