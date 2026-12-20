@@ -1,0 +1,13 @@
+luna-wakeword
+Copyright 2026 Zanin
+
+Licenciado sob a Apache License, Version 2.0 (ver LICENSE).
+
+Este projeto usa o livekit-wakeword (https://github.com/livekit/livekit-wakeword):
+Copyright 2025-2026 LiveKit, Inc. Os modelos em modelos/ foram construídos a partir dos
+codificadores pré-treinados livekit-wakeword-encoder-standard e livekit-wakeword-encoder-micro,
+distribuídos sob a Apache License, Version 2.0.
+
+Os modelos foram treinados em parte com fala sintética, incluindo vozes geradas pelo XTTS-v2
+(Coqui Public Model License, uso não comercial), e com gravações reais do autor (que não são
+distribuídas aqui).

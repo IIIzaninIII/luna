@@ -1,0 +1,64 @@
+ei_luna       16.38 h    9.3 ms/s  nota máx 0.834 (mls_pt_9_hours_11.wav t=1296.56 s)  padrão 0.5: 1 FA = 0.06 FA/h
+    FA/h por limiar: 0.3: 0.43  0.5: 0.06  0.7: 0.06  0.8: 0.06  0.9: 0.00  0.95: 0.00
+ei_luna_v2    16.38 h   11.1 ms/s  nota máx 0.914 (mls_pt_9_hours_11.wav t=1296.56 s)  padrão 0.5: 5 FA = 0.31 FA/h
+    FA/h por limiar: 0.3: 0.67  0.5: 0.31  0.7: 0.24  0.8: 0.06  0.9: 0.06  0.95: 0.00
+ei_luna_v2tts 16.38 h   13.4 ms/s  nota máx 0.673 (mls_pt_9_hours_03.wav t=915.76 s)  padrão 0.5: 5 FA = 0.31 FA/h
+    FA/h por limiar: 0.3: 1.04  0.5: 0.31  0.7: 0.00  0.8: 0.00  0.9: 0.00  0.95: 0.00
+
+### modelo v1
+
+== baixo (20 falas, ruído ambiente RMS 9.0)
+  livekit       0.3   0/20 FA 0 | 0.5*  0/20 FA 0 | 0.7   0/20 FA 0 | 0.8   0/20 FA 0 | 0.9   0/20 FA 0 | lat. -
+
+== confusas (20 falas, ruído ambiente RMS 21.1)
+  livekit       0.3  disparou em 3/20: ['ei lua', 'ei lona', 'ei lula']
+  livekit       0.5* disparou em 3/20: ['ei lua', 'ei lona', 'ei lula']
+  livekit       0.7  disparou em 3/20: ['ei lua', 'ei lona', 'ei lula']
+  livekit       0.8  disparou em 3/20: ['ei lua', 'ei lona', 'ei lula']
+  livekit       0.9  disparou em 0/20: []
+
+== perto (20 falas, ruído ambiente RMS 164.4)
+  livekit       0.3  18/20 FA 0 | 0.5* 15/20 FA 0 | 0.7  10/20 FA 0 | 0.8   6/20 FA 0 | 0.9   3/20 FA 0 | lat. mediana +260 ms (n=9)
+
+== tv (20 falas, ruído ambiente RMS 47.4)
+  livekit       0.3  17/20 FA 0 | 0.5* 11/20 FA 0 | 0.7   7/20 FA 0 | 0.8   3/20 FA 0 | 0.9   0/20 FA 0 | lat. mediana +120 ms (n=11)
+
+* = limiar usado no comparar.py. lat. = detecção − fim estimado da fala (aproximada).
+### modelo v2
+
+== baixo (20 falas, ruído ambiente RMS 9.0)
+  livekit       0.3   0/20 FA 0 | 0.5*  0/20 FA 0 | 0.7   0/20 FA 0 | 0.8   0/20 FA 0 | 0.9   0/20 FA 0 | lat. -
+
+== confusas (20 falas, ruído ambiente RMS 21.1)
+  livekit       0.3  disparou em 2/20: ['ei lua', 'ei lona']
+  livekit       0.5* disparou em 2/20: ['ei lua', 'ei lona']
+  livekit       0.7  disparou em 2/20: ['ei lua', 'ei lona']
+  livekit       0.8  disparou em 2/20: ['ei lua', 'ei lona']
+  livekit       0.9  disparou em 2/20: ['ei lua', 'ei lona']
+
+== perto (20 falas, ruído ambiente RMS 164.4)
+  livekit       0.3  18/20 FA 0 | 0.5* 17/20 FA 0 | 0.7  15/20 FA 0 | 0.8  12/20 FA 0 | 0.9   7/20 FA 0 | lat. mediana +280 ms (n=11)
+
+== tv (20 falas, ruído ambiente RMS 47.4)
+  livekit       0.3  18/20 FA 0 | 0.5* 18/20 FA 0 | 0.7  11/20 FA 0 | 0.8   6/20 FA 0 | 0.9   1/20 FA 0 | lat. mediana +140 ms (n=18)
+
+* = limiar usado no comparar.py. lat. = detecção − fim estimado da fala (aproximada).
+### modelo v2tts
+
+== baixo (20 falas, ruído ambiente RMS 9.0)
+  livekit       0.3   1/20 FA 0 | 0.5*  0/20 FA 0 | 0.7   0/20 FA 0 | 0.8   0/20 FA 0 | 0.9   0/20 FA 0 | lat. -
+
+== confusas (20 falas, ruído ambiente RMS 21.1)
+  livekit       0.3  disparou em 2/20: ['ei lua', 'ei lona']
+  livekit       0.5* disparou em 2/20: ['ei lua', 'ei lona']
+  livekit       0.7  disparou em 1/20: ['ei lua']
+  livekit       0.8  disparou em 1/20: ['ei lua']
+  livekit       0.9  disparou em 0/20: []
+
+== perto (20 falas, ruído ambiente RMS 164.4)
+  livekit       0.3  19/20 FA 0 | 0.5* 19/20 FA 0 | 0.7  17/20 FA 0 | 0.8  10/20 FA 0 | 0.9   2/20 FA 0 | lat. mediana +280 ms (n=12)
+
+== tv (20 falas, ruído ambiente RMS 47.4)
+  livekit       0.3  18/20 FA 0 | 0.5* 18/20 FA 0 | 0.7   9/20 FA 0 | 0.8   4/20 FA 0 | 0.9   0/20 FA 0 | lat. mediana +90 ms (n=18)
+
+* = limiar usado no comparar.py. lat. = detecção − fim estimado da fala (aproximada).

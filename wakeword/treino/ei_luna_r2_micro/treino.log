@@ -1,0 +1,33 @@
+professor:
+  <home>\.cache\livekit-wakeword\runs\ei_luna_r2\standard.pt
+  
+conjuntos:
+  <home>\.cache\livekit-wakeword\datasets\ei_luna_v2\natural
+  acionador/tts_local/saida
+  acionador/coleta/parquet_reais
+passos 5000
+  passo 1/5000 (17 s)
+  passo 469/5000 (77 s)
+  passo 950/5000 (137 s)
+  passo 1440/5000 (197 s)
+  passo 1924/5000 (257 s)
+  passo 2397/5000 (317 s)
+  passo 2866/5000 (377 s)
+  passo 3347/5000 (437 s)
+  passo 3832/5000 (497 s)
+  passo 4320/5000 (557 s)
+  passo 4815/5000 (618 s)
+  passo 5000/5000 (640 s)
+'Server disconnected without sending a response.' thrown while requesting GET https://huggingface.co/datasets/openslr/librispeech_asr/resolve/main/clean/train.100/0000.parquet
+calibração: nota 0,5 = 0.5 FA/h (logit 6.60, temperatura 4)
+<project>\livekit-wakeword\client\python\src\livekit\wakeword_train\micro.py:355: TracerWarning: Converting a tensor to a Python boolean might cause the trace to be incorrect. We can't record the data flow of Python values, so this value will be treated as a constant in the future. This means that the trace might not generalize to other inputs!
+  if Fq % self.s:
+<project>\livekit-wakeword\client\python\src\livekit\wakeword_train\micro.py:154: TracerWarning: Converting a tensor to a Python boolean might cause the trace to be incorrect. We can't record the data flow of Python values, so this value will be treated as a constant in the future. This means that the trace might not generalize to other inputs!
+  n = min(y.shape[-1], x2.shape[-1])
+<project>\livekit-wakeword\.venv\Lib\site-packages\torch\onnx\_internal\torchscript_exporter\jit_utils.py:308: UserWarning: Constant folding - Only steps=1 can be constant folded for opset >= 10 onnx::Slice op. Constant folding not applied. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\torch\csrc\jit\passes\onnx\constant_fold.cpp:180.)
+  _C._jit_pass_onnx_node_shape_type_inference(node, params_dict, opset_version)
+<project>\livekit-wakeword\.venv\Lib\site-packages\torch\onnx\_internal\torchscript_exporter\utils.py:712: UserWarning: Constant folding - Only steps=1 can be constant folded for opset >= 10 onnx::Slice op. Constant folding not applied. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\torch\csrc\jit\passes\onnx\constant_fold.cpp:180.)
+  _C._jit_pass_onnx_graph_shape_type_inference(
+<project>\livekit-wakeword\.venv\Lib\site-packages\torch\onnx\_internal\torchscript_exporter\utils.py:1185: UserWarning: Constant folding - Only steps=1 can be constant folded for opset >= 10 onnx::Slice op. Constant folding not applied. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\torch\csrc\jit\passes\onnx\constant_fold.cpp:180.)
+  _C._jit_pass_onnx_graph_shape_type_inference(
+modelo: <project>\acionador\modelos\ei_luna_r2_micro.onnx (821 kB, 698 s)

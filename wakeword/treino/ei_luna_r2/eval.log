@@ -1,0 +1,13 @@
+┌  livekit-wakeword eval · ei_luna_r2.onnx
+│
+│  Scoring the test set  32/1,296
+│  Scoring the test set  352/1,296
+│  Scoring the test set  672/1,296
+│  Scoring the test set  992/1,296
+│  Scoring the test set  1,296/1,296
+◇  500 wake words, 1.009 h of negatives
+│    score  0.732  recall at 0.5 false alarms / h
+│    at threshold 0.50: recall 0.712, 0.00 false alarms / h, confusables accepted 3.0%
+│
+└  ✔ Done
+   details: <home>\.cache\livekit-wakeword\runs\ei_luna\eval_ei_luna_r2

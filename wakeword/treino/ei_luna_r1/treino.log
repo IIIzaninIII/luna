@@ -1,0 +1,20 @@
+conjuntos:
+  <home>\.cache\livekit-wakeword\datasets\ei_luna_v2\natural
+  acionador/tts_local/saida
+  acionador/coleta/parquet_reais
+passos 10000, alvo 0.5 FA/h no limiar 0,5
+Generating train split: 0 examples [00:00, ? examples/s]Generating train split: 2877 examples [00:00, 39400.56 examples/s]
+  passo 1/10000 (23 s)
+  passo 999/10000 (83 s)
+  passo 2004/10000 (143 s)
+  passo 3042/10000 (203 s)
+  passo 4085/10000 (263 s)
+  passo 5165/10000 (323 s)
+  passo 6248/10000 (383 s)
+  passo 7336/10000 (443 s)
+  passo 8418/10000 (504 s)
+  passo 9502/10000 (564 s)
+  passo 10000/10000 (591 s)
+calibração: nota 0,5 = 0.5 FA/h (logit 5.60)
+modelo: <project>\acionador\modelos\ei_luna_r1.onnx (646 s)
+saida=0

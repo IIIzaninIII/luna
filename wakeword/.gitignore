@@ -1,0 +1,35 @@
+# Repositório público: nada de voz do usuário, dados derivados dela, credenciais ou modelos de terceiros.
+
+# áudio e dados de áudio (gravações, cortes, TTS, trechos minerados, amostras)
+*.wav
+*.flac
+*.mp3
+*.npy
+*.parquet
+coleta/gravacoes/
+coleta/cortes*/
+coleta/parquet*/
+mineracao/coleta/
+mineracao/disparos/
+tts_local/amostras/
+tts_local/saida*/
+
+# verificador: cadastro da voz, eventos das gravações e modelos baixados (sherpa-onnx, >100 MB)
+verificador/dados/
+verificador/modelos/
+
+# modelos: só o r2 (em uso) e o micro da cascata são publicados; as cópias nas pastas de treino ficam fora
+treino/*/*.onnx
+modelos/*
+!modelos/ei_luna_r2.onnx
+!modelos/ei_luna_r2_micro.onnx
+!modelos/ei_luna_r2_micro_audio.onnx
+
+# credenciais
+.env*
+
+# ambientes e compilação
+.venv/
+__pycache__/
+*.pyc
+motor_rs/target/
