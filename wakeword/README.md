@@ -1,75 +1,80 @@
 # luna-wakeword
 
-Acionador por voz **"ei luna"** em português, para um assistente local que fica ouvindo 24 horas no Windows.
-O modelo usa como base o [livekit-wakeword](https://github.com/livekit/livekit-wakeword) e foi treinado com
-três fontes:
-- vozes sintéticas;
-- TTS local em pt-BR;
-- gravações reais do autor.
+Voice trigger for **"ei luna"** ("hey Luna" in Brazilian Portuguese), for a local assistant that listens
+24 hours a day on Windows. The model is built on [livekit-wakeword](https://github.com/livekit/livekit-wakeword)
+and was trained on three sources:
+- synthetic voices;
+- local pt-BR TTS;
+- real recordings of the author.
 
-Ele roda num motor próprio em Rust (`motor_rs`), que gasta cerca de 13 MB de RAM e menos de 0,1% da CPU.
+It runs on a custom Rust engine (`luna_engine`), which uses about 13 MB of RAM and less than 0.1% of the CPU.
 
-## Resultados do modelo em uso (`modelos/ei_luna_r2.onnx`, limiar 0,45)
+## Results of the model in use (`models/ei_luna_r2.onnx`, threshold 0.45)
 
-| teste | resultado | meta |
+| test | result | goal |
 |---|---|---|
-| Alarmes falsos em 16,4 h de fala em português (MLS pt) | **0,06 por hora** | ≤ 0,1 |
-| "ei luna" perto do microfone | **20/20** | ≥ 19/20 |
-| "ei luna" com a TV ligada | **17/20** | ≥ 17/20 |
-| Confusáveis ("ei lua", "ei lona", "ei lula", "aluna"…) | **0/19** | 0 |
-| Gravações reais reservadas, nunca usadas no treino | **98%** (126/129) | ≥ 95% |
+| False alarms over 16.4 h of Portuguese speech (MLS pt) | **0.06 per hour** | ≤ 0.1 |
+| "ei luna" near the microphone | **20/20** | ≥ 19/20 |
+| "ei luna" with the TV on | **17/20** | ≥ 17/20 |
+| Confusables ("ei lua", "ei lona", "ei lula", "aluna"…) | **0/19** | 0 |
+| Held-out real recordings, never used in training | **98%** (126/129) | ≥ 95% |
 
-Medido com headset (Astro A50). Voz bem baixa ainda falha. O histórico completo dos modelos (v1, v2_tts, r1,
-r2 e micro) está nos `RESULTADO.md` de cada pasta em `treino/`.
+Measured with a headset (Astro A50). A very quiet voice still fails. The full history of the models (v1,
+v2_tts, r1, r2 and micro) is in the `RESULTS.md` of each folder under `train/`.
 
-## Estrutura
+## Layout
 
-| pasta | o que tem |
+| folder | contents |
 |---|---|
-| `motor_rs/` | Motor em Rust, com captura WASAPI e ONNX Runtime de 1 thread. Modos: microfone, arquivo WAV e protocolo stdin/JSON. Também traz a cascata micro → standard e a mineração de disparos. Ver `motor_rs/RELATORIO.md`. |
-| `modelos/` | `ei_luna_r2.onnx`: modelo de streaming em uso (7,4 MB). `ei_luna_r2_micro_audio.onnx`: micro para a cascata, recebe áudio. `ei_luna_r2_micro.onnx`: o mesmo micro no formato livekit, recebe log-mel. |
-| `treino/` | `treinar.py`: modelo standard, a partir dos conjuntos Parquet. `treinar_micro.py`: destila o micro do standard. `exportar_micro_audio.py`: exporta o micro com o log-mel embutido. Avaliações e relatórios de cada versão. |
-| `coleta/` | `gravar.py`: gravação guiada, com aviso na tela a cada 5 s. `cortar.py`: corta as falas e monta o conjunto Parquet de treino. |
-| `tts_local/` | Geração de falas sintéticas em pt-BR (Piper, Kokoro, XTTS-v2 e F5-TTS) e montagem do Parquet. |
-| `verificador/` | Experimento de segunda etapa: voz do dono (CAM++) e conferência do texto (Whisper). Não entrou em uso. Ver `verificador/RESULTADO.md`. |
-| `mineracao/` | `rotular.py`: marca como certo ou falso os disparos guardados pelo `motor_rs --minerar`. |
+| `engine/` | Rust engine, with WASAPI capture and a 1-thread ONNX Runtime. Modes: microphone, WAV file and stdin/JSON protocol. It also has the micro → standard cascade and trigger mining. See `engine/REPORT.md`. |
+| `models/` | `ei_luna_r2.onnx`: the streaming model in use (7.4 MB). `ei_luna_r2_micro_audio.onnx`: micro model for the cascade, takes audio. `ei_luna_r2_micro.onnx`: the same micro model in livekit's format, takes log-mels. |
+| `train/` | `train_standard.py`: standard model, from the Parquet datasets. `train_micro.py`: distills the micro model from the standard one. `export_micro_audio.py`: exports the micro model with the log-mel built in. Evaluations and reports for each version. |
+| `collect/` | `record.py`: guided recording, with an on-screen prompt every 4 s. `cut.py`: cuts the utterances and builds the training Parquet dataset. |
+| `tts/` | Synthetic pt-BR speech generation (Piper, Kokoro, XTTS-v2 and F5-TTS) and Parquet building. |
+| `verifier/` | Second-stage experiment: owner's voice (CAM++) and text check (Whisper). Not put into use. See `verifier/RESULTS.md`. |
+| `mining/` | `label.py`: labels the triggers saved by `luna_engine --mine` as correct or false. |
 
-## Uso rápido
+## Quick start
 
-Precisa do Rust (stable) e de uma `onnxruntime.dll` (o pacote `onnxruntime` do Python já traz uma).
+You need Rust (stable) and an `onnxruntime.dll` (the Python `onnxruntime` package ships one).
 
 ```powershell
-cd motor_rs
+cd engine
 cargo build --release
-.\target\release\motor_rs.exe --listar
-.\target\release\motor_rs.exe --microfone --modelo ..\modelos\ei_luna_r2.onnx --limiar 0.45 --ort C:\caminho\onnxruntime.dll
+.\target\release\luna_engine.exe --list
+.\target\release\luna_engine.exe --mic --threshold 0.45 --ort C:\path\to\onnxruntime.dll
 ```
 
-Os caminhos padrão em `motor_rs/src/main.rs` (`MODELO_PADRAO` e `ORT_VENV`) apontam para a máquina do autor.
-Passe `--modelo` e `--ort`, ou defina a variável `ORT_DYLIB_PATH`.
+By default the engine loads `models/ei_luna_r2.onnx` from next to the exe or from this repository. It looks
+for `onnxruntime.dll` in `--ort`, then `ORT_DYLIB_PATH`, then the exe folder, then a `livekit-wakeword`
+venv next to this repository.
 
-Outras opções:
-- `--wav arquivo.wav` analisa um arquivo offline;
-- `--micro ..\modelos\ei_luna_r2_micro_audio.onnx` liga a cascata (ver `treino/ei_luna_r2_micro/RESULTADO.md`);
-- `--ajuda` mostra todas.
+Other options:
+- `--wav file.wav` analyzes a file offline;
+- `--micro ..\models\ei_luna_r2_micro_audio.onnx` turns on the cascade (see `train/ei_luna_r2_micro/RESULTS.md`);
+- `--help` shows them all.
 
-## Treinar o seu
+## Training your own
 
-Os scripts de `treino/` repetem o `livekit-wakeword train` com conjuntos extras. Para usá-los:
-1. instale o livekit-wakeword 2.2 (`uv`);
-2. gere o conjunto sintético com `livekit-wakeword setup`;
-3. grave e corte as suas falas com `coleta/`.
+The scripts in `train/` repeat `livekit-wakeword train` with extra datasets. To use them:
+1. install livekit-wakeword 2.2 (`uv`);
+2. generate the synthetic dataset with `livekit-wakeword setup`;
+3. record and cut your own utterances with `collect/`.
 
-No Windows, passe os conjuntos Parquet por caminho **relativo**. Com caminho absoluto, o `load_clipsets` do
-livekit grava o cache por cima da pasta e apaga o Parquet.
+On Windows, pass the Parquet datasets by **relative** path. With an absolute path, livekit's `load_clipsets`
+writes its cache over the folder and deletes the Parquet.
 
-## Privacidade
+The scripts expect this repository to sit next to the engines' folders (`livekit-wakeword/`, and the earlier
+`treino/` runs and `fontes/` test recordings); those are not part of this repository. Spoken phrases,
+recording session ids (`perto`, `baixo`, `tv_alta`, …) and those external file names stay in Portuguese.
 
-Nenhum áudio vai para o repositório: nem gravações, nem cortes, nem cadastro de voz, nem trechos minerados.
-Os modelos guardam só os pesos treinados.
+## Privacy
 
-## Licença
+No audio goes into this repository: no recordings, no clips, no voice enrollment, no mined clips.
+The models only hold the trained weights.
 
-Apache 2.0 (ver `LICENSE` e `NOTICE`). Os codificadores pré-treinados vêm do livekit-wakeword, também
-Apache 2.0. Parte das falas sintéticas do treino veio do XTTS-v2, cuja licença (Coqui Public Model License)
-só permite uso não comercial. Leve isso em conta antes de usar os modelos comercialmente.
+## License
+
+Apache 2.0 (see `LICENSE` and `NOTICE`). The pre-trained encoders come from livekit-wakeword, also
+Apache 2.0. Part of the synthetic training speech came from XTTS-v2, whose license (Coqui Public Model
+License) only allows non-commercial use. Keep that in mind before using the models commercially.

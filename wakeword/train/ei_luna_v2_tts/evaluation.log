@@ -1,0 +1,6 @@
+v1_test (LiveKit bench)            v1      score 0.756  @0.5: recall 0.838  FA/h 1.98  confusables accepted 5.2%
+v1_test (LiveKit bench)            v2      score 0.760  @0.5: recall 0.894  FA/h 5.95  confusables accepted 9.8%
+v1_test (LiveKit bench)            v2_tts  score 0.778  @0.5: recall 0.850  FA/h 4.96  confusables accepted 8.4%
+tts_output_test (10 new voices)    v1      score 0.000  @0.5: recall 0.920  FA/h nan  confusables accepted 3.4%
+tts_output_test (10 new voices)    v2      score 0.000  @0.5: recall 0.938  FA/h nan  confusables accepted 4.0%
+tts_output_test (10 new voices)    v2_tts  score 0.000  @0.5: recall 0.996  FA/h nan  confusables accepted 0.3%

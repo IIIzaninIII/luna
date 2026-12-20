@@ -1,35 +1,36 @@
-# Repositório público: nada de voz do usuário, dados derivados dela, credenciais ou modelos de terceiros.
-
-# áudio e dados de áudio (gravações, cortes, TTS, trechos minerados, amostras)
+# Audio and data derived from the owner's voice never go into this repository.
 *.wav
 *.flac
 *.mp3
 *.npy
 *.parquet
-coleta/gravacoes/
-coleta/cortes*/
-coleta/parquet*/
-mineracao/coleta/
-mineracao/disparos/
-tts_local/amostras/
-tts_local/saida*/
 
-# verificador: cadastro da voz, eventos das gravações e modelos baixados (sherpa-onnx, >100 MB)
-verificador/dados/
-verificador/modelos/
+# Recordings, clips and Parquet built from them
+collect/recordings/
+collect/clips*/
+collect/parquet*/
+# Mining captures (phase C)
+mining/captures/
+mining/firings/
+# Local TTS output (generated speech and listening samples)
+tts/samples/
+tts/output*/
+# Verifier: events/enrollment built from the owner's voice, and third-party models
+verifier/data/
+verifier/models/
 
-# modelos: só o r2 (em uso) e o micro da cascata são publicados; as cópias nas pastas de treino ficam fora
-treino/*/*.onnx
-modelos/*
-!modelos/ei_luna_r2.onnx
-!modelos/ei_luna_r2_micro.onnx
-!modelos/ei_luna_r2_micro_audio.onnx
+# Training run folders: checkpoints/exports stay local
+train/*/*.onnx
 
-# credenciais
+# Models: only the published ones
+models/*
+!models/ei_luna_r2.onnx
+!models/ei_luna_r2_micro.onnx
+!models/ei_luna_r2_micro_audio.onnx
+
+# Credentials, environments, build output
 .env*
-
-# ambientes e compilação
 .venv/
 __pycache__/
 *.pyc
-motor_rs/target/
+engine/target/
