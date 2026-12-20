@@ -1,0 +1,22 @@
+[package]
+name = "motor_rs"
+version = "0.1.0"
+edition = "2024"
+description = "Runtime 24/7 do acionador \"ei luna\" (livekit-wakeword em streaming, ONNX Runtime dinâmico)"
+
+[dependencies]
+cpal = "0.18"
+# sem download-binaries: carrega o onnxruntime.dll que já existe (load-dynamic)
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

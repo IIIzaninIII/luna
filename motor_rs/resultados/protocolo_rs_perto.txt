@@ -1,0 +1,26 @@
+{"pronto": true}
+{"det": true, "pos": 104960, "nota": 0.83}
+{"status": true, "ms_por_s": 8.28}
+{"det": true, "pos": 181760, "nota": 0.74}
+{"det": true, "pos": 258560, "nota": 0.79}
+{"status": true, "ms_por_s": 8.81}
+{"det": true, "pos": 339200, "nota": 0.61}
+{"det": true, "pos": 424960, "nota": 0.72}
+{"status": true, "ms_por_s": 8.72}
+{"det": true, "pos": 578560, "nota": 0.7}
+{"status": true, "ms_por_s": 8.52}
+{"det": true, "pos": 660480, "nota": 0.53}
+{"det": true, "pos": 738560, "nota": 0.58}
+{"status": true, "ms_por_s": 8.35}
+{"det": true, "pos": 817920, "nota": 0.51}
+{"det": true, "pos": 901120, "nota": 0.67}
+{"status": true, "ms_por_s": 8.24}
+{"det": true, "pos": 981760, "nota": 0.73}
+{"det": true, "pos": 1061120, "nota": 0.78}
+{"status": true, "ms_por_s": 8.26}
+{"det": true, "pos": 1221120, "nota": 0.65}
+{"status": true, "ms_por_s": 8.28}
+{"status": true, "ms_por_s": 8.38}
+{"det": true, "pos": 1541120, "nota": 0.87}
+{"status": true, "ms_por_s": 8.33}
+{"det": true, "pos": 1619200, "nota": 0.87}
