@@ -1,5 +1,7 @@
 # luna-wakeword
 
+[![CI](https://github.com/IIIzaninIII/luna-wakeword/actions/workflows/ci.yml/badge.svg)](https://github.com/IIIzaninIII/luna-wakeword/actions/workflows/ci.yml)
+
 Voice trigger for **"ei luna"** ("hey Luna" in Brazilian Portuguese), for a local assistant that listens
 24 hours a day on Windows. The model is built on [livekit-wakeword](https://github.com/livekit/livekit-wakeword)
 and was trained on three sources:
@@ -38,7 +40,11 @@ v2_tts, r1, r2 and micro) is in the `RESULTS.md` of each folder under `train/`.
 
 ## Quick start
 
-You need Rust (stable) and an `onnxruntime.dll` (the Python `onnxruntime` package ships one).
+**Ready to run:** download the zip from the [releases page](https://github.com/IIIzaninIII/luna-wakeword/releases),
+unzip it and run `luna_engine.exe --list`, then `luna_engine.exe --mic`. It already has `onnxruntime.dll`
+and the models next to the exe.
+
+**From source:** you need Rust (stable) and an `onnxruntime.dll` (the Python `onnxruntime` package ships one).
 
 ```powershell
 cd engine
