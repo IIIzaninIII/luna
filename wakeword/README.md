@@ -62,6 +62,36 @@ Other options:
 - `--micro ..\models\ei_luna_r2_micro_audio.onnx` turns on the cascade (see `train/ei_luna_r2_micro/RESULTS.md`);
 - `--help` shows them all.
 
+## How `luna_engine` relates to livekit-wakeword
+
+`luna_engine` runs the same computation as livekit-wakeword's Python runtime, so it gives the same scores.
+Only the part around the model was rewritten in Rust:
+
+| part | livekit-wakeword (Python) | `luna_engine` (Rust) |
+|---|---|---|
+| The math (mel spectrogram, embedding, classifier) | ONNX Runtime | the same ONNX Runtime: it loads the same `onnxruntime.dll` |
+| The model | a `.onnx` file | the same file: `ei_luna_r2.onnx` was trained and exported with livekit-wakeword |
+| The streaming loop (`_Stream` in `model.py`) | Python | ported to Rust: 1280-sample (80 ms) blocks, `int16 / 32768`, state fed back through `<name>_out`, starts from zeros warmed up with 2 s of silence |
+| Trigger rule | threshold + 2 s minimum interval | the same |
+| Around it | none | microphone capture (WASAPI) and 48→16 kHz resampling, reconnection when the microphone drops, low priority and EcoQoS, the micro → standard cascade, trigger mining (`--mine`), the stdin/JSON protocol |
+
+Measured on the four old T4 recordings, the per-frame difference from livekit in Python is at most 2.9e-8,
+and the detections are identical at 10 thresholds from 0.1 to 0.95 (`engine/REPORT.md`). From the microphone at 48 kHz,
+the engine converts the resampled audio to int16, and Python keeps it as float. That gives a per-frame difference of up to 0.02,
+with the same detections.
+
+What changes is the cost of listening all day, because there is no Python interpreter and none of its
+libraries (same audio fed in real time for 60 s, same model):
+
+| | working set | private memory | CPU (% of one core) | threads |
+|---|---|---|---|---|
+| livekit-wakeword in Python (economical ONNX settings) | 79.7 MB | 536 MB | 2.97% | 20 |
+| `luna_engine --protocol` | 12.6 MB | 27.2 MB | 0.57% | 3 |
+
+So livekit-wakeword is the tool used to **train and evaluate** models, and `luna_engine` is what **runs**
+them. Other livekit-wakeword `.onnx` models run with `--model` too, as long as livekit keeps the same model
+format; a new format would need the engine updated.
+
 ## Training your own
 
 The scripts in `train/` repeat `livekit-wakeword train` with extra datasets. To use them:
