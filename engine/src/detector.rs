@@ -202,11 +202,18 @@ impl Cascade {
     }
 
     /// Puts the micro model in front of the standard model (phase F).
-    pub fn with_light(mut self, light: Box<dyn Detector>, suspect_threshold: f32) -> Self {
+    pub fn with_light(self, light: Box<dyn Detector>, suspect_threshold: f32) -> Self {
+        self.with_light_window(light, suspect_threshold, 2 * RATE, 2 * RATE)
+    }
+
+    /// Same, with the history replayed on waking and the time the standard model stays awake after
+    /// the last suspicion given in samples (the VAD cascade uses 1 s and 300 ms, as measured in
+    /// vad_bench T5).
+    pub fn with_light_window(mut self, light: Box<dyn Detector>, suspect_threshold: f32, history: usize, window: usize) -> Self {
         self.light = Some(light);
         self.suspect_threshold = suspect_threshold;
-        self.max_history = 2 * RATE;
-        self.window = 2 * RATE;
+        self.max_history = history;
+        self.window = window;
         self.history = Vec::with_capacity(self.max_history + FRAME);
         self
     }
@@ -228,10 +235,14 @@ impl Detector for Cascade {
             return Ok(0.0);
         }
         let score = if self.remaining == 0 {
-            // waking up: recent context (includes the current audio)
+            // waking up: recent context (includes the current audio), cut so that it starts on the
+            // 80 ms frame grid of the whole stream; otherwise the model sees frames shifted from the
+            // ones it would have seen awake, and its scores change
             self.standard.reset();
             self.wakes += 1;
-            self.standard.feed(&self.history)?
+            let len = self.history.len();
+            let skip = (len as u64 + FRAME as u64 - self.total % FRAME as u64) as usize % FRAME;
+            self.standard.feed(&self.history[skip.min(len)..])?
         } else {
             self.standard.feed(audio)?
         };

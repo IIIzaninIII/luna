@@ -67,6 +67,18 @@ pub fn now() -> String {
     }
 }
 
+/// Local time "YYYYMMDD_HHMMSS_mmm", for file names.
+pub fn stamp() -> String {
+    unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        format!(
+            "{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+        )
+    }
+}
+
 /// Gives back to Windows the working-set pages that are not in use (those from loading the
 /// model); the ones inference uses come back on their own.
 pub fn trim_memory() {

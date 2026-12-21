@@ -10,6 +10,8 @@
 //!          --no-eco (no lower priority, no EcoQoS, no memory trimming)  --verbose
 //!          --mine DIR [--collect 0.3]  (phase C: saves audio and score of every near trigger; see mining.rs)
 //!          --micro X_micro_audio.onnx [--suspect 0.1]  (phase F: always-on micro → standard cascade)
+//!          --comando  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: the luna-vad crate)
+//!          --cascata  (Silero always on; the wake-word model only runs while there is speech)
 
 mod capture;
 mod detector;
@@ -26,6 +28,8 @@ use std::time::{Duration, Instant};
 use ort::session::Session;
 
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
+/// Silero VAD + Smart Turn and the command state machine live in the luna-vad repository.
+use luna_vad as turno;
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
 /// and loud TV (see train/ei_luna_r2/RESULTS.md).
@@ -38,6 +42,14 @@ const ORT_VENV: &str = "livekit-wakeword/.venv/Lib/site-packages/onnxruntime/cap
 const INTERVAL: u64 = 2 * RATE as u64;
 /// Thresholds at which --wav mode lists detections in the JSON.
 const THRESHOLDS: [f64; 10] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95];
+/// Voice activity (MIT) and end of turn (BSD-2) for --comando and --cascata, from luna-vad (see vad_file).
+const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
+const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
+/// --cascata: the VAD's "suspicion", the audio replayed to the wake-word model when it wakes, and how
+/// long it stays awake after the last speech (vad_bench T5: 1 s of pre-roll, 300 ms of hold).
+const CASCADE_VAD_THRESHOLD: f32 = 0.5;
+const CASCADE_HISTORY: usize = RATE;
+const CASCADE_HOLD: usize = 3 * RATE / 10;
 
 enum Mode {
     List,
@@ -59,6 +71,16 @@ struct Options {
     collect: f32,
     micro: Option<PathBuf>,
     suspect: f32,
+    comando: bool,
+    cascata: bool,
+    no_trigger: bool,
+    vad_model: PathBuf,
+    turn_model: PathBuf,
+    out_dir: Option<PathBuf>,
+    keep: usize,
+    params: turno::Params,
+    tail_s: f32,
+    trim_end_ms: u32,
 }
 
 const HELP: &str = "\
@@ -76,7 +98,37 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
                     in DIR\\*.wav and DIR\\events.jsonl (phase C, false-alarm mining)
   --collect T       minimum score to save while mining (default 0.3)
   --micro X.onnx    cascade (phase F): the micro model (export_micro_audio.py) is always on and only
-                    wakes the standard model when it goes above --suspect (default 0.1)";
+                    wakes the standard model when it goes above --suspect (default 0.1)
+  --comando         after each detection, Silero VAD + Smart Turn v3.2 cut the spoken command out:
+                    JSON lines {\"fala_inicio\"...} and {\"comando\": true, \"motivo\": ..., \"wav\": ...}
+                    (--protocol, --mic, --wav)
+    --out DIR       folder for the command WAVs (default: comandos); --no-wav writes none
+    --keep N        keeps the N newest WAVs in --out (default 50)
+    --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
+    --pause-ms MS        silence that asks Smart Turn (default 250)
+    --reask-ms A,B       further asks in the same pause (default 500; \"none\" for none)
+    --long-silence-ms MS ends without Smart Turn after this silence (default 2000)
+    --story-after-s S    past this much speech (a story), the pauses below end it instead (default 6)
+    --story-pause-ms MS  first Smart Turn ask in a story (default 1000)
+    --story-reask-ms A,B further asks in a story (default 1500; \"none\" for none)
+    --story-silence-ms MS ends a story without Smart Turn after this silence (default 3000)
+    --min-speech-ms MS   speech that opens the command (default 100)
+    --min-command-ms MS  a command with less speech than this waits: more speech joins it, else it is
+                         delivered after --long-silence-ms (default 450; 0 turns it off)
+    --pre-pad-ms MS      margin kept before the speech in the WAV (default 300)
+    --turn-pre-ms MS     audio before the speech that Smart Turn sees (default 100)
+    --wait-s S           no speech this long after the trigger: gives up (default 4)
+    --max-s S            longest command (default 0: no limit)
+    --piece-s S          long speech comes in pieces: from S into a piece, the next pause cuts it (default 15)
+    --piece-max-s S      with no pause, cuts at the quietest moment by S (default 25)
+    --vad-threshold P    speech threshold (default 0.5; leaves speech below P - 0.15)
+    --vad-model X / --turn-model X   (default models/silero_vad_16k_op15.onnx,
+                    models/smart-turn-v3.2-cpu.onnx)
+    --no-trigger    (--wav) starts already triggered, for recordings with no \"ei luna\"
+    --tail-s S      (--wav) silence added after the file (default 3)
+    --trim-end-ms MS (--wav) drops the end of the file (e.g. the click of the key that stopped it)
+  --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
+                    speech (1 s replayed on waking); cannot be used with --micro";
 
 fn read_options() -> Result<Options, String> {
     let mut a = std::env::args().skip(1).peekable();
@@ -94,6 +146,16 @@ fn read_options() -> Result<Options, String> {
         collect: 0.3,
         micro: None,
         suspect: 0.1,
+        comando: false,
+        cascata: false,
+        no_trigger: false,
+        vad_model: vad_file(DEFAULT_VAD_MODEL),
+        turn_model: vad_file(DEFAULT_TURN_MODEL),
+        out_dir: Some(PathBuf::from("comandos")),
+        keep: 50,
+        params: turno::Params::default(),
+        tail_s: 3.0,
+        trim_end_ms: 0,
     };
     let value = |a: &mut std::iter::Peekable<std::iter::Skip<std::env::Args>>, op: &str| {
         a.next().ok_or_else(|| format!("{op} needs a value"))
@@ -127,6 +189,64 @@ fn read_options() -> Result<Options, String> {
             "--mine" => o.mine = Some(value(&mut a, "--mine")?.into()),
             "--collect" => o.collect = number(value(&mut a, "--collect")?, "--collect")?,
             "--no-eco" => o.eco = false,
+            "--comando" => o.comando = true,
+            "--cascata" => o.cascata = true,
+            "--no-trigger" => o.no_trigger = true,
+            "--vad-model" => o.vad_model = value(&mut a, "--vad-model")?.into(),
+            "--turn-model" => o.turn_model = value(&mut a, "--turn-model")?.into(),
+            "--out" => o.out_dir = Some(value(&mut a, "--out")?.into()),
+            "--no-wav" => o.out_dir = None,
+            "--keep" => o.keep = number(value(&mut a, "--keep")?, "--keep")?.max(1.0) as usize,
+            "--turn-threshold" => o.params.turn_threshold = number(value(&mut a, "--turn-threshold")?, "--turn-threshold")?,
+            "--pause-ms" => o.params.pause_ms = number(value(&mut a, "--pause-ms")?, "--pause-ms")? as u32,
+            "--reask-ms" => {
+                let v = value(&mut a, "--reask-ms")?;
+                o.params.reasks_ms = if v == "none" {
+                    Vec::new()
+                } else {
+                    v.split(',').map(|x| number(x.trim().to_string(), "--reask-ms").map(|n| n as u32)).collect::<Result<_, _>>()?
+                };
+                o.params.reasks_ms.sort_unstable();
+            }
+            "--story-after-s" => o.params.story_after_s = number(value(&mut a, "--story-after-s")?, "--story-after-s")?,
+            "--story-pause-ms" => {
+                o.params.story_pause_ms = number(value(&mut a, "--story-pause-ms")?, "--story-pause-ms")? as u32
+            }
+            "--story-reask-ms" => {
+                let v = value(&mut a, "--story-reask-ms")?;
+                o.params.story_reasks_ms = if v == "none" {
+                    Vec::new()
+                } else {
+                    v.split(',')
+                        .map(|x| number(x.trim().to_string(), "--story-reask-ms").map(|n| n as u32))
+                        .collect::<Result<_, _>>()?
+                };
+                o.params.story_reasks_ms.sort_unstable();
+            }
+            "--story-silence-ms" => {
+                o.params.story_silence_ms = number(value(&mut a, "--story-silence-ms")?, "--story-silence-ms")? as u32
+            }
+            "--long-silence-ms" => {
+                o.params.long_silence_ms = number(value(&mut a, "--long-silence-ms")?, "--long-silence-ms")? as u32
+            }
+            "--min-command-ms" => {
+                o.params.min_command_ms = number(value(&mut a, "--min-command-ms")?, "--min-command-ms")? as u32
+            }
+            "--turn-pre-ms" => o.params.turn_pre_ms = number(value(&mut a, "--turn-pre-ms")?, "--turn-pre-ms")? as u32,
+            "--pre-pad-ms" => o.params.pre_pad_ms = number(value(&mut a, "--pre-pad-ms")?, "--pre-pad-ms")? as u32,
+            "--min-speech-ms" => {
+                o.params.min_speech_ms = number(value(&mut a, "--min-speech-ms")?, "--min-speech-ms")? as u32
+            }
+            "--wait-s" => o.params.wait_s = number(value(&mut a, "--wait-s")?, "--wait-s")?,
+            "--max-s" => o.params.max_s = number(value(&mut a, "--max-s")?, "--max-s")?,
+            "--piece-s" => o.params.piece_s = number(value(&mut a, "--piece-s")?, "--piece-s")?,
+            "--piece-max-s" => o.params.piece_max_s = number(value(&mut a, "--piece-max-s")?, "--piece-max-s")?,
+            "--vad-threshold" => {
+                o.params.threshold = number(value(&mut a, "--vad-threshold")?, "--vad-threshold")?;
+                o.params.neg_threshold = (o.params.threshold - 0.15).max(0.01);
+            }
+            "--tail-s" => o.tail_s = number(value(&mut a, "--tail-s")?, "--tail-s")?,
+            "--trim-end-ms" => o.trim_end_ms = number(value(&mut a, "--trim-end-ms")?, "--trim-end-ms")? as u32,
             "--verbose" => o.verbose = true,
             "-h" | "--help" => {
                 println!("{HELP}");
@@ -136,6 +256,12 @@ fn read_options() -> Result<Options, String> {
         }
     }
     o.mode = mode.ok_or_else(|| HELP.to_string())?;
+    if o.cascata && o.micro.is_some() {
+        return Err("--cascata and --micro are two different cascades: use one".into());
+    }
+    if o.no_trigger && !(o.comando && matches!(o.mode, Mode::Wav(_))) {
+        return Err("--no-trigger only works with --wav --comando".into());
+    }
     Ok(o)
 }
 
@@ -151,14 +277,31 @@ fn repo_dir() -> Option<PathBuf> {
 
 /// models/ei_luna_r2.onnx next to the exe if it is there, otherwise in the repository.
 fn default_model() -> PathBuf {
+    default_file(DEFAULT_MODEL)
+}
+
+/// A file next to the exe if it is there, otherwise in the repository.
+fn default_file(rel: &str) -> PathBuf {
     let candidates = [exe_dir(), repo_dir()];
     for dir in candidates.iter().flatten() {
-        let p = dir.join(DEFAULT_MODEL);
+        let p = dir.join(rel);
         if p.exists() {
             return p;
         }
     }
-    PathBuf::from(DEFAULT_MODEL)
+    PathBuf::from(rel)
+}
+
+/// A luna-vad model: next to the exe, in this repository, or in the luna-vad checkout next to it.
+fn vad_file(rel: &str) -> PathBuf {
+    let p = default_file(rel);
+    if p.exists() {
+        return p;
+    }
+    match repo_dir().and_then(|r| r.parent().map(|b| b.join("luna-vad").join(rel))) {
+        Some(q) if q.exists() => q,
+        _ => p,
+    }
 }
 
 fn ort_path(o: &Options) -> PathBuf {
@@ -191,6 +334,11 @@ fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String>
 }
 
 fn open_detector(env: &ort::environment::Environment, model: &Path) -> Result<Livekit, String> {
+    Livekit::open(open_session(env, model)?, model)
+}
+
+/// A session with the economical settings: 1 thread, no spinning, no memory arena.
+fn open_session(env: &ort::environment::Environment, model: &Path) -> Result<Session, String> {
     if !model.exists() {
         return Err(format!("model not found: {}", model.display()));
     }
@@ -211,26 +359,138 @@ fn open_detector(env: &ort::environment::Environment, model: &Path) -> Result<Li
         // no memory arena: ~2 MB less private memory, same speed
         .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
         .map_err(f)?;
-    let session: Session = session
-        .commit_from_file(model)
-        .map_err(|e| format!("open {}: {e}", model.display()))?;
-    Livekit::open(session, model)
+    session.commit_from_file(model).map_err(|e| format!("open {}: {e}", model.display()))
 }
 
-/// The standard model alone or, with --micro, the micro → standard cascade (phase F).
-fn new_detector(o: &Options) -> Result<Cascade, String> {
-    // only one environment per process (ORT refuses a second one)
-    let env = ort_environment(o)?;
-    let standard = Cascade::standard_only(Box::new(open_detector(&env, &o.model)?));
+fn open_vad(env: &ort::environment::Environment, o: &Options) -> Result<turno::SileroVad, String> {
+    turno::SileroVad::open(open_session(env, &o.vad_model)?)
+}
+
+/// The standard model alone or, with --micro, the micro → standard cascade (phase F), or, with
+/// --cascata, the VAD → standard cascade. `env`: only one per process (ORT refuses a second one).
+fn new_detector(o: &Options, env: &ort::environment::Environment) -> Result<Cascade, String> {
+    let standard = Cascade::standard_only(Box::new(open_detector(env, &o.model)?));
     Ok(match &o.micro {
-        Some(m) => standard.with_light(Box::new(open_detector(&env, m)?), o.suspect),
+        Some(m) => standard.with_light(Box::new(open_detector(env, m)?), o.suspect),
+        None if o.cascata => standard.with_light_window(
+            Box::new(VadLight(turno::VadLight::new(open_vad(env, o)?))),
+            CASCADE_VAD_THRESHOLD,
+            CASCADE_HISTORY,
+            CASCADE_HOLD,
+        ),
         None => standard,
     })
 }
 
-fn new_trigger(o: &Options, strict: bool) -> Result<Trigger, String> {
+fn new_trigger(o: &Options, env: &ort::environment::Environment, strict: bool) -> Result<Trigger, String> {
     // Extension point: Trigger::with_verifier(...) (a verifier in Rust, not planned).
-    Ok(Trigger::new(Box::new(new_detector(o)?), Gate::new(o.threshold, INTERVAL, strict)))
+    Ok(Trigger::new(Box::new(new_detector(o, env)?), Gate::new(o.threshold, INTERVAL, strict)))
+}
+
+/// Silero as the light detector of --cascata.
+struct VadLight(turno::VadLight);
+
+impl Detector for VadLight {
+    fn feed(&mut self, audio: &[f32]) -> Result<f32, String> {
+        self.0.feed(audio)
+    }
+
+    fn reset(&mut self) {
+        self.0.reset()
+    }
+}
+
+fn new_comando(o: &Options, env: &ort::environment::Environment) -> Result<Option<turno::Comando>, String> {
+    if !o.comando {
+        return Ok(None);
+    }
+    let vad = open_vad(env, o)?;
+    let turn = turno::SmartTurn::open(open_session(env, &o.turn_model)?)?;
+    Ok(Some(turno::Comando::new(vad, turn, o.params.clone())))
+}
+
+/// Turns --comando events into JSON lines and writes the command WAVs (keeping the newest --keep).
+struct CommandOut {
+    dir: Option<PathBuf>,
+    keep: usize,
+    /// --wav: names the WAVs after the input file and the position (reproducible); otherwise the time
+    stem: Option<String>,
+}
+
+impl CommandOut {
+    fn new(o: &Options, stem: Option<String>) -> Result<Self, String> {
+        if let Some(d) = &o.out_dir {
+            std::fs::create_dir_all(d).map_err(|e| format!("create {}: {e}", d.display()))?;
+        }
+        Ok(CommandOut { dir: o.out_dir.clone(), keep: o.keep, stem })
+    }
+
+    fn line(&self, ev: turno::Event) -> Result<String, String> {
+        let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
+        Ok(match ev {
+            turno::Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
+            turno::Event::Dropped { start, end } => {
+                format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
+            }
+            turno::Event::Command { reason, trigger, cut: None } => {
+                format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
+            }
+            turno::Event::Partial { trigger, cut: c } => {
+                let wav = self.save(&c)?;
+                format!(
+                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    c.part,
+                    s(c.start),
+                    s(c.end),
+                    round_to((c.end - c.start) as f64 / RATE as f64, 3),
+                    s(trigger)
+                )
+            }
+            turno::Event::Command { reason, trigger, cut: Some(c) } => {
+                let wav = self.save(&c)?;
+                let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
+                format!(
+                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    c.part,
+                    s(c.start),
+                    s(c.end),
+                    round_to((c.end - c.start) as f64 / RATE as f64, 3),
+                    s(c.decision),
+                    reason.name(),
+                    s(trigger)
+                )
+            }
+        })
+    }
+
+    /// Writes the piece's WAV (when there is an --out folder) and returns its path as JSON.
+    fn save(&self, c: &turno::Cut) -> Result<String, String> {
+        let Some(d) = &self.dir else { return Ok("null".into()) };
+        let name = match &self.stem {
+            Some(st) => format!("{st}_{:07}ms.wav", c.start * 1000 / RATE as u64),
+            None => format!("{}.wav", process::stamp()),
+        };
+        let path = d.join(name);
+        wav::Recorder::create(&path)?.write(&c.audio)?;
+        self.prune(d);
+        Ok(json_text(&path.to_string_lossy()))
+    }
+
+    /// Deletes the oldest WAVs beyond --keep (names sort by time).
+    fn prune(&self, dir: &Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut wavs: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
+            .collect();
+        if wavs.len() <= self.keep {
+            return;
+        }
+        wavs.sort();
+        for p in &wavs[..wavs.len() - self.keep] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 /// Rounds like Python's `round(x, n)` (for ordinary values).
@@ -289,7 +549,11 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
         audio = y.into_iter().map(resample::to_i16).collect();
         eprintln!("(resampled from {rate} Hz to 16 kHz)");
     }
-    let mut det = new_detector(o)?;
+    let env = ort_environment(o)?;
+    if o.comando {
+        return wav_command_mode(o, &env, file, audio);
+    }
+    let mut det = new_detector(o, &env)?;
     let mut miner = match &o.mine {
         Some(p) => Some(mining::Miner::new(p, o.collect, o.threshold, &o.model)?),
         None => None,
@@ -366,6 +630,70 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// --wav --comando: the same path as --protocol (20 ms blocks, strict 2 s interval), with JSON lines
+/// on stdout and a summary at the end. LUNA_DUMP_VAD=file writes the VAD probabilities (float32).
+fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Path, mut audio: Vec<i16>) -> Result<(), String> {
+    const BLOCK: usize = 320;
+    let trim = (o.trim_end_ms as usize * RATE / 1000).min(audio.len());
+    audio.truncate(audio.len() - trim);
+    audio.extend(std::iter::repeat_n(0i16, (o.tail_s.max(0.0) * RATE as f32) as usize));
+    let mut trigger = if o.no_trigger { None } else { Some(new_trigger(o, env, true)?) };
+    let mut cmd = new_comando(o, env)?.ok_or("--comando missing")?;
+    let dump = std::env::var_os("LUNA_DUMP_VAD");
+    if dump.is_some() {
+        cmd.trace_vad();
+    }
+    let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let out = CommandOut::new(o, Some(stem))?;
+    let (mut spent_wake, mut spent_cmd) = (Duration::ZERO, Duration::ZERO);
+    if o.no_trigger {
+        for ev in cmd.trigger(0)? {
+            println!("{}", out.line(ev)?);
+        }
+    }
+    for block in audio.chunks_exact(BLOCK) {
+        let t0 = Instant::now();
+        let det = match trigger.as_mut() {
+            Some(t) => t.process(block)?.1,
+            None => None,
+        };
+        let t1 = Instant::now();
+        spent_wake += t1 - t0;
+        // the protocol's order: the events of this block, the detection, then what it started
+        let evs = cmd.feed(block)?;
+        let started = match &det {
+            Some(d) => cmd.trigger(d.pos)?,
+            None => Vec::new(),
+        };
+        spent_cmd += t1.elapsed();
+        for ev in evs {
+            println!("{}", out.line(ev)?);
+        }
+        if let Some(d) = det {
+            println!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2));
+        }
+        for ev in started {
+            println!("{}", out.line(ev)?);
+        }
+    }
+    let dur = audio.len() as f64 / RATE as f64;
+    let (calls, skipped) = cmd.vad_counts();
+    let asks = cmd.turn_asks.max(1);
+    println!(
+        "{{\"resumo\": true, \"dur_s\": {:?}, \"ms_por_s_gatilho\": {:?}, \"ms_por_s_comando\": {:?}, \"vad_chamadas\": {calls}, \"vad_puladas\": {skipped}, \"consultas_turno\": {}, \"ms_por_consulta\": {:?}}}",
+        round_to(dur, 2),
+        round_to(1000.0 * spent_wake.as_secs_f64() / dur, 2),
+        round_to(1000.0 * spent_cmd.as_secs_f64() / dur, 2),
+        cmd.turn_asks,
+        round_to(1000.0 * cmd.turn_spent.as_secs_f64() / asks as f64, 1)
+    );
+    if let (Some(path), Some(trace)) = (dump, cmd.take_vad_trace()) {
+        let bytes: Vec<u8> = trace.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(&path, bytes).map_err(|e| format!("LUNA_DUMP_VAD: {e}"))?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- --protocol
 
 /// Speaks the line protocol of the comparison harness's Python workers, whose JSON keys are
@@ -377,7 +705,10 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
     if o.eco {
         process::economize()?;
     }
-    let mut trigger = new_trigger(o, true)?;
+    let env = ort_environment(o)?;
+    let mut trigger = new_trigger(o, &env, true)?;
+    let mut cmd = new_comando(o, &env)?;
+    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, None)?) } else { None };
     if o.eco {
         process::trim_memory();
     }
@@ -391,7 +722,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
     let mut block = [0i16; BLOCK];
-    let (mut pos, mut spent) = (0u64, Duration::ZERO);
+    let (mut pos, mut spent, mut spent_cmd) = (0u64, Duration::ZERO, Duration::ZERO);
     let mut next_status = 10 * RATE as u64;
     loop {
         if input.read_exact(&mut bytes).is_err() {
@@ -404,13 +735,35 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
         let t0 = Instant::now();
         let (_, det) = trigger.process(&block)?;
         spent += t0.elapsed();
+        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+            let t1 = Instant::now();
+            let evs = c.feed(&block)?;
+            spent_cmd += t1.elapsed();
+            for ev in evs {
+                send(w.line(ev)?)?;
+            }
+        }
         if let Some(d) = det {
             send(format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2)))?;
+            if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+                let t1 = Instant::now();
+                let evs = c.trigger(d.pos)?;
+                spent_cmd += t1.elapsed();
+                for ev in evs {
+                    send(w.line(ev)?)?;
+                }
+            }
         }
         if pos >= next_status {
             next_status += 10 * RATE as u64;
-            let ms = 1000.0 * spent.as_secs_f64() / (pos as f64 / RATE as f64);
-            send(format!("{{\"status\": true, \"ms_por_s\": {:?}}}", round_to(ms, 2)))?;
+            let secs = pos as f64 / RATE as f64;
+            let ms = 1000.0 * spent.as_secs_f64() / secs;
+            if cmd.is_some() {
+                let mc = 1000.0 * spent_cmd.as_secs_f64() / secs;
+                send(format!("{{\"status\": true, \"ms_por_s\": {:?}, \"ms_por_s_comando\": {:?}}}", round_to(ms, 2), round_to(mc, 2)))?;
+            } else {
+                send(format!("{{\"status\": true, \"ms_por_s\": {:?}}}", round_to(ms, 2)))?;
+            }
         }
     }
     Ok(())
@@ -424,7 +777,10 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
             eprintln!("warning: {e}");
         }
     }
-    let mut trigger = new_trigger(o, false)?;
+    let env = ort_environment(o)?;
+    let mut trigger = new_trigger(o, &env, false)?;
+    let mut cmd = new_comando(o, &env)?;
+    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, None)?) } else { None };
     eprintln!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
@@ -458,6 +814,9 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         }
         let mut res = (cap.rate as usize != RATE).then(|| resample::Resampler::new(cap.rate));
         trigger.reset();
+        if let Some(c) = cmd.as_mut() {
+            c.cancel();
+        }
         let (mut window_max, mut window_samples) = (0f32, 0usize);
         let mut samples_since_open = 0usize;
         loop {
@@ -485,8 +844,18 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                             process::trim_memory();
                         }
                     }
+                    if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+                        for ev in c.feed(&block)? {
+                            println!("{}", w.line(ev)?);
+                        }
+                    }
                     if let Some(d) = det {
                         println!("{} detection score={:.2} (t={:.2} s)", process::now(), d.score, d.pos as f64 / RATE as f64);
+                        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+                            for ev in c.trigger(d.pos)? {
+                                println!("{}", w.line(ev)?);
+                            }
+                        }
                     }
                     if o.verbose {
                         window_max = window_max.max(score);

@@ -25,6 +25,8 @@ luna_engine --protocol                        the comparison harness's worker pr
 options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --verbose
          --mine DIR [--collect 0.3]   (phase C; with --mic or --wav)
          --micro X_micro_audio.onnx [--suspect 0.1]   (phase F cascade)
+         --comando [--out DIR | --no-wav] [--turn-threshold 0.95 ...]   (command cutting; see below)
+         --cascata   (Silero VAD always on in front of the wake-word model; off by default)
 ```
 
 - **Mining (phase C, `src\mining.rs`):** with `--mine DIR`, every time the score goes above `--collect` (default 0.3)
@@ -53,7 +55,8 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 
 Files: `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
 `Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
-(priority/EcoQoS), `src\wav.rs`, `src\mining.rs`, `src\main.rs` (modes). Scripts: `parity.py`, `measure.py`.
+(priority/EcoQoS), `src\wav.rs`, `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper log-mel, Smart Turn and
+the command state machine are the `luna_vad` crate ([luna-vad](https://github.com/IIIzaninIII/luna-vad), v0.1.0). Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)
 
@@ -284,3 +287,118 @@ compiler turns into SIMD (plain SSE2, no `unsafe`). Benchmark of the filter alon
   settings. CPU went from **2.13% to 1.95% of one core**, about −8.5%. The working set stayed the same
   (13.7 against 13.6 MB). The gain is smaller than the benchmark suggests (−1.8 ms/s instead of −3).
   This is one 5-minute run.
+
+## Command cutting: VAD + end of turn (`--comando`, 2026-12-21)
+
+After a detection, `--comando` cuts the spoken command out of the stream with two more models. The
+choice comes from the benchmark in `<project>\vad_bench\RESULTADOS.md`, and the reference
+implementation is the Python prototype in `<project>\ouvido\`.
+
+| model | file | license | sha256 |
+|---|---|---|---|
+| Silero VAD v6.3 (16 kHz, opset 15) | `luna-vad\models\silero_vad_16k_op15.onnx` (1.25 MB) | MIT | `59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b` |
+| Smart Turn v3.2 CPU (int8) | `luna-vad\models\smart-turn-v3.2-cpu.onnx` (8.7 MB) | BSD-2-Clause | `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f` |
+
+The code and both models live in the [luna-vad](https://github.com/IIIzaninIII/luna-vad) repository
+(Cargo pulls the `luna_vad` crate from its v0.1.0 tag). The models are looked for next to the exe, in
+this repository's `models\`, then in a `luna-vad` checkout next to this repository; `--vad-model` and
+`--turn-model` override that.
+
+**How it works** (`luna_vad::Comando`, all values are options):
+
+- **Start.** On a detection, Silero runs from 300 ms before it, to warm up. If the "ei luna" is still being
+  said, the command starts after 100 ms of silence. If speech goes on for more than 300 ms after the
+  trigger, the sentence is run-on and the command starts at the trigger. Otherwise the command starts at
+  the first 100 ms of speech, with 300 ms of margin in the WAV (100 ms in what Smart Turn sees). After 4 s with no speech the engine gives up
+  (`sem_fala`).
+- **Speech state.** The VAD enters speech at 0.5 and leaves below 0.35 (VADIterator hysteresis). A
+  512-sample block that is all zeros (the A50's noise gate) counts as 0 without running the model.
+- **End.** After 250 ms of silence, Smart Turn looks at the last 8 s. At ≥ 0.95 the command ends
+  (`turno`). If not, it asks once more at 500 ms of silence, because its output moves ±0.05 with the exact
+  cut point. With no confirmation, the command ends after 2 s of silence (`silencio`). There is no length limit by default
+  (`--max-s` sets one, `max`): long speech comes in pieces (below).
+- **Stories (since 2026-12-21).** In a story every sentence ends complete, so Smart Turn would end it at
+  any pause after a full stop (in a live test it gave 0.976 and 0.986 at pauses of 250–380 ms). Past 6 s
+  of speech (`--story-after-s`), Smart Turn is asked only at 1 s of silence and again at 1.5 s
+  (`--story-pause-ms`, `--story-reask-ms`), and with no confirmation the command ends at 3 s
+  (`--story-silence-ms`). The 60 hesitation commands have at most 5.3 s of speech, so they do not change
+  (0 cut, 866 ms), nor does the noise comparison (T6). The cost is about 1 s more to notice the end of a
+  long speech.
+- **Pieces (since 2026-12-21).** Once a piece is 15 s long (`--piece-s`), the next pause cuts it in the
+  middle of the pause when speech comes back. With no pause by 25 s (`--piece-max-s`), it is cut at the
+  quietest block since 15 s. Each piece is a `{"parcial": true, "parte": n, ..}` line with its own WAV, and
+  the next one starts at the exact sample where it ended. The end of the command is the usual `comando`
+  line, carrying the last piece. Smart Turn still sees the last 8 s, across pieces. Memory holds only the
+  current piece, so speech can go on for hours. A `novo_gatilho` after pieces drops only the piece in
+  progress. Tested on 60 s of the user's continuous speech: the pieces put together are the original
+  audio, sample for sample, and Python cuts at the same points.
+- **Noise defaults (on since 2026-12-21; `vad_bench\RESULTADOS.md`, T6).** With noise at 10 and 5 dB they
+  take the commands cut from 17 to 11 of 300 (none closed before the user speaks) and the WAVs missing the
+  start of speech from 12 to 1. Clean audio is unchanged.
+  - `--min-command-ms 450` (0 turns it off): a "command" with less speech than this is kept aside instead of being delivered
+    (`{"curto_em_espera": true, ..}`). Speech that follows joins it, since it was the first piece of the
+    command. With nothing more for `--long-silence-ms`, it is delivered as it is. This stops bursts of
+    music of 320–420 ms, which both the VAD and Smart Turn accept, from closing a command before the
+    user speaks. A truly short command arrives about 1.8 s later.
+  - `--pre-pad-ms 300` (was 100): margin before the speech in the WAV. With loud noise the VAD sees the onset of
+    speech 150–290 ms late. What Smart Turn sees keeps its own margin (`--turn-pre-ms`, 100), because
+    300 ms there changes its answers.
+  - `--min-speech-ms` (100) sets the speech that opens a command. Raising it to 150–200 ms changed nothing.
+- **New trigger.** A detection in the middle of a command starts over (`novo_gatilho`): the "command" was
+  the wake word said again.
+- **Output.** JSON lines `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s",
+  "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte", "inicio_s", "fim_s", "dur_s", "decisao_s",
+  "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default
+  `comandos`), which keeps the newest 50.
+- **Log-mel.** This is `WhisperFeatureExtractor(chunk_length=8, do_normalize=True)` in f64, with
+  `rustfft`. The `ort` session settings are the same economical ones as the wake-word model.
+
+**Results:**
+
+- **Natural hesitation** (60 commands, `ouvido\teste_ouvido.py`, same policy as the prototype): no
+  command was cut. The mean time from the end of speech to the decision is 866 ms (median 256 ms), and
+  Smart Turn ended 65% of the commands. With asks at 250, 500 and 1000 ms the mean drops to 688 ms, but one
+  command is cut; that is why only 500 ms is on by default.
+- **Parity with the prototype** (`ouvido\paridade_rust.py`):
+  - VAD probabilities: identical (difference 0);
+  - log-mel: at most 4e-6 apart (1.7e-5 with f32, hence f64);
+  - events: 64 of 65 files give the same commands within 32 ms; with noise (music 10 dB, voices 5 dB,
+    music 5 dB, 180 files) 178 of 180, and both keep the same 7 short pieces aside.
+
+  The one difference is a Smart Turn probability right at 0.95. The int8 model turns noise of 1e-6 in its
+  features into 0.917–0.957 at the output (dynamic quantization), so exact parity is not possible. Given
+  the same features, Python's ONNX Runtime and the engine give the same number.
+- **Cost:**
+  - Silero: 0.1 ms per 512-sample block, which is 3.1–3.2 ms per second of non-silent audio and
+    1.8 ms/s in a real A50 recording (`live_2`, 41% of the blocks skipped as zeros). It runs only during a
+    command.
+  - The Silero "sequence" ONNX, with several windows per call, gives 2.1 ms/s at 4 windows (128 ms of
+    delay) and 1.6 ms/s at 32. Not adopted: the network itself is the cost, not the call overhead.
+  - Smart Turn: 44 ms per ask (the Python prototype takes 50).
+  - Memory: `--protocol --comando` holds 44.8 MB private / 27.8 MB working set, against 27.2 / 12.1 MB
+    without it (+18 / +16 MB).
+
+### VAD → wake-word cascade (`--cascata`)
+
+Silero is always on and the wake-word model only runs while there is speech: it wakes with the last
+second and stays awake for 300 ms after the last speech block (the vad_bench T5 settings). The audio
+replayed on waking now starts on the stream's 80 ms frame grid. Before that, the frames were shifted
+from the ones the model would have seen awake, and with TV it missed 2 of 17 detections. The fix applies
+to the `--micro` cascade too.
+
+| file | r2 alone (ms/s, detections) | `--cascata` (ms/s, detections) | model awake |
+|---|---|---|---|
+| T4 perto | 9.7, 20 | 6.6, 19 | 18% |
+| T4 tv | 9.5, 17 | 12.9, 17 | 99% |
+| T4 baixo | 9.5, 0 | 3.3, 0 | 0.5% |
+| T4 confusas (false alarms) | 10.1, 1 | 6.8, 1 | 20% |
+| live_2 (real A50) | 9.1, 10 | 5.6, 10 | 27% |
+| live_3_v2_tts (real A50) | 9.6, 11 | 7.6, 10 | 34% |
+
+- **What it costs:** the detection lost in `perto` and in `live_3` was borderline in both (0.47 and
+  0.46 with r2 alone). Waking restarts the model from the warmed-up state, which moves a score that sits
+  right at the threshold.
+- **What it saves:** in a quiet house with the A50, the gate's zeros make Silero free and r2 sleeps, so
+  it would save most of the 7.7 ms/s. That 24/7 saving has not been measured. With TV it costs ~35% more.
+- **Default:** off.
+
