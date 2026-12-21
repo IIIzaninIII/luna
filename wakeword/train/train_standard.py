@@ -2,7 +2,10 @@
 
 usage (livekit-wakeword interpreter):
   ..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 train_standard.py [name] [--steps N] [--export-only]
+      [--tv-noise SHARE]
   (--export-only: skips training and calibrates/exports the checkpoint already saved in runs/<name>/standard.pt)
+  (--tv-noise 0.15: the training part of the owner's TV recording, collect/recordings/ambiente_tv.wav, makes up
+   that share of the noise pool mixed into every batch and into calibration; the held-out last quarter is left out)
 
 Datasets (same config as v2: <project>/treino/ei_luna_v2/ei_luna_v2.yaml, with the augmentation, calibration
 and export of `livekit-wakeword train --type standard`, repeating `pipeline.run_train`):
@@ -35,14 +38,44 @@ REPO = HERE.parent
 BASE = REPO.parent  # the folder that holds this repository and the engines' venvs
 V2 = BASE / "treino" / "ei_luna_v2" / "ei_luna_v2.yaml"  # config of the v2 run, outside this repository
 EXTRAS = [REPO / "tts" / "output", REPO / "collect" / "parquet_real"]
+TV = REPO / "collect" / "recordings" / "ambiente_tv.wav"
+
+
+def add_tv_noise(share: float) -> None:
+    """Adds the training part of the TV recording to livekit's noise pool (MUSAN + DNS, ~7.9 h), repeated
+    until it is `share` of the pool. Same split as collect/cut.py: 4 s chunks from `ambient_s`, the last
+    quarter is the held-out test set and is left out. Normalized like the pool (RMS 0.1)."""
+    import json
+    import math
+    import wave
+
+    import numpy as np
+    from livekit.wakeword_train import data as D
+
+    meta = json.loads(TV.with_suffix(".json").read_text(encoding="utf-8"))
+    with wave.open(str(TV), "rb") as w:
+        assert w.getframerate() == 16000 and w.getnchannels() == 1
+        audio = np.frombuffer(w.readframes(w.getnframes()), np.int16)
+    start, n = int(meta["ambient_s"] * 16000), 4 * 16000
+    n_chunks = (len(audio) - start - n) // n + 1
+    tv = audio[start: start + int(n_chunks * 0.75) * n].astype(np.float32) / 32768
+    tv = (tv / math.sqrt(float((tv ** 2).mean()) + 1e-12) * 0.1).astype(np.float16)
+    base = np.asarray(D.noise_pool())
+    reps = math.ceil(share * len(base) / (1 - share) / len(tv))
+    pool = np.concatenate([base, np.tile(tv, reps)])
+    D.noise_pool = lambda: pool  # the loop and the calibration call D.noise_pool() at run time
+    print(f"noise pool: {len(base) / 16000 / 3600:.2f} h + TV {len(tv) / 16000 / 60:.1f} min x {reps} "
+          f"= {len(tv) * reps / len(pool):.0%} TV", flush=True)
 
 
 def main() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith("--") and not sys.argv[i - 1].startswith("--")]
     name = args[0] if args else "ei_luna_r1"
     base = load_config(V2)
     steps = int(sys.argv[sys.argv.index("--steps") + 1]) if "--steps" in sys.argv else base.steps
+    if "--tv-noise" in sys.argv:
+        add_tv_noise(float(sys.argv[sys.argv.index("--tv-noise") + 1]))
 
     v2 = base.dataset_dir / "natural"
     assert all((v2 / c / "ends.npy").exists() for c in ("positive", "adversarial", "speech")), v2
