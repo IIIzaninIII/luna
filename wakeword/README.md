@@ -60,6 +60,10 @@ venv next to this repository.
 Other options:
 - `--wav file.wav` analyzes a file offline;
 - `--micro ..\models\ei_luna_r2_micro_audio.onnx` turns on the cascade (see `train/ei_luna_r2_micro/RESULTS.md`);
+- `--comando` cuts the spoken command after each detection with Silero VAD + Smart Turn v3.2, from
+  [luna-vad](https://github.com/IIIzaninIII/luna-vad) (JSON lines and a WAV per command in `comandos\`;
+  the models are found in a `luna-vad` checkout next to this repository, or with `--vad-model`/`--turn-model`); `--cascata` keeps Silero always on in front of the wake-word model
+  (see "Command cutting" in `engine/REPORT.md`);
 - `--help` shows them all.
 
 ## How `luna_engine` relates to livekit-wakeword
