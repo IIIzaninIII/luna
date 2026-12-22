@@ -56,3 +56,5 @@ jobs:
           python-version: "3.12"
       - name: Compile every script
         run: python -m compileall -q engine wakeword stt/stt_bench
+      - name: The summary of the mining labels
+        run: python -m unittest discover -s wakeword/mining
