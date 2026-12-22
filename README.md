@@ -68,7 +68,7 @@ repository of each step and in [`engine/REPORT.md`](engine/REPORT.md).
 | memory | 3.8 GB (0.9 GB with `cohere-nano-int8`, which gets 5.1% of the words wrong) |
 
 These come from recordings. The whole chain was tested on 8 commands put together from recordings: all 8 were
-detected, cut and written, one of them with a wrong word. A very quiet voice still fails to wake it.
+detected, cut and written, one of them with a wrong word. It also worked live, with the microphone (not measured). A very quiet voice still fails to wake it.
 
 ## Layout
 

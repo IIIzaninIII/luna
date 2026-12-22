@@ -444,7 +444,7 @@ Without `--texto` nothing changes: on `live_2` and on that file, alone, with `--
 --cascata`, and through `--protocol`, the output is the same as before, apart from the timings. The exe went from 1.4 to
 4.2 MB (the tokenizer).
 
-Not tested yet: a whole command said live into the microphone.
+Live, with the microphone: the owner tried `--mic --texto` and it worked (2026-12-21; nothing was measured).
 
 ### VAD → wake-word cascade (`--cascata`)
 
