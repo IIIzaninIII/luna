@@ -36,8 +36,9 @@ Output, one JSON line per event:
 {"fala_inicio": true, "t": 1.024}
 {"comando": true, "parte": 1, "inicio_s": 0.724, "fim_s": 3.3, "dur_s": 2.576, "decisao_s": 3.55, "motivo": "turno", "smart_turn": 0.97, "gatilho_s": 0.0, "wav": "comandos\\command_0000724ms.wav"}
 ```
-`motivo` is `turno`, `silencio`, `max`, `sem_fala` or `novo_gatilho`. Long speech also sends
-`{"parcial": true, ...}` for each piece before the last one.
+`motivo` is `turno`, `silencio`, `max`, `sem_fala`, `novo_gatilho` or `fim` (the audio ended, and this is what was
+said until then). Long speech also sends `{"parcial": true, ...}` for each piece before the last one. If a WAV cannot be
+written, the line has `"wav": null` and `erro`.
 
 It needs `onnxruntime.dll` (1.22 or newer): `--ort`, `ORT_DYLIB_PATH`, the exe folder, or the
 livekit-wakeword venv next to this repository. As a library: `luna_vad::Comando` (feed 20 ms blocks

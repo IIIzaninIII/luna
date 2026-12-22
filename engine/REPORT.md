@@ -380,6 +380,9 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   - `--min-speech-ms` (100) sets the speech that opens a command. Raising it to 150–200 ms changed nothing.
 - **New trigger.** A detection in the middle of a command starts over (`novo_gatilho`): the "command" was
   the wake word said again.
+- **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
+  (`fim`). The same goes for a microphone that drops (`microfone`), because the audio has a gap there. Before any
+  speech, the line has no WAV, like `sem_fala`.
 - **Output.** JSON lines `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s",
   "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte", "inicio_s", "fim_s", "dur_s", "decisao_s",
   "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default

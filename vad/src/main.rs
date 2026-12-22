@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use luna_vad::{Comando, Cut, Event, Params, RATE, SileroVad, SmartTurn, resample, wav};
+use luna_vad::{Comando, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
 use ort::session::Session;
 
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
@@ -39,7 +39,7 @@ const HELP: &str = "\
 usage: luna_vad (--wav FILE.wav | --stdin) [options]
   Starts already listening for a command (as right after the wake word) and prints JSON lines:
   {\"fala_inicio\"...}, {\"curto_em_espera\"...}, {\"parcial\"...} (long speech, in pieces) and
-  {\"comando\": true, \"motivo\": \"turno|silencio|max|sem_fala\", \"wav\": ...}.
+  {\"comando\": true, \"motivo\": \"turno|silencio|max|sem_fala|fim\", \"wav\": ...} (fim: the audio ended).
   --wav FILE        offline (mono int16 WAV; other rates are resampled to 16 kHz); summary at the end
   --stdin           raw 16 kHz mono int16 on stdin
     --continuo      starts listening again after every command (otherwise stops after the first)
@@ -268,6 +268,9 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
             break;
         }
     }
+    if let Some(ev) = cmd.end(Reason::End) {
+        println!("{}", out.line(ev));
+    }
     let dur = cmd.pos as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
     println!(
@@ -298,10 +301,10 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     let mut block = [0i16; BLOCK];
     loop {
         if let Err(e) = input.read_exact(&mut bytes) {
-            if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                return Ok(());
+            if let Some(ev) = cmd.end(Reason::End) {
+                send(out.line(ev))?;
             }
-            return Err(format!("stdin: {e}"));
+            return if e.kind() == std::io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(format!("stdin: {e}")) };
         }
         for (s, b) in block.iter_mut().zip(bytes.chunks_exact(2)) {
             *s = i16::from_le_bytes([b[0], b[1]]);

@@ -32,6 +32,14 @@ const fn ms(v: u32) -> u64 {
     v as u64 * RATE as u64 / 1000
 }
 
+/// What [`Comando`] asks of its two models: Silero VAD and Smart Turn, or stand-ins in the tests.
+pub trait Probability {
+    fn prob(&mut self, audio: &[i16]) -> Result<f32, String>;
+
+    /// Forgets the audio before this moment.
+    fn reset(&mut self) {}
+}
+
 // ---------------------------------------------------------------- Silero VAD
 
 pub const VAD_HOP: usize = 512;
@@ -66,14 +74,16 @@ impl SileroVad {
             trace: None,
         })
     }
+}
 
-    pub fn reset(&mut self) {
+impl Probability for SileroVad {
+    fn reset(&mut self) {
         self.x.fill(0.0);
         self.state.fill(0.0);
     }
 
     /// Speech probability of one 512-sample block.
-    pub fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
+    fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
         debug_assert_eq!(block.len(), VAD_HOP);
         if self.skip_zeros && block.iter().all(|&s| s == 0) {
             // the next block's context is this one (zeros); the recurrent state stays as it was
@@ -280,9 +290,11 @@ impl SmartTurn {
         }
         Ok(SmartTurn { session, mel: WhisperMel::new(), window: vec![0.0; TURN_WINDOW] })
     }
+}
 
+impl Probability for SmartTurn {
     /// P(turn finished) from the audio (the last 8 s are used).
-    pub fn prob(&mut self, audio: &[i16]) -> Result<f32, String> {
+    fn prob(&mut self, audio: &[i16]) -> Result<f32, String> {
         let n = audio.len().min(TURN_WINDOW);
         let (zeros, tail) = self.window.split_at_mut(TURN_WINDOW - n);
         zeros.fill(0.0);
@@ -369,6 +381,10 @@ pub enum Reason {
     Max,
     NoSpeech,
     NewTrigger,
+    /// The audio ended in the middle of the command (see [`Comando::end`]).
+    End,
+    /// The microphone dropped in the middle of the command.
+    Lost,
 }
 
 impl Reason {
@@ -380,6 +396,8 @@ impl Reason {
             Reason::Max => "max",
             Reason::NoSpeech => "sem_fala",
             Reason::NewTrigger => "novo_gatilho",
+            Reason::End => "fim",
+            Reason::Lost => "microfone",
         }
     }
 }
@@ -409,7 +427,8 @@ pub enum Event {
     SpeechStart { at: u64 },
     /// A command shorter than `min_command_ms`: kept aside, still waiting (see `Pending`).
     Dropped { start: u64, end: u64 },
-    /// `cut` is None for sem_fala / novo_gatilho. With pieces, `cut` is the last piece.
+    /// `cut` is None for sem_fala / novo_gatilho, and when the audio ends before any speech. With pieces, `cut` is
+    /// the last piece.
     Command { reason: Reason, trigger: u64, cut: Option<Cut> },
     /// A piece of a long command that is still going on; the next piece starts where this one ends.
     Partial { trigger: u64, cut: Cut },
@@ -422,9 +441,9 @@ enum State {
     Recording,
 }
 
-pub struct Comando {
-    vad: SileroVad,
-    turn: SmartTurn,
+pub struct Comando<V = SileroVad, T = SmartTurn> {
+    vad: V,
+    turn: T,
     p: Params,
     ring: Vec<i16>,
     pub pos: u64,
@@ -456,7 +475,21 @@ pub struct Comando {
 }
 
 impl Comando {
-    pub fn new(vad: SileroVad, turn: SmartTurn, p: Params) -> Self {
+    pub fn vad_counts(&self) -> (u64, u64) {
+        (self.vad.calls, self.vad.skipped)
+    }
+
+    pub fn trace_vad(&mut self) {
+        self.vad.trace = Some(Vec::new());
+    }
+
+    pub fn take_vad_trace(&mut self) -> Option<Vec<f32>> {
+        self.vad.trace.take()
+    }
+}
+
+impl<V: Probability, T: Probability> Comando<V, T> {
+    pub fn new(vad: V, turn: T, p: Params) -> Self {
         // enough audio for the pre-roll plus the longest piece and Smart Turn's 8 s before its end
         let longest = if p.max_s > 0.0 { p.max_s.min(p.piece_max_s) } else { p.piece_max_s };
         let n = ((longest + 10.0) * RATE as f32) as usize;
@@ -492,21 +525,21 @@ impl Comando {
         }
     }
 
-    pub fn vad_counts(&self) -> (u64, u64) {
-        (self.vad.calls, self.vad.skipped)
-    }
-
-    /// Drops a command in progress (the microphone was reopened: the audio has a gap).
-    pub fn cancel(&mut self) {
-        self.state = State::Listening;
-    }
-
-    pub fn trace_vad(&mut self) {
-        self.vad.trace = Some(Vec::new());
-    }
-
-    pub fn take_vad_trace(&mut self) -> Option<Vec<f32>> {
-        self.vad.trace.take()
+    /// The audio stops here (it ended, or the microphone dropped and there is a gap): closes the command in
+    /// progress, if there is one, with what was already said.
+    pub fn end(&mut self, reason: Reason) -> Option<Event> {
+        let speech_end = match self.state {
+            State::Listening => return None,
+            State::Recording => self.temp_end.unwrap_or(self.pos),
+            State::Triggered => match self.pending.take() {
+                Some(pd) => self.resume(pd),
+                None => {
+                    self.state = State::Listening;
+                    return Some(Event::Command { reason, trigger: self.trigger, cut: None });
+                }
+            },
+        };
+        Some(self.deliver(speech_end, self.pos, reason))
     }
 
     /// "ei luna" detected in the block that ends at `pos`. A trigger in the middle of another one
@@ -620,11 +653,10 @@ impl Comando {
                 if let Some(pd) = &self.pending {
                     if cur - pd.speech_end >= ms(p.long_silence_ms) || waited {
                         // nothing came after the short piece: it was the command
+                        let reason = pd.reason;
                         let pd = self.pending.take().unwrap();
-                        (self.start, self.turn_start, self.speech_start) = (pd.start, pd.turn_start, pd.speech_start);
-                        (self.piece_start, self.part) = (pd.start, 1);
-                        self.last_p = pd.smart_turn;
-                        return Ok(Some(self.deliver(pd.speech_end, cur, pd.reason)));
+                        let speech_end = self.resume(pd);
+                        return Ok(Some(self.deliver(speech_end, cur, reason)));
                     }
                 }
             }
@@ -736,6 +768,14 @@ impl Comando {
         self.deliver(speech_end, decision, reason)
     }
 
+    /// Takes the short command kept aside back as the one in progress; returns where its speech ended.
+    fn resume(&mut self, pd: Pending) -> u64 {
+        (self.start, self.turn_start, self.speech_start) = (pd.start, pd.turn_start, pd.speech_start);
+        (self.piece_start, self.part) = (pd.start, 1);
+        self.last_p = pd.smart_turn;
+        pd.speech_end
+    }
+
     fn deliver(&mut self, speech_end: u64, decision: u64, reason: Reason) -> Event {
         self.state = State::Listening;
         let end = self.pos.min(speech_end + ms(self.p.pad_ms)).max(self.piece_start);
@@ -780,5 +820,64 @@ mod tests {
         let (lo, hi) = out.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
         assert!((hi - lo).abs() < 1e-6, "{lo} {hi}");
         assert!((lo - (-10.0 + 4.0) / 4.0).abs() < 1e-6);
+    }
+
+    /// In place of Silero: anything above a murmur is speech.
+    struct Loud;
+
+    impl Probability for Loud {
+        fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
+            Ok(if block.iter().any(|s| s.abs() > 50) { 1.0 } else { 0.0 })
+        }
+    }
+
+    /// In place of Smart Turn: always the same answer.
+    struct Turn(f32);
+
+    impl Probability for Turn {
+        fn prob(&mut self, _: &[i16]) -> Result<f32, String> {
+            Ok(self.0)
+        }
+    }
+
+    /// A command that has just been triggered and heard this: (level, seconds), one after the other.
+    fn hear(turn: f32, p: Params, sounds: &[(i16, f32)]) -> (Comando<Loud, Turn>, Vec<Event>) {
+        let mut cmd = Comando::new(Loud, Turn(turn), p);
+        let mut events = cmd.trigger(0).unwrap();
+        let audio: Vec<i16> = sounds.iter().flat_map(|&(level, s)| vec![level; (s * RATE as f32) as usize]).collect();
+        for block in audio.chunks(320) {
+            events.extend(cmd.feed(block).unwrap());
+        }
+        (cmd, events)
+    }
+
+    /// Seconds.
+    fn s(pos: u64) -> f32 {
+        pos as f32 / RATE as f32
+    }
+
+    #[test]
+    fn the_end_of_the_audio_delivers_what_was_said() {
+        // (what was heard, end of what is delivered): speech going on, a pause, and a short command still waiting
+        for (sounds, end) in [
+            (vec![(0, 1.0), (1000, 1.0)], 2.0),
+            (vec![(0, 1.0), (1000, 1.0), (0, 0.2)], 2.1),
+            (vec![(0, 1.0), (1000, 0.2), (0, 1.0)], 1.3),
+        ] {
+            let (mut cmd, events) = hear(1.0, Params::default(), &sounds);
+            assert!(!events.iter().any(|e| matches!(e, Event::Command { .. })));
+            let Some(Event::Command { reason: Reason::End, cut: Some(cut), .. }) = cmd.end(Reason::End) else { panic!("{sounds:?}") };
+            assert!((s(cut.start) - 0.7).abs() < 0.04 && (s(cut.end) - end).abs() < 0.04, "{} {}", s(cut.start), s(cut.end));
+            assert_eq!(cut.audio.len() as u64, cut.end - cut.start);
+            assert!(cmd.end(Reason::End).is_none()); // only once
+        }
+    }
+
+    #[test]
+    fn a_trigger_with_no_speech_also_ends() {
+        let (mut cmd, events) = hear(1.0, Params::default(), &[(0, 1.0)]);
+        assert!(events.is_empty());
+        assert!(matches!(cmd.end(Reason::Lost), Some(Event::Command { reason: Reason::Lost, cut: None, .. })));
+        assert!(cmd.end(Reason::Lost).is_none());
     }
 }

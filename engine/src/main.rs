@@ -716,6 +716,10 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         }
         out.finish(); // offline the audio does not wait: the text goes right after its command
     }
+    if let Some(ev) = cmd.end(turno::Reason::End) {
+        out.emit(ev)?;
+        out.finish();
+    }
     let dur = audio.len() as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
     let asks = cmd.turn_asks.max(1);
@@ -759,9 +763,10 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
     let mut block = [0i16; BLOCK];
     let (mut pos, mut spent, mut spent_cmd) = (0u64, Duration::ZERO, Duration::ZERO);
     let mut next_status = 10 * RATE as u64;
-    loop {
-        if input.read_exact(&mut bytes).is_err() {
-            break; // end of input (or an incomplete block)
+    let ended = loop {
+        if let Err(e) = input.read_exact(&mut bytes) {
+            // the normal end leaves nothing to read, or an incomplete block
+            break if e.kind() == std::io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(format!("stdin: {e}")) };
         }
         for (s, b) in block.iter_mut().zip(bytes.chunks_exact(2)) {
             *s = i16::from_le_bytes([b[0], b[1]]);
@@ -800,11 +805,14 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
                 send(&format!("{{\"status\": true, \"ms_por_s\": {:?}}}", round_to(ms, 2)))?;
             }
         }
-    }
-    if let Some(w) = &cmd_out {
+    };
+    if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
+        if let Some(ev) = c.end(turno::Reason::End) {
+            w.emit(ev)?;
+        }
         w.finish();
     }
-    Ok(())
+    ended
 }
 
 // ---------------------------------------------------------------- --mic
@@ -852,12 +860,6 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         }
         let mut res = (cap.rate as usize != RATE).then(|| resample::Resampler::new(cap.rate));
         trigger.reset();
-        if let Some(c) = cmd.as_mut() {
-            c.cancel();
-        }
-        if let Some(t) = cmd_out.as_ref().and_then(|w| w.text.as_ref()) {
-            t.forget();
-        }
         let (mut window_max, mut window_samples) = (0f32, 0usize);
         let mut samples_since_open = 0usize;
         loop {
@@ -924,6 +926,12 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                     break;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        // the audio has a gap here: the command in progress ends with what was already said
+        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
+            if let Some(ev) = c.end(turno::Reason::Lost) {
+                w.emit(ev)?;
             }
         }
         drop(cap);

@@ -48,11 +48,6 @@ impl Writer {
         let _ = self.jobs.send(job);
     }
 
-    /// The microphone dropped in the middle of a command.
-    pub fn forget(&self) {
-        let _ = self.jobs.send(Job::Forget);
-    }
-
     /// Waits for the texts still to come.
     pub fn wait(&self) {
         let (done, wait) = channel();
