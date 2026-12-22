@@ -29,6 +29,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 The script downloads the speech model and ONNX Runtime into this folder (3.2 GB), checks each file, and builds the engine.
 With `-Model cohere-nano-int8` it is 0.8 GB, and with `-Model none` there is no text, only the cut command.
+Run it again after a `git pull`: it checks what is already here and downloads only what is missing or wrong.
 
 ## Use
 
