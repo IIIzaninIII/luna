@@ -8,7 +8,7 @@
 //!   luna_engine --protocol             raw int16 on stdin, JSON lines on stdout
 //!                                      (the protocol of the comparison harness's Python workers)
 //! Options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --json out.json  --record a.wav
-//!          --no-eco (no lower priority, no EcoQoS, no memory trimming)  --verbose
+//!          --no-eco (no EcoQoS, no memory trimming, the priority it was started with)  --verbose
 //!          --mine DIR [--collect 0.3]  (phase C: saves audio and score of every near trigger; see mining.rs)
 //!          --micro X_micro_audio.onnx [--suspect 0.1]  (phase F: always-on micro → standard cascade)
 //!          --comando  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: ../vad)
@@ -96,7 +96,7 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav)
-  --no-eco          does not lower the priority, turn on EcoQoS or trim memory
+  --no-eco          no EcoQoS and no memory trimming; keeps the priority it was started with
   --verbose         (--mic) prints the max score every 10 s
   --mine DIR        (--mic, --wav) saves 3 s before + 1 s after every score >= --collect
                     in DIR\\*.wav and DIR\\events.jsonl (phase C, false-alarm mining)

@@ -67,7 +67,7 @@ Only the part around the model was rewritten in Rust:
 | The model | a `.onnx` file | the same file: `ei_luna_r2.onnx` was trained and exported with livekit-wakeword |
 | The streaming loop (`_Stream` in `model.py`) | Python | ported to Rust: 1280-sample (80 ms) blocks, `int16 / 32768`, state fed back through `<name>_out`, starts from zeros warmed up with 2 s of silence |
 | Trigger rule | threshold + 2 s minimum interval | the same |
-| Around it | none | microphone capture (WASAPI) and 48→16 kHz resampling, reconnection when the microphone drops, low priority and EcoQoS, the micro → standard cascade, trigger mining (`--mine`), the stdin/JSON protocol |
+| Around it | none | microphone capture (WASAPI) and 48→16 kHz resampling, reconnection when the microphone drops, EcoQoS, the micro → standard cascade, trigger mining (`--mine`), the stdin/JSON protocol |
 
 Measured on the four old T4 recordings, the per-frame difference from livekit in Python is at most 2.9e-8,
 and the detections are identical at 10 thresholds from 0.1 to 0.95 (below). From the microphone at 48 kHz,
@@ -185,8 +185,12 @@ whole process tree summed; `results\side_by_side.py`):
   (~10 ms, ~100×/s) and does not let us change it. The callback only averages the channels and gathers
   80 ms; the model thread wakes 12.5×/s (every 80 ms). Hence the ~119 context switches/s. Going lower would
   need our own WASAPI in polling mode (no event), reading every 80 ms: a possible improvement, outside cpal.
-- **Process:** `BELOW_NORMAL` priority + EcoQoS (`SetProcessInformation(ProcessPowerThrottling)`
+- **Process:** normal priority + EcoQoS (`SetProcessInformation(ProcessPowerThrottling)`
   with `EXECUTION_SPEED` and `IGNORE_TIMER_RESOLUTION`); no `timeBeginPeriod`. `--no-eco` turns it off.
+  The priority was `BELOW_NORMAL`, and other programs using every core left the engine deaf: tied to 1, 2 and 4 cores
+  that other processes kept at 100%, it got less than 0.1 s of CPU in half a minute and heard 0 of 8 "ei luna".
+  At normal priority it heard all 8, and the commands came out 0.1 to 1.3 s after they were decided. It asks for the
+  normal priority because a process inherits a low one from whatever starts it, and Task Scheduler's is `BELOW_NORMAL`.
 - **EcoQoS caused audio loss.** With the whole process in EcoQoS, WASAPI flagged discontinuities
   (`DATA_DISCONTINUITY`, lost samples) 2–3 times per minute; without EcoQoS, none. Fix: the cpal capture
   thread leaves EcoQoS (`SetThreadInformation` in the first callback) and the WASAPI buffer went up to
@@ -464,7 +468,8 @@ crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accu
   means that no piece was clear, and `partes_com_erro` counts the ones lost to an error. A command that
   is given up (`novo_gatilho`) also drops the pieces before it.
 - **The engine keeps listening.** Transcription runs on its own thread, fed from memory (no WAV is needed).
-  EcoQoS is off only while it works: with EcoQoS and low priority the same model took 520 ms instead of 455.
+  EcoQoS is off only while it works: with it on, and the low priority of that time, the same model took 520 ms
+  instead of 455.
 - **Memory is not trimmed** after the model loads: Windows would move its 3 GB out, and the next command would
   wait for them (656 ms instead of 454 in a test).
 
