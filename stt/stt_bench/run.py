@@ -22,7 +22,7 @@ import numpy as np
 import psutil
 
 ROOT = Path(__file__).resolve().parent
-DATA, OUT, MODELS = ROOT / "data", ROOT / "out", ROOT / "models"
+DATA, OUT, MODELS = ROOT / "data", ROOT / "out", ROOT.parents[1] / "models"
 RUNNER = ROOT / "runner/target/release/stt_runner.exe"
 ORT = ROOT / ".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"
 GPU_SITE = ROOT / "gpu_ort/.venv/Lib/site-packages"
@@ -40,7 +40,7 @@ CANDIDATES = {  # name -> (weights, runner options)
     "cohere-nano-gpu": ("cohere-nano-int8", ["--engine", "cohere", "--gpu", "1"]),
     "whisper-turbo-gpu": ("whisper-turbo", []),
     "whisper-large-v3-gpu": ("whisper-large-v3", []),
-    "luna-stt": ("cohere-2b-int8", []),  # this repository's library, with names.txt
+    "luna-stt": ("cohere-2b-int8", []),  # ../src, with names.txt
     "luna-stt-nano": ("cohere-nano-int8", []),
 }
 LATENCY_THREADS = (2, 4, 8)

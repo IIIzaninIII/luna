@@ -531,7 +531,6 @@ dependencies = [
 [[package]]
 name = "luna_stt"
 version = "0.1.0"
-source = "git+https://github.com/IIIzaninIII/luna-stt?rev=73540fa#73540fa6e69312ea36d3c28a46fd2d003a923a9b"
 dependencies = [
  "ort",
  "rustfft",
@@ -542,7 +541,6 @@ dependencies = [
 [[package]]
 name = "luna_vad"
 version = "0.1.0"
-source = "git+https://github.com/IIIzaninIII/luna-vad?tag=v0.1.0#9219f9a031f4554ee756b74d6c097481dd579bd1"
 dependencies = [
  "ort",
  "rustfft",

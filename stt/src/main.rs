@@ -12,11 +12,6 @@ use luna_stt::{Options, RATE, Stt, Transcript, names, wav};
 use serde_json::{Map, Value, json};
 
 const MODEL: &str = "cohere-2b-int8";
-/// Where ONNX Runtime usually is, relative to the folder that holds this repository.
-const ORT_VENVS: [&str; 2] = [
-    "luna-stt/stt_bench/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
-    "livekit-wakeword/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
-];
 
 const HELP: &str = "\
 usage: luna_stt (--wav FILE.wav... | --events) [options]
@@ -31,8 +26,7 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
                     repository, if there is one)
   --name-margin N   how much less likely than the original the text with the name may be (default 6)
   --threads N       default 4
-  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then the venvs of stt_bench and
-                    livekit-wakeword)";
+  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)";
 
 struct Arguments {
     wavs: Vec<PathBuf>,
@@ -108,9 +102,9 @@ fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
 }
 
-/// Repository root when running from target/<profile>/luna_stt.exe.
+/// Repository root when running from stt/target/<profile>/luna_stt.exe.
 fn repo_dir() -> Option<PathBuf> {
-    exe_dir().and_then(|d| d.ancestors().nth(2).map(Path::to_path_buf))
+    exe_dir().and_then(|d| d.ancestors().nth(3).map(Path::to_path_buf))
 }
 
 /// A file next to the exe or in the repository, if it exists.
@@ -123,15 +117,13 @@ fn model_folder(model: &Path) -> PathBuf {
         return model.to_path_buf();
     }
     let name = model.to_string_lossy();
-    near(&format!("models/{name}")).or_else(|| near(&format!("stt_bench/models/{name}"))).unwrap_or(model.to_path_buf())
+    near(&format!("models/{name}")).unwrap_or(model.to_path_buf())
 }
 
 fn ort_path(given: Option<PathBuf>) -> PathBuf {
-    let beside = || repo_dir().and_then(|r| r.parent().map(Path::to_path_buf));
     given
         .or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from))
         .or_else(|| near("onnxruntime.dll"))
-        .or_else(|| ORT_VENVS.iter().filter_map(|v| Some(beside()?.join(v))).find(|p| p.exists()))
         .unwrap_or("onnxruntime.dll".into())
 }
 

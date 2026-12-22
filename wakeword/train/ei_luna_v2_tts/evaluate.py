@@ -14,7 +14,7 @@ from livekit_wakeword_bench import benchmark
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = REPO.parent
+BASE = REPO.parents[1]
 MODELS = {
     "v1": BASE / "treino" / "ei_luna" / "ei_luna.onnx",          # earlier runs, outside this repository
     "v2": BASE / "treino" / "ei_luna_v2" / "ei_luna_v2.onnx",

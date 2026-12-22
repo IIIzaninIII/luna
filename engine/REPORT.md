@@ -1,7 +1,7 @@
 # luna_engine: 24/7 runtime for the "ei luna" wake word, in Rust
 
-(The engine lived in [luna-wakeword](https://github.com/IIIzaninIII/luna-wakeword) until 2026-12-21. Paths below that
-start with `train\`, `collect\`, `mining\` or `verifier\` are there.)
+(Paths below that start with `train\`, `collect\`, `mining\` or `verifier\` are in [`wakeword/`](../wakeword), where
+the engine lived until 2026-12-21.)
 
 (Named `motor_rs` while it was being built; renamed when the repository was translated to English.)
 
@@ -43,11 +43,10 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
   at 0.5): the later phases only swap the file. See `train\ei_luna_r1\RESULTS.md` and
   `train\ei_luna_v2_tts\RESULTS.md`. The parity, protocol and live tests below were done with v1; RAM and CPU
   were measured with both.
-- The default model is looked up next to the exe, in the repository (`engine\target\release\..\..\..`) and in a
-  `luna-wakeword` checkout next to it.
+- The default model is looked up next to the exe, then in `wakeword\` in the repository
+  (`engine\target\release\..\..\..`).
 - ONNX Runtime is loaded dynamically (crate `ort` 2.0.0-rc.15 with `load-dynamic`, no
-  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, this repository (where `install.ps1` puts it), and finally
-  `livekit-wakeword\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime.dll` next to this repository
+  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it)
   (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
 - `--mic A50` is more robust than `--mic 0`: the A50 is wireless and, if it turns off, the
   indices change. Either way, after the first opening the engine reopens by device **ID** (not by
@@ -92,7 +91,7 @@ format; a new format would need the engine updated.
 `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
 `Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
 (priority/EcoQoS), `src\wav.rs`, `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper log-mel, Smart Turn and
-the command state machine are the `luna_vad` crate ([luna-vad](https://github.com/IIIzaninIII/luna-vad), v0.1.0). Scripts: `parity.py`, `measure.py`.
+the command state machine are the `luna_vad` crate ([`vad/`](../vad)). Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)
 
@@ -332,12 +331,10 @@ implementation is the Python prototype in `<project>\ouvido\`.
 
 | model | file | license | sha256 |
 |---|---|---|---|
-| Silero VAD v6.3 (16 kHz, opset 15) | `luna-vad\models\silero_vad_16k_op15.onnx` (1.25 MB) | MIT | `59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b` |
-| Smart Turn v3.2 CPU (int8) | `luna-vad\models\smart-turn-v3.2-cpu.onnx` (8.7 MB) | BSD-2-Clause | `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f` |
+| Silero VAD v6.3 (16 kHz, opset 15) | `vad\models\silero_vad_16k_op15.onnx` (1.25 MB) | MIT | `59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b` |
+| Smart Turn v3.2 CPU (int8) | `vad\models\smart-turn-v3.2-cpu.onnx` (8.7 MB) | BSD-2-Clause | `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f` |
 
-The code and both models live in the [luna-vad](https://github.com/IIIzaninIII/luna-vad) repository
-(Cargo pulls the `luna_vad` crate from its v0.1.0 tag). The models are looked for next to the exe, in
-this repository's `models\`, then in a `luna-vad` checkout next to this repository; `--vad-model` and
+The code and both models live in [`vad/`](../vad). The models are looked for next to the exe, then there; `--vad-model` and
 `--turn-model` override that.
 
 **How it works** (`luna_vad::Comando`, all values are options):
@@ -416,8 +413,8 @@ this repository's `models\`, then in a `luna-vad` checkout next to this reposito
 
 ### Text (`--texto`, 2026-12-21)
 
-`--texto` is `--comando` plus the text of each piece, from the [luna-stt](https://github.com/IIIzaninIII/luna-stt)
-crate (Cohere Transcribe 2, int8, 4 threads on the CPU; accuracy and limits are measured there).
+`--texto` is `--comando` plus the text of each piece, from the `luna_stt`
+crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accuracy and limits are measured there).
 
 - **Output.** The `--comando` lines do not change. The text comes in a line of its own when it is ready:
   `{"transcricao": true, "final", "parte", "inicio_s", "gatilho_s", "texto", "confianca", "stt_ms"}`, with

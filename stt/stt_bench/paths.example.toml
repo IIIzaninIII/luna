@@ -10,9 +10,9 @@ music = ["C:/path/to/musan_music"]
 noise = ["C:/path/to/musan_noise"]
 voices = ["C:/path/to/wham"]
 
-# luna-vad release build: its cut of the clean recording is what the STT receives
+# vad/ release build: its cut of the clean recording is what the STT receives
 [tools]
-luna_vad = "../../luna-vad/target/release/luna_vad.exe"
+luna_vad = "../../vad/target/release/luna_vad.exe"
 
 # Optional public sets (parquet). Several candidates were trained on both: a sanity check, not the exam.
 [public]

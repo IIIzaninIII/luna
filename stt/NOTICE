@@ -1,6 +1,6 @@
 Copyright 2026 Zanin
 
-Licensed under the Apache License, Version 2.0 (see LICENSE).
+Licensed under the Apache License, Version 2.0 (see ../LICENSE).
 
 The way the model is driven (features, prompt, decoder cache) follows parakeet-rs
 (https://github.com/altunenes/parakeet-rs), Copyright (c) 2025 Enes Altun, MIT OR Apache-2.0.

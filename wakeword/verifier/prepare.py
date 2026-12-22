@@ -7,7 +7,7 @@ the engine's Gate). Sources:
   - held_out: collect/clips/test (never trained on);
   - t4: <project>/fontes/testes/dados/t4_ei_luna (perto = near, tv, baixo = quiet, confusas = confusables),
         recorded on another day;
-  - live: the two recordings of the live script (engine/results, in luna);
+  - live: the two recordings of the live script (../engine/results);
   - t3: r1's triggers at the threshold over the 16 h of MLS pt (from results/t3_ei_luna_r1_[ab].json);
   - impostors: random chunks of MLS and of the ambient recordings with TV, no detector (voice only).
 Writes data/events/*.wav, data/events.json and data/enrollment/*.wav (isolated training positives, to
@@ -31,7 +31,7 @@ from livekit.wakeword import WakeWordModel
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-BASE = REPO.parent
+BASE = REPO.parents[1]
 MODEL = REPO / "models" / "ei_luna_r1.onnx"
 RATE, BLOCK = 16000, 1280
 BEFORE, AFTER = 2.0, 0.25
@@ -40,7 +40,7 @@ DATA = HERE / "data"
 T4 = BASE / "fontes" / "testes" / "dados" / "t4_ei_luna"
 T3 = BASE / "fontes" / "testes" / "dados" / "t3" / "wav"
 RES = BASE / "fontes" / "testes" / "resultados"
-LIVE = BASE / "luna" / "engine" / "results"
+LIVE = REPO.parent / "engine" / "results"
 TEST = REPO / "collect" / "clips" / "test"
 PARQUET = REPO / "collect" / "parquet_real" / "data"
 

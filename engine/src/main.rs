@@ -11,8 +11,8 @@
 //!          --no-eco (no lower priority, no EcoQoS, no memory trimming)  --verbose
 //!          --mine DIR [--collect 0.3]  (phase C: saves audio and score of every near trigger; see mining.rs)
 //!          --micro X_micro_audio.onnx [--suspect 0.1]  (phase F: always-on micro → standard cascade)
-//!          --comando  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: the luna-vad crate)
-//!          --texto  (--comando, and what was said in each command: the luna-stt crate)
+//!          --comando  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: ../vad)
+//!          --texto  (--comando, and what was said in each command: ../stt)
 //!          --cascata  (Silero always on; the wake-word model only runs while there is speech)
 
 mod capture;
@@ -31,28 +31,22 @@ use std::time::{Duration, Instant};
 use ort::session::Session;
 
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
-/// Silero VAD + Smart Turn and the command state machine live in the luna-vad repository.
+/// Silero VAD + Smart Turn and the command state machine live in ../vad.
 use luna_vad as turno;
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
-/// and loud TV (see train/ei_luna_r2/RESULTS.md).
+/// and loud TV (see wakeword/train/ei_luna_r2/RESULTS.md).
 /// Before: r1 at 0.4 and 0.45; ei_luna_v2_tts at 0.7; and before that the v1 model at 0.5.
 const DEFAULT_MODEL: &str = "models/ei_luna_r2.onnx";
 const DEFAULT_THRESHOLD: f32 = 0.45;
-/// Without the onnxruntime.dll of install.ps1: the one of a venv, relative to the folder that holds this repository.
-/// The one luna-stt/stt_bench installs serves too.
-const ORT_VENVS: [&str; 2] = [
-    "livekit-wakeword/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
-    "luna-stt/stt_bench/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
-];
 /// Minimum interval between detections.
 const INTERVAL: u64 = 2 * RATE as u64;
 /// Thresholds at which --wav mode lists detections in the JSON.
 const THRESHOLDS: [f64; 10] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95];
-/// Voice activity (MIT) and end of turn (BSD-2) for --comando and --cascata, from luna-vad (see vad_file).
+/// Voice activity (MIT) and end of turn (BSD-2) for --comando and --cascata, from vad/ (see part_file).
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
 const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
-/// Speech to text (Apache-2.0) for --texto, from luna-stt (see stt_folder).
+/// Speech to text (Apache-2.0) for --texto (see stt_folder).
 const DEFAULT_STT_MODEL: &str = "cohere-2b-int8";
 /// --cascata: the VAD's "suspicion", the audio replayed to the wake-word model when it wakes, and how
 /// long it stays awake after the last speech (vad_bench T5: 1 s of pre-roll, 300 ms of hold).
@@ -98,10 +92,9 @@ struct Options {
 const HELP: &str = "\
 usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --protocol) [options]
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
-                    exe, in this repository or in a luna-wakeword checkout next to it)
+                    exe, or in wakeword/ in this repository)
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
-  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, this repository, then the venv of a
-                    livekit-wakeword or luna-stt/stt_bench next to this repository)
+  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav)
   --no-eco          does not lower the priority, turn on EcoQoS or trim memory
@@ -142,10 +135,9 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
   --texto           --comando, and after each piece a JSON line with what was said, from Cohere Transcribe 2
                     on the CPU: {\"transcricao\": true, \"final\": .., \"texto\": .., \"confianca\": ..}
                     (\"duvidoso\": probably noise; \"texto_completo\": all the pieces of a long speech)
-    --stt-model M        folder of the model, or its name in models\\ or in a luna-stt checkout next to this
-                         repository (default cohere-2b-int8; cohere-nano-int8 is lighter)
-    --names FILE         names the text may have, one per line (default: nomes.txt next to the exe, in this
-                         repository or in luna-stt, if there is one)
+    --stt-model M        folder of the model, or its name in models\\ (default cohere-2b-int8; cohere-nano-int8 is lighter)
+    --names FILE         names the text may have, one per line (default: nomes.txt next to the exe or in this
+                         repository, if there is one)
   --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
                     speech (1 s replayed on waking); cannot be used with --micro";
 
@@ -154,7 +146,7 @@ fn read_options() -> Result<Options, String> {
     let mut mode = None;
     let mut o = Options {
         mode: Mode::List,
-        model: default_model(),
+        model: part_file("wakeword", DEFAULT_MODEL),
         ort: None,
         threshold: DEFAULT_THRESHOLD,
         json: None,
@@ -168,8 +160,8 @@ fn read_options() -> Result<Options, String> {
         comando: false,
         cascata: false,
         no_trigger: false,
-        vad_model: vad_file(DEFAULT_VAD_MODEL),
-        turn_model: vad_file(DEFAULT_TURN_MODEL),
+        vad_model: part_file("vad", DEFAULT_VAD_MODEL),
+        turn_model: part_file("vad", DEFAULT_TURN_MODEL),
         texto: false,
         stt_model: DEFAULT_STT_MODEL.into(),
         names: None,
@@ -300,11 +292,6 @@ fn repo_dir() -> Option<PathBuf> {
     exe_dir().and_then(|d| d.ancestors().nth(3).map(Path::to_path_buf))
 }
 
-/// models/ei_luna_r2.onnx: next to the exe, in this repository, or in the luna-wakeword checkout next to it.
-fn default_model() -> PathBuf {
-    sibling_file("luna-wakeword", DEFAULT_MODEL)
-}
-
 /// A file next to the exe if it is there, otherwise in the repository.
 fn default_file(rel: &str) -> PathBuf {
     let candidates = [exe_dir(), repo_dir()];
@@ -317,36 +304,20 @@ fn default_file(rel: &str) -> PathBuf {
     PathBuf::from(rel)
 }
 
-/// A file of a checkout next to this repository, if it exists.
-fn beside(rel: &str) -> Option<PathBuf> {
-    repo_dir().and_then(|r| r.parent().map(|b| b.join(rel))).filter(|p| p.exists())
-}
-
-/// A file next to the exe, in this repository, or in the checkout of `repo` next to it.
-fn sibling_file(repo: &str, rel: &str) -> PathBuf {
+/// A model that comes with a part of this repository: next to the exe (the release package) or in the part's folder.
+fn part_file(part: &str, rel: &str) -> PathBuf {
     let p = default_file(rel);
-    if p.exists() { p } else { beside(&format!("{repo}/{rel}")).unwrap_or(p) }
+    if p.exists() { p } else { default_file(&format!("{part}/{rel}")) }
 }
 
-/// A luna-vad model.
-fn vad_file(rel: &str) -> PathBuf {
-    sibling_file("luna-vad", rel)
-}
-
-/// The folder of a luna-stt model: as given, or its name next to the exe, in this repository, or in the
-/// luna-stt checkout next to it (stt_bench/download.py puts it there).
+/// The folder of a speech model: as given, or its name in models/, next to the exe or in this repository.
 fn stt_folder(model: &Path) -> PathBuf {
-    let name = model.to_string_lossy();
-    let p = default_file(&format!("models/{name}"));
-    if model.is_dir() || p.is_dir() {
-        return if model.is_dir() { model.to_path_buf() } else { p };
-    }
-    ["models", "stt_bench/models"].iter().find_map(|d| beside(&format!("luna-stt/{d}/{name}"))).unwrap_or(p)
+    if model.is_dir() { model.to_path_buf() } else { default_file(&format!("models/{}", model.to_string_lossy())) }
 }
 
 /// The list of names for --texto: --names, or a nomes.txt if there is one.
 fn read_names(o: &Options) -> Result<Vec<String>, String> {
-    let default = || Some(default_file("nomes.txt")).filter(|p| p.exists()).or_else(|| beside("luna-stt/nomes.txt"));
+    let default = || Some(default_file("nomes.txt")).filter(|p| p.exists());
     let Some(file) = o.names.clone().or_else(default) else { return Ok(Vec::new()) };
     let list = std::fs::read_to_string(&file).map_err(|e| format!("read {}: {e}", file.display()))?;
     Ok(luna_stt::names::read_list(&list))
@@ -359,8 +330,7 @@ fn ort_path(o: &Options) -> PathBuf {
     if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
         return p.into();
     }
-    let p = default_file("onnxruntime.dll");
-    if p.exists() { p } else { ORT_VENVS.iter().find_map(|v| beside(v)).unwrap_or(p) }
+    default_file("onnxruntime.dll")
 }
 
 /// ONNX Runtime with 1 thread and no busy spinning (same as the comparison harness's

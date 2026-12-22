@@ -1,8 +1,8 @@
-# luna-stt
+# stt
 
 What was said: the speech-to-text of the Luna assistant, after the wake word
-([luna-wakeword](https://github.com/IIIzaninIII/luna-wakeword)) and the command cut
-([luna-vad](https://github.com/IIIzaninIII/luna-vad)). Brazilian Portuguese first, local, on Windows, in Rust.
+([`wakeword/`](../wakeword)) and the command cut
+([`vad/`](../vad)). Brazilian Portuguese first, local, on Windows, in Rust.
 
 It runs [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (int8) on the CPU, so the
 GPU stays with the LLM. The model was chosen in [`stt_bench/`](stt_bench), against six others, on real commands
@@ -16,7 +16,7 @@ with hesitations and household noise. On top of the model it adds:
 
 ```
 cargo build --release
-cd stt_bench && uv sync && uv run python download.py cohere-2b-int8 && cd ..      (3.1 GB, and onnxruntime.dll)
+powershell -ExecutionPolicy Bypass -File ..\install.ps1      (the model, 3.1 GB, and onnxruntime.dll)
 target\release\luna_stt.exe --wav command.wav
 luna_vad --stdin --continuo | target\release\luna_stt.exe --events
 ```
@@ -29,11 +29,11 @@ each one that has a `wav`:
 `duvidoso` marks what is probably not a command; the text still comes, and who receives it decides. The last piece
 of a long speech also brings `texto_completo`.
 
-Names go in `nomes.txt`, one per line, in this folder (git ignores it) or wherever `--names` says.
+Names go in `nomes.txt`, one per line, in the root of the repository (git ignores it) or wherever `--names` says.
 `--model cohere-nano-int8` is the light option. Every option: `luna_stt --help`.
 
 As a library: `Stt::open(&environment, folder, Options::default())`, then `transcribe(&samples)`. It uses the same
-`ort` version as luna-vad, so both share one ONNX Runtime in the process.
+`ort` version as `luna_vad`, so both share one ONNX Runtime in the process.
 
 ## Results
 
@@ -52,11 +52,11 @@ does not show (one speaker, 30 sentences), is in [stt_bench](stt_bench/README.md
 | RAM | 3.8 GB | 0.9 GB |
 | CPU between commands | 0% | 0% |
 
-luna-vad already stops 93 of those 100 noise clips; with both, 2 get through.
+luna_vad already stops 93 of those 100 noise clips; with both, 2 get through.
 
 The limits for names and confidence were chosen on these same recordings, with a single name that is really said in
 them: expect somewhat less elsewhere.
 
 ## License
 
-Apache 2.0 (see `LICENSE` and `NOTICE`). Audio, transcripts and model weights are never in this repository.
+Apache 2.0 (see `../LICENSE` and `NOTICE`). Audio, transcripts and model weights are never in this repository.

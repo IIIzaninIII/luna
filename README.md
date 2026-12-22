@@ -13,9 +13,9 @@ One program, `luna_engine` (Rust), listens 24 hours a day:
 
 | step | what does it | made and measured in |
 |---|---|---|
-| 1. "ei luna" | a wake-word model of our own, trained with livekit-wakeword | [luna-wakeword](https://github.com/IIIzaninIII/luna-wakeword) |
-| 2. where the command starts and ends | Silero VAD + Smart Turn v3.2, which waits through hesitations | [luna-vad](https://github.com/IIIzaninIII/luna-vad) |
-| 3. what was said | Cohere Transcribe 2 on the CPU, with a confidence and a list of names | [luna-stt](https://github.com/IIIzaninIII/luna-stt) |
+| 1. "ei luna" | a wake-word model of our own, trained with livekit-wakeword | [`wakeword/`](wakeword) |
+| 2. where the command starts and ends | Silero VAD + Smart Turn v3.2, which waits through hesitations | [`vad/`](vad) |
+| 3. what was said | Cohere Transcribe 2 on the CPU, with a confidence and a list of names | [`stt/`](stt) |
 
 ## Install
 
@@ -27,7 +27,7 @@ cd luna
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-The script downloads the models and ONNX Runtime into this folder (3.2 GB), checks each file, and builds the engine.
+The script downloads the speech model and ONNX Runtime into this folder (3.2 GB), checks each file, and builds the engine.
 With `-Model cohere-nano-int8` it is 0.8 GB, and with `-Model none` there is no text, only the cut command.
 
 ## Use
@@ -54,7 +54,7 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 ## Results
 
 On a Ryzen 7 7800X3D with a headset (Astro A50), one speaker. How each was measured, and its limits, is in the
-repository of each step and in [`engine/REPORT.md`](engine/REPORT.md).
+folder of each step and in [`engine/REPORT.md`](engine/REPORT.md).
 
 | | |
 |---|---|
@@ -75,14 +75,16 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 | | |
 |---|---|
 | `engine/` | the program. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
+| `wakeword/` | the "ei luna" model, how it was trained and tested |
+| `vad/` | where the command starts and ends: library, small program and the two models |
+| `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
 
-If you develop the parts, clone `luna-wakeword`, `luna-vad` or `luna-stt` next to this folder: the engine and
-`install.ps1` use the models they already have. The code of `luna-vad` and `luna-stt` comes from the versions pinned
-in `engine/Cargo.toml`.
+Until 2026-12-22 the last three were repositories of their own (luna-wakeword, luna-vad and luna-stt); their history
+came along.
 
 ## License
 
-Apache 2.0 (see `LICENSE` and `NOTICE`, which lists what is downloaded and its licenses). The "ei luna" model was
+Apache 2.0 (see `LICENSE` and `NOTICE`, which lists the models and what is downloaded, with their licenses). The "ei luna" model was
 trained partly with synthetic voices from XTTS-v2, whose license does not allow commercial use. No recording, name
 or transcript of the owner is in this repository.

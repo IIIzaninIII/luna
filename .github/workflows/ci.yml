@@ -37,3 +37,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "luna_engine --texto failed ($LASTEXITCODE)" }
           $lines
           if (-not ($lines -match '"sem_fala"')) { throw "silence should give up with sem_fala" }
+
+      - name: The speech library and its program
+        working-directory: stt
+        run: cargo test --release --locked
+
+      - name: The command cutter
+        working-directory: vad
+        run: cargo test --release --locked
+
+  python:
+    name: Python scripts (syntax)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compile every script
+        run: python -m compileall -q engine wakeword stt/stt_bench

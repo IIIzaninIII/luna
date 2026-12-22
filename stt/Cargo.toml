@@ -14,7 +14,7 @@ name = "luna_stt"
 path = "src/main.rs"
 
 [dependencies]
-# the same ort as luna-vad and luna_engine: one process has one ONNX Runtime (load-dynamic, no download)
+# the same ort as luna_vad and luna_engine: one process has one ONNX Runtime (load-dynamic, no download)
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 rustfft = "6.4.1"
 serde_json = { version = "1", features = ["preserve_order"] }

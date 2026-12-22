@@ -28,7 +28,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-BASE = REPO.parent
+BASE = REPO.parents[1]
 KWS = BASE / "sherpa-onnx" / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 SUF = "epoch-12-avg-2-chunk-16-left-64.int8.onnx"
 T3 = BASE / "fontes" / "testes" / "dados" / "t3" / "wav"

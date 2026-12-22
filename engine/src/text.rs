@@ -1,4 +1,4 @@
-//! --texto: writes what was said in each command, with luna-stt, on a thread of its own: transcribing takes
+//! --texto: writes what was said in each command, with ../stt, on a thread of its own: transcribing takes
 //! about half a second, and the microphone, the wake word and the VAD must not wait for it.
 
 use std::path::Path;

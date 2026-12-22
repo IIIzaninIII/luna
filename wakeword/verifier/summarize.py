@@ -13,7 +13,7 @@ from pathlib import Path
 
 from verify import DATA
 
-RES = Path(__file__).resolve().parents[2] / "fontes" / "testes" / "resultados"  # outside this repository
+RES = Path(__file__).resolve().parents[3] / "fontes" / "testes" / "resultados"  # outside this repository
 T3_HOURS = 16.38
 
 

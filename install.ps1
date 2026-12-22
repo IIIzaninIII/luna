@@ -1,13 +1,12 @@
 <#
 .SYNOPSIS
-  Downloads what Luna needs (models and ONNX Runtime) and builds the engine.
+  Downloads what Luna needs (the speech model and ONNX Runtime) and builds the engine.
 
     powershell -ExecutionPolicy Bypass -File install.ps1
     powershell -ExecutionPolicy Bypass -File install.ps1 -Model cohere-nano-int8
 
   Everything stays in this folder. Each file is pinned to a version and checked against its SHA-256. Run it again
-  to continue an interrupted download. Files that a luna-wakeword, luna-vad or luna-stt checkout next to this
-  folder already has are not downloaded: the engine finds them there.
+  to continue an interrupted download. The small models ("ei luna", voice activity, end of turn) already come along.
 
 .PARAMETER Model
   Speech to text: cohere-2b-int8 (3.1 GB, 3.8 GB of RAM, the most accurate), cohere-nano-int8 (0.7 GB, 0.9 GB of
@@ -45,24 +44,10 @@ function Get-Checked($path, $url, $hash) {
     Move-Item $part $path
 }
 
-$github = "https://raw.githubusercontent.com/IIIzaninIII"
-$wakeword = "$github/luna-wakeword/a02c7fdedc29d11bda00e90eb8547c0770c44f33"
-$vad = "$github/luna-vad/9219f9a031f4554ee756b74d6c097481dd579bd1"
 $parakeetRs = "https://huggingface.co/altunenes/parakeet-rs/resolve/6dc29320cd91b7f89552bd27cf2042faebc65f70"
 
-# file here, the same file in a checkout next to this folder, address, SHA-256
-$files = @(
-    , @("models\ei_luna_r2.onnx", "luna-wakeword\models\ei_luna_r2.onnx", "$wakeword/models/ei_luna_r2.onnx",
-        "4fa51c6ec9110d9610e42844534b94d50fa1233cef77166cf268d34c64f0917c")
-    , @("models\silero_vad_16k_op15.onnx", "luna-vad\models\silero_vad_16k_op15.onnx", "$vad/models/silero_vad_16k_op15.onnx",
-        "59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b")
-    , @("models\smart-turn-v3.2-cpu.onnx", "luna-vad\models\smart-turn-v3.2-cpu.onnx", "$vad/models/smart-turn-v3.2-cpu.onnx",
-        "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f")
-    , @("licenses\silero-vad-MIT.txt", "luna-vad\LICENSES\silero-vad-MIT.txt", "$vad/LICENSES/silero-vad-MIT.txt",
-        "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b")
-    , @("licenses\smart-turn-BSD-2-Clause.txt", "luna-vad\LICENSES\smart-turn-BSD-2-Clause.txt", "$vad/LICENSES/smart-turn-BSD-2-Clause.txt",
-        "0d66364067f678c08586ebb60a16a2aed4fa081ec11057df35585759ce0e774f")
-)
+# file here, address, SHA-256
+$files = @()
 $speech = @{
     "cohere-2b-int8" = @("cohere-transcribe-2.0", [ordered]@{
         "encoder_model_quantized.onnx" = "17f172ba1be8be8bb6f28a0ec892fdcd0c12703eef9fc73a7928cde8aca21150"
@@ -82,15 +67,13 @@ $speech = @{
 if ($Model -ne "none") {
     $folder, $parts = $speech[$Model]
     foreach ($name in $parts.Keys) {
-        $files += , @("models\$Model\$name", "luna-stt\stt_bench\models\$Model\$name", "$parakeetRs/$folder/$name", $parts[$name])
+        $files += , @("models\$Model\$name", "$parakeetRs/$folder/$name", $parts[$name])
     }
 }
 
 foreach ($f in $files) {
-    $file, $beside, $url, $hash = $f
-    # the engine only looks at the checkouts next to a clone, not next to the release package
+    $file, $url, $hash = $f
     if (Test-Path "$here\$file") { Write-Host "ok        $file" }
-    elseif ($build -and (Test-Path "$here\..\$beside")) { Write-Host "ok        ..\$beside" }
     else {
         Write-Host "download  $file"
         Get-Checked "$here\$file" $url $hash

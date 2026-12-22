@@ -1,4 +1,4 @@
-"""Downloads the candidate weights into models/ (about 12.6 GB; the CPU candidates alone, 4.7 GB), each one pinned to a revision.
+"""Downloads the candidate weights into models/, at the root of the repository (about 12.6 GB; the CPU candidates alone, 4.7 GB), each one pinned to a revision.
 
 Usage: uv run python download.py [candidate ...]
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 from huggingface_hub import snapshot_download
 
 ROOT = Path(__file__).resolve().parent
-MODELS = ROOT / "models"
+MODELS = ROOT.parents[1] / "models"
 
 PARAKEET_RS = ("altunenes/parakeet-rs", "6dc29320cd91b7f89552bd27cf2042faebc65f70")
 

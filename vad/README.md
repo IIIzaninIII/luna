@@ -1,4 +1,4 @@
-# luna-vad
+# vad
 
 The "ear" that runs after the wake word of a local voice assistant: it hears where the spoken command
 starts and ends, and hands it over as JSON and a WAV. It joins two open models:
@@ -6,8 +6,7 @@ starts and ends, and hands it over as JSON and a WAV. It joins two open models:
 - **Smart Turn v3.2** (BSD-2) is asked at every pause whether the sentence is finished, so a hesitation
   ("liga a luz da… é… da cozinha") does not cut the command.
 
-It is the Rust part of the "ouvido" work, taken out of `luna_engine`
-([luna-wakeword](https://github.com/IIIzaninIII/luna-wakeword)), where the same code runs as
+It is the `luna_vad` library, with a small program around it. [`engine/`](../engine) runs the same code as
 `--comando`. On the same audio both give identical output.
 
 ## How it decides
@@ -71,4 +70,4 @@ running the model. It costs nothing at rest: it only runs after the trigger.
 
 ## License
 
-Apache 2.0 (see `LICENSE` and `NOTICE`). The models keep their own licenses (`LICENSES/`).
+Apache 2.0 (see `../LICENSE` and `NOTICE`). The models keep their own licenses (`LICENSES/`).

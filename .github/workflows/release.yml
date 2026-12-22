@@ -31,7 +31,10 @@ jobs:
           $d = "dist\$name"
           New-Item -ItemType Directory -Force $d | Out-Null
           Copy-Item engine\target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE, README.md $d
-          Copy-Item -Recurse models, licenses $d
+          Copy-Item -Recurse licenses $d
+          Copy-Item vad\LICENSES\* $d\licenses
+          New-Item -ItemType Directory $d\models | Out-Null
+          Copy-Item wakeword\models\ei_luna_r2.onnx, vad\models\*.onnx $d\models
           "NAME=$name" | Out-File -Append $env:GITHUB_ENV
 
       - name: Smoke run from the package

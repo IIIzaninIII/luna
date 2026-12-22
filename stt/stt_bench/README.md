@@ -18,7 +18,7 @@ Results: [RESULTS.md](RESULTS.md).
   is not better than the original here.
 - **Nemotron 3.5** almost never invents text in noise (1 of 100 clips), but misses far more words. Only its
   fp32 export was tried.
-- **luna-stt**, the library of this repository, is Cohere on the CPU plus the two things below: 2.2% WER with the
+- **luna-stt**, the library in [`stt/`](..), is Cohere on the CPU plus the two things below: 2.2% WER with the
   2B and 5.1% with the Nano. `luna-stt` and `luna-stt-nano` use the names in `names.txt`.
 - **What Cohere alone leaves to solve**: it writes something in 15 (2B) or 22 (Nano) of 100 clips without speech, and
   writes "Javan" for "Djavan". Clean and verbatim modes gave practically the same text.
@@ -52,13 +52,13 @@ Both on these recordings, so they are optimistic.
 
 ## Running it
 
-Needs [uv](https://docs.astral.sh/uv/), Rust and a release build of luna-vad.
+Needs [uv](https://docs.astral.sh/uv/), Rust and a release build of [`vad/`](../../vad).
 
 ```
 cd stt_bench
 uv sync
 cargo build --release --manifest-path runner/Cargo.toml
-uv run python download.py            # 12.6 GB into models/
+uv run python download.py            # 12.6 GB into ../../models/
 copy paths.example.toml paths.toml   # then fill in where the recordings and noises are
 uv run python prepare.py             # clips into data/
 uv run python run.py accuracy

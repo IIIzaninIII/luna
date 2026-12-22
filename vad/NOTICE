@@ -1,6 +1,6 @@
 Copyright 2026 Zanin
 
-Licensed under the Apache License, Version 2.0 (see LICENSE).
+Licensed under the Apache License, Version 2.0 (see ../LICENSE).
 
 luna-vad uses two third-party models, kept in models/ with their licenses in LICENSES/:
 - Silero VAD v6.3 (models/silero_vad_16k_op15.onnx), Copyright (c) 2020-present Silero Team,

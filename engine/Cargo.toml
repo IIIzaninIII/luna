@@ -8,10 +8,10 @@ description = "Luna's ear, 24/7: the \"ei luna\" wake word, the command after it
 cpal = "0.18"
 # no download-binaries: loads the onnxruntime.dll that already exists (load-dynamic)
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
-# Silero VAD + Smart Turn (--comando, --cascata): https://github.com/IIIzaninIII/luna-vad
-luna_vad = { git = "https://github.com/IIIzaninIII/luna-vad", tag = "v0.1.0" }
-# Speech to text (--texto): https://github.com/IIIzaninIII/luna-stt
-luna_stt = { git = "https://github.com/IIIzaninIII/luna-stt", rev = "73540fa" }
+# Silero VAD + Smart Turn (--comando, --cascata)
+luna_vad = { path = "../vad" }
+# Speech to text (--texto)
+luna_stt = { path = "../stt" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Threading",

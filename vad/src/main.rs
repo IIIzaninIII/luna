@@ -14,8 +14,6 @@ use ort::session::Session;
 
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
 const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
-/// onnxruntime.dll of the livekit-wakeword venv, relative to the folder that holds this repository.
-const ORT_VENV: &str = "livekit-wakeword/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll";
 /// 20 ms blocks, the same as luna_engine --protocol.
 const BLOCK: usize = 320;
 
@@ -45,8 +43,7 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
   --wav FILE        offline (mono int16 WAV; other rates are resampled to 16 kHz); summary at the end
   --stdin           raw 16 kHz mono int16 on stdin
     --continuo      starts listening again after every command (otherwise stops after the first)
-  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then the livekit-wakeword
-                    venv next to this repository)
+  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --out DIR         folder for the command WAVs (default: comandos); --no-wav writes none
   --keep N          keeps the N newest WAVs in --out (default 50)
   --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
@@ -169,12 +166,12 @@ fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
 }
 
-/// Repository root when running from target/<profile>/luna_vad.exe.
+/// The vad/ folder when running from target/<profile>/luna_vad.exe.
 fn repo_dir() -> Option<PathBuf> {
     exe_dir().and_then(|d| d.ancestors().nth(2).map(Path::to_path_buf))
 }
 
-/// A file next to the exe if it is there, otherwise in the repository.
+/// A file next to the exe if it is there, otherwise in vad/.
 fn default_file(rel: &str) -> PathBuf {
     for dir in [exe_dir(), repo_dir()].iter().flatten() {
         let p = dir.join(rel);
@@ -197,7 +194,7 @@ fn ort_path(o: &Options) -> PathBuf {
             return p;
         }
     }
-    match repo_dir().and_then(|r| r.parent().map(|b| b.join(ORT_VENV))) {
+    match repo_dir().and_then(|r| r.parent().map(|b| b.join("onnxruntime.dll"))) {
         Some(p) => p,
         None => PathBuf::from("onnxruntime.dll"),
     }

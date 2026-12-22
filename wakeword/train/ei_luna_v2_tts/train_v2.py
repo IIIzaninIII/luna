@@ -24,7 +24,7 @@ from livekit.wakeword_train.pipeline import STANDARD_P_PARTY
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = REPO.parent  # the folder that holds this repository
+BASE = REPO.parents[1]  # the folder that holds luna/
 V2 = BASE / "treino" / "ei_luna_v2" / "ei_luna_v2.yaml"  # config of the v2 run, outside this repository
 LOCAL_TTS = REPO / "tts" / "output"
 NAME = "ei_luna_v2_tts"
