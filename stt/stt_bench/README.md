@@ -4,26 +4,35 @@ Which speech-to-text model should hear Luna's commands? This compares candidates
 really gets: short pt-BR commands with hesitations, cut by luna-vad, with and without household noise.
 Results: [RESULTS.md](RESULTS.md).
 
-## What the first round says (2026-12-21, Ryzen 7 7800X3D)
+## What it says (2026-12-21, Ryzen 7 7800X3D, RTX 4070 Ti 12 GB)
 
-- **Cohere Transcribe 2 Nano** makes the fewest errors (5.7% WER, 2.6% clean) and loses the least in noise.
-  Four threads are enough: about 140 ms per command and 1.1 GB of RAM.
-- **Parakeet v3** is a little faster (116 ms) and close in clean audio (3.4%), but it cannot be told the
-  language: 15 of the 540 clips came out in Cyrillic.
-- **Parakeet pt-BR** is not better than the original here.
-- **Nemotron 3.5** almost never invents text in noise (1 of 100 clips), but misses three times as many words
-  as the Nano. Only its fp32 export was tried.
-- **Left to solve with the Nano**: it writes something in 22 of 100 clips without speech, and no candidate
-  reliably gets "Djavan" right. Its clean and verbatim modes gave practically the same text.
+- **Cohere Transcribe 2 (2B)** makes half the errors of the next one: 2.7% WER, 86% of the commands exact,
+  and it loses the least in noise.
+- **It does not need the GPU.** After a pause, as between real commands, it takes about 340 ms on the GPU and
+  470 ms on the CPU. The GPU costs 4 GB of VRAM, and while the LLM is writing it goes up to 1.2 s; the CPU does
+  not change, and costs 4 GB of RAM.
+- **Cohere Transcribe 2 Nano** is the fast one: about 140 ms on the CPU, 1.1 GB of RAM, 5.7% WER.
+- **Whisper large-v3 and turbo** are no better than the Nano here and wrote something in all 100 clips without
+  speech. They are the only ones that always got "Djavan" right.
+- **Parakeet v3** cannot be told the language: 15 of the 540 clips came out in Cyrillic. The pt-BR fine-tuning
+  is not better than the original here.
+- **Nemotron 3.5** almost never invents text in noise (1 of 100 clips), but misses far more words. Only its
+  fp32 export was tried.
+- **Left to solve with Cohere**: it writes something in 15 (2B) or 22 (Nano) of 100 clips without speech, and
+  writes "Javan" for "Djavan". Clean and verbatim modes gave practically the same text.
 
 ## Candidates
 
-All run on the CPU, through [parakeet-rs](https://github.com/altunenes/parakeet-rs) 0.5.0 and the same `ort`
-version as luna-vad, so they can share its ONNX Runtime. `download.py` pins the revision of each one.
+The names ending in `-gpu` run on CUDA. All but Whisper go through
+[parakeet-rs](https://github.com/altunenes/parakeet-rs) 0.5.0 and the same `ort` version as luna-vad, so they
+can share its ONNX Runtime; Whisper goes through faster-whisper (int8_float16, beam 5). `download.py` pins the
+revision of each one.
 
 | candidate | model | weights | license of the weights |
 |---|---|---|---|
-| `cohere-nano-clean`, `cohere-nano-verbatim` | Cohere Transcribe 2 Nano, without / with fillers | int8, 0.7 GB | Apache-2.0 |
+| `cohere-2b-cpu`, `cohere-2b-gpu` | Cohere Transcribe 2 | int8, 3.1 GB | Apache-2.0 |
+| `cohere-nano-clean`, `cohere-nano-verbatim`, `cohere-nano-gpu` | Cohere Transcribe 2 Nano, without / with fillers | int8, 0.7 GB | Apache-2.0 |
+| `whisper-large-v3-gpu`, `whisper-turbo-gpu` | OpenAI Whisper large-v3 and its turbo version | fp16, 3.1 and 1.6 GB | MIT |
 | `parakeet-v3` | NVIDIA Parakeet TDT 0.6B v3 | int8, 0.7 GB | CC BY 4.0 |
 | `parakeet-ptbr` | the same, fine-tuned for pt-BR (TAGARELA) | int8, 0.7 GB | CC BY 4.0 |
 | `nemotron-3.5` | NVIDIA Nemotron 3.5 ASR Streaming 0.6B, 560 ms chunks | fp32, 2.6 GB | OpenMDW-1.1 |
@@ -36,11 +45,16 @@ Needs [uv](https://docs.astral.sh/uv/), Rust and a release build of luna-vad.
 cd stt_bench
 uv sync
 cargo build --release --manifest-path runner/Cargo.toml
-uv run python download.py            # 4.7 GB into models/
+uv run python download.py            # 12.6 GB into models/
 copy paths.example.toml paths.toml   # then fill in where the recordings and noises are
 uv run python prepare.py             # clips into data/
 uv run python run.py accuracy
 uv run python run.py latency         # leave the computer alone meanwhile
+uv sync --project gpu_ort            # from here on, only for the GPU: CUDA libraries, 4 GB
+uv sync --project gpu_whisper
+uv run python run.py accuracy gpu
+uv run python run.py latency gpu
+uv run python run.py llm gpu         # needs Ollama and the model named in run.py
 uv run python score.py               # tables, and RESULTS.md
 uv run pytest
 ```
@@ -65,7 +79,13 @@ uv run pytest
 - **Common Voice, MLS**: other speakers, read speech. Some candidates trained on them, so they are a sanity
   check and do not decide.
 - **Speed**: from samples in memory to text; 20 clean commands, each the median of 3 runs, after a warm-up.
-  Nemotron is timed over the whole clip, though in the assistant it would work while the person speaks.
+  "After a pause" is the closest to real use: one run, 8 s after the previous one, when the GPU has lowered its
+  clocks and has not seen a clip of that length. Nemotron is timed over the whole clip, though in the assistant it would work while the person speaks.
+
+- **VRAM**: the highest use of the whole GPU minus what the desktop used before; Windows does not tell it per
+  process, so take it as approximate.
+- **Next to the LLM**: the LLM is loaded first, then the STT. Its tokens per second are those of the answers it
+  wrote while the STT loaded and transcribed without rest, which is worse than real use.
 
 What it does not show: other speakers and microphones with real commands, far-field audio, and commands full
 of names and English terms, which these 30 sentences barely have.

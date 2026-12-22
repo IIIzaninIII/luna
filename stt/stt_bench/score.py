@@ -135,11 +135,23 @@ def report() -> str:
 
     if (OUT / "latency.json").exists():
         latency = json.loads((OUT / "latency.json").read_text(encoding="utf-8"))
-        parts.append("\n## Speed and memory (CPU, one model at a time, nothing else running from the bench)\n")
-        parts.append(table(["candidate", "threads", "median ms", "p90 ms", "max ms", "15 s clip ms", "load ms",
-                            "CPU s per audio s", "peak RAM MB"], [
-            [x["candidate"], str(x["threads"]), *(f"{x[k]:.0f}" for k in ("median_ms", "p90_ms", "max_ms", "long_ms", "load_ms")),
-             f"{x['cpu_per_s']:.2f}", f"{x['peak_mb']:.0f}"] for x in latency]))
+        number = lambda x, k: f"{x[k]:.0f}" if x.get(k) else "—"  # noqa: E731
+        parts.append("\n## Speed and memory (one model at a time, nothing else running from the bench)\n\n"
+                     "\"new length\": first run on a clip of that length. \"after a pause\": 8 s of rest before each command, "
+                     "one run.\nVRAM is what the GPU used above the desktop, at the peak.\n")
+        parts.append(table(["candidate", "threads", "median ms", "p90 ms", "max ms", "new length ms", "after a pause ms",
+                            "15 s clip ms", "load ms", "CPU s per audio s", "peak RAM MB", "VRAM MB"], [
+            [x["candidate"], str(x["threads"]), *(number(x, k) for k in (
+                "median_ms", "p90_ms", "max_ms", "new_ms", "paused_ms", "long_ms", "load_ms")),
+             f"{x['cpu_per_s']:.2f}", number(x, "peak_mb"), number(x, "vram_mb")] for x in latency]))
+
+    if (OUT / "llm.json").exists():
+        rows = json.loads((OUT / "llm.json").read_text(encoding="utf-8"))
+        parts.append(f"\n## Next to the LLM ({rows[0]['llm']} in Ollama, on the same GPU)\n")
+        parts.append(table(["candidate", "STT ms, LLM idle", "STT ms, LLM writing", "LLM tokens/s alone",
+                            "LLM tokens/s while transcribing", "LLM kept on the GPU"], [
+            [x["candidate"], f"{x['idle_ms']:.0f}", f"{x['busy_ms']:.0f}", f"{x['llm_alone_tps']:.0f}",
+             f"{x['llm_with_stt_tps']:.0f}", f"{x['llm_on_gpu']:.0f}%"] for x in rows]))
     return "\n".join(parts) + "\n"
 
 

@@ -1,4 +1,4 @@
-"""Downloads the candidate weights into models/ (about 4.7 GB), each one pinned to a revision.
+"""Downloads the candidate weights into models/ (about 12.6 GB; the CPU candidates alone, 4.7 GB), each one pinned to a revision.
 
 Usage: uv run python download.py [candidate ...]
 """
@@ -45,6 +45,30 @@ CANDIDATES = {
         *PARAKEET_RS,
         "nemotron-3.5-asr-streaming-0.6b-onnx",
         ["encoder.onnx", "encoder.onnx.data", "decoder_joint.onnx", "tokenizer.model", "config.json"],
+    ),
+    "cohere-2b-int8": (
+        *PARAKEET_RS,
+        "cohere-transcribe-2.0",
+        [
+            "encoder_model_quantized.onnx",
+            "encoder_model_quantized.onnx.data",
+            "decoder_model_merged_quantized.onnx",
+            "decoder_model_merged_quantized.onnx.data",
+            "tokenizer.json",
+            "README.md",
+        ],
+    ),
+    "whisper-turbo": (
+        "dropbox-dash/faster-whisper-large-v3-turbo",
+        "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+        "",
+        ["model.bin", "config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json", "README.md"],
+    ),
+    "whisper-large-v3": (
+        "Systran/faster-whisper-large-v3",
+        "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+        "",
+        ["model.bin", "config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json", "README.md"],
     ),
 }
 

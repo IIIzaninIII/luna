@@ -1,19 +1,22 @@
 //! stt_runner — transcribes a list of WAVs with one model, one at a time, and times each one.
 //!
 //! The first output line describes the load ({"load_ms": ...}); then one line per clip:
-//! {"id": ..., "text": ..., "ms": ..., "audio_s": ...}. `ms` goes from samples in memory to text.
+//! {"id": ..., "text": ..., "ms": ..., "ms_new": ..., "audio_s": ...}. `ms` goes from samples in memory to
+//! text (median of the repetitions); `ms_new` is the first repetition alone.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parakeet_rs::{CohereASR, ExecutionConfig, Nemotron, ParakeetTDT, TranscriptMode, Transcriber, ort};
 use serde_json::{Value, json};
 
 const USAGE: &str = "usage: stt_runner --engine cohere|tdt|nemotron --model DIR --list IN.jsonl --out OUT.jsonl --ort DLL
   --threads N       intra-op threads (default 4)
+  --gpu 1           CUDA; stops if the DLL has no CUDA or it does not load
   --repeat N        times each clip N times and keeps the median (default 1)
+  --pause S         waits S seconds before each clip, as between real commands (default 0)
   --mode M          cohere: clean (default) or verbatim
   --hotwords FILE   tdt, nemotron: one phrase per line
   --alpha A         strength of the hotwords (default 1.5)
@@ -28,7 +31,9 @@ struct Options {
     out: PathBuf,
     ort: PathBuf,
     threads: usize,
+    gpu: bool,
     repeat: usize,
+    pause: f64,
     mode: TranscriptMode,
     hotwords: Vec<String>,
     alpha: f32,
@@ -36,7 +41,7 @@ struct Options {
 
 fn options() -> Result<Options, Failure> {
     let (mut engine, mut model, mut list, mut out, mut dll) = (None, None, None, None, None);
-    let (mut threads, mut repeat, mut alpha) = (4, 1, 1.5);
+    let (mut threads, mut gpu, mut repeat, mut pause, mut alpha) = (4, false, 1, 0.0, 1.5);
     let (mut mode, mut hotwords) = (TranscriptMode::Clean, Vec::new());
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -48,7 +53,9 @@ fn options() -> Result<Options, Failure> {
             "--out" => out = Some(value.into()),
             "--ort" => dll = Some(value.into()),
             "--threads" => threads = value.parse()?,
+            "--gpu" => gpu = value == "1",
             "--repeat" => repeat = value.parse::<usize>()?.max(1),
+            "--pause" => pause = value.parse()?,
             "--alpha" => alpha = value.parse()?,
             "--mode" => {
                 mode = match value.as_str() {
@@ -72,7 +79,9 @@ fn options() -> Result<Options, Failure> {
         out: out.ok_or_else(missing)?,
         ort: dll.ok_or_else(missing)?,
         threads,
+        gpu,
         repeat,
+        pause,
         mode,
         hotwords,
         alpha,
@@ -139,7 +148,16 @@ fn median(times: &mut [f64]) -> f64 {
 fn run() -> Result<(), Failure> {
     let o = options()?;
     let environment = ort::init_from(&o.ort)?.with_name("stt_runner").build()?;
-    let config = ExecutionConfig::new().with_intra_threads(o.threads).with_environment(environment);
+    let mut config = ExecutionConfig::new().with_intra_threads(o.threads).with_environment(environment);
+    if o.gpu {
+        // parakeet-rs alone would fall back to the CPU in silence. The search of convolution
+        // algorithms runs again for each new length (ms_new shows it); "Default" skips it, but then the
+        // depthwise convolutions take a fallback path more than ten times slower.
+        let cuda = ort::ep::CUDA::default().with_conv_algorithm_search(ort::ep::cuda::ConvAlgorithmSearch::Heuristic);
+        config = config.with_custom_configure(move |builder| {
+            Ok(builder.with_execution_providers([cuda.clone().build().error_on_failure()])?)
+        });
+    }
 
     let start = Instant::now();
     let mut engine = Engine::load(&o, config)?;
@@ -151,7 +169,7 @@ fn run() -> Result<(), Failure> {
     let first_ms = start.elapsed().as_secs_f64() * 1e3;
 
     let mut out = BufWriter::new(File::create(&o.out)?);
-    writeln!(out, "{}", json!({"load_ms": load_ms, "first_ms": first_ms, "threads": o.threads}))?;
+    writeln!(out, "{}", json!({"load_ms": load_ms, "first_ms": first_ms, "threads": o.threads, "gpu": o.gpu}))?;
     for line in BufReader::new(File::open(&o.list)?).lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -160,6 +178,7 @@ fn run() -> Result<(), Failure> {
         let item: Value = serde_json::from_str(&line)?;
         let wav = item["wav"].as_str().ok_or("list line without \"wav\"")?;
         let audio = read_wav(Path::new(wav))?;
+        std::thread::sleep(Duration::from_secs_f64(o.pause));
         let mut times = Vec::with_capacity(o.repeat);
         let mut text = String::new();
         for _ in 0..o.repeat {
@@ -168,7 +187,9 @@ fn run() -> Result<(), Failure> {
             times.push(start.elapsed().as_secs_f64() * 1e3);
         }
         let audio_s = audio.len() as f64 / 16_000.0;
-        writeln!(out, "{}", json!({"id": item["id"], "text": text.trim(), "ms": median(&mut times), "audio_s": audio_s}))?;
+        let new = times[0]; // the first run on this length
+        let ms = median(&mut times);
+        writeln!(out, "{}", json!({"id": item["id"], "text": text.trim(), "ms": ms, "ms_new": new, "audio_s": audio_s}))?;
     }
     out.flush()?;
     Ok(())
