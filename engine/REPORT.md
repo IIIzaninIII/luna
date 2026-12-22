@@ -425,7 +425,8 @@ crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accu
 - **Output.** The `--comando` lines do not change. The text comes in a line of its own when it is ready:
   `{"transcricao": true, "final", "parte", "inicio_s", "gatilho_s", "texto", "confianca", "stt_ms"}`, with
   `duvidoso` (probably noise), `nomes` (what the list of names changed) and `erro` when they apply. `final` is
-  false for the pieces of a speech that is still going on; the last one brings `texto_completo`. A command that
+  false for the pieces of a speech that is still going on; the last one brings `texto_completo`. There, `duvidoso`
+  means that no piece was clear, and `partes_com_erro` counts the ones lost to an error. A command that
   is given up (`novo_gatilho`) also drops the pieces before it.
 - **The engine keeps listening.** Transcription runs on its own thread, fed from memory (no WAV is needed).
   EcoQoS is off only while it works: with EcoQoS and low priority the same model took 520 ms instead of 455.

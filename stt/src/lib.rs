@@ -3,6 +3,7 @@
 //!
 //! - [`Stt`]: encoder, greedy decoder with cache, how sure the model was, and the list of names;
 //! - [`Mel`](mel::Mel): the features the model expects;
+//! - [`Pieces`]: the text of a long speech, from its pieces;
 //! - [`names`]: where a name of the list could be in a text;
 //! - [`wav`]: a minimal mono int16 WAV reader.
 //!
@@ -78,6 +79,31 @@ impl Transcript {
     /// Probably not a command: noise, or speech too unclear to act on.
     pub fn doubtful(&self) -> bool {
         self.text.is_empty() || self.confidence < MIN_CONFIDENCE
+    }
+}
+
+/// The pieces of one command, for its last line.
+#[derive(Debug, Default)]
+pub struct Pieces {
+    texts: Vec<String>,
+    sure: bool,
+    /// How many were lost to an error.
+    pub failed: usize,
+}
+
+impl Pieces {
+    pub fn add(&mut self, piece: &Transcript) {
+        self.sure |= !piece.doubtful();
+        self.texts.extend((!piece.text.is_empty()).then(|| piece.text.clone()));
+    }
+
+    pub fn text(&self) -> String {
+        self.texts.join(" ")
+    }
+
+    /// Only when no piece was clear: noise in the last one says nothing about the others.
+    pub fn doubtful(&self) -> bool {
+        !self.sure
     }
 }
 
@@ -405,6 +431,19 @@ mod tests {
         let once: Vec<i64> = (0..LOOP as i64).collect();
         assert_eq!(without_loop(&once), None);
         assert_eq!(without_loop(&once.repeat(2)), Some(LOOP));
+    }
+
+    #[test]
+    fn a_long_speech_is_doubtful_only_if_every_piece_is() {
+        let piece = |text: &str, confidence| Transcript { text: text.into(), confidence, renamed: vec![] };
+        let mut pieces = Pieces::default();
+        pieces.add(&piece("Hum.", 0.4));
+        assert!(pieces.doubtful());
+        pieces.add(&piece("Era uma vez", 0.95));
+        pieces.add(&piece("", 0.0));
+        pieces.add(&piece("Não.", 0.5));
+        assert!(!pieces.doubtful());
+        assert_eq!(pieces.text(), "Hum. Era uma vez Não.");
     }
 
     #[test]

@@ -133,7 +133,8 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
     --trim-end-ms MS (--wav) drops the end of the file (e.g. the click of the key that stopped it)
   --texto           --comando, and after each piece a JSON line with what was said, from Cohere Transcribe 2
                     on the CPU: {\"transcricao\": true, \"final\": .., \"texto\": .., \"confianca\": ..}
-                    (\"duvidoso\": probably noise; \"texto_completo\": all the pieces of a long speech)
+                    (\"duvidoso\": probably noise; in the last line of a long speech, \"texto_completo\" has all its
+                    pieces and \"partes_com_erro\" how many are missing)
     --stt-model M        folder of the model, or its name in models\\ (default cohere-2b-int8; cohere-nano-int8 is lighter)
     --names FILE         names the text may have, one per line (default: nomes.txt next to the exe or in this
                          repository, if there is one)

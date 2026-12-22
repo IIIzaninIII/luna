@@ -8,7 +8,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use luna_stt::{Options, RATE, Stt, Transcript, names, wav};
+use luna_stt::{Options, Pieces, RATE, Stt, Transcript, names, wav};
 use serde_json::{Map, Value, json};
 
 const MODEL: &str = "cohere-2b-int8";
@@ -18,8 +18,9 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
   --wav FILE...     mono int16 WAV, 16 kHz; one JSON line per file
   --events          JSON lines of luna_vad or luna_engine --comando on stdin; each one goes out again, and those
                     with a \"wav\" gain \"texto\", \"confianca\", \"stt_ms\" and, when they apply, \"duvidoso\"
-                    (probably noise), \"nomes\" (what the list of names changed) and \"texto_completo\" (the
-                    last piece of a long speech: all pieces together)
+                    (probably noise) and \"nomes\" (what the list of names changed). The last piece of a long
+                    speech brings all of them together in \"texto_completo\": there, \"duvidoso\" means that no
+                    piece was clear, and \"partes_com_erro\" how many are missing
   --model DIR       folder of the model, or its name in models/ (default cohere-2b-int8; cohere-nano-int8
                     is three times faster, with twice the errors)
   --names FILE      names the text may have, one per line (default nomes.txt next to the exe or in this
@@ -56,10 +57,11 @@ fn run() -> Result<(), String> {
     eprintln!("ready in {:.1} s", start.elapsed().as_secs_f64());
     for file in &a.wavs {
         let mut line = Map::from_iter([("wav".to_string(), json!(file.to_string_lossy()))]);
-        listen(&mut stt, file, &mut line)?;
+        let (t, ms) = listen(&mut stt, file)?;
+        fill(&mut line, &t, t.doubtful(), ms);
         send(&Value::Object(line).to_string())?;
     }
-    if a.events { events(&mut stt) } else { Ok(()) }
+    if a.events { events(std::io::stdin().lock().lines(), |file| listen(&mut stt, file), send) } else { Ok(()) }
 }
 
 fn arguments() -> Result<Arguments, String> {
@@ -129,18 +131,22 @@ fn ort_path(given: Option<PathBuf>) -> PathBuf {
 
 // ---------------------------------------------------------------- transcription
 
-/// Transcribes the file and adds the result to the line.
-fn listen(stt: &mut Stt, file: &Path, line: &mut Map<String, Value>) -> Result<Transcript, String> {
+/// Transcribes the file; also returns how long it took, in ms.
+fn listen(stt: &mut Stt, file: &Path) -> Result<(Transcript, f64), String> {
     let (audio, rate) = wav::read(file)?;
     if rate as usize != RATE {
         return Err(format!("{}: expected 16 kHz, found {rate} Hz", file.display()));
     }
     let start = Instant::now();
     let t = stt.transcribe(&audio)?;
-    let ms = start.elapsed().as_secs_f64() * 1e3;
+    Ok((t, start.elapsed().as_secs_f64() * 1e3))
+}
+
+/// Adds the result to the line.
+fn fill(line: &mut Map<String, Value>, t: &Transcript, doubtful: bool, ms: f64) {
     line.insert("texto".into(), json!(t.text));
     line.insert("confianca".into(), json!((f64::from(t.confidence) * 1e3).round() / 1e3));
-    if t.doubtful() {
+    if doubtful {
         line.insert("duvidoso".into(), json!(true));
     }
     if !t.renamed.is_empty() {
@@ -149,32 +155,52 @@ fn listen(stt: &mut Stt, file: &Path, line: &mut Map<String, Value>) -> Result<T
         line.insert("nomes".into(), json!(changes));
     }
     line.insert("stt_ms".into(), json!(ms.round()));
-    Ok(t)
 }
 
-fn events(stt: &mut Stt) -> Result<(), String> {
-    let mut pieces: Vec<String> = Vec::new();
-    for line in std::io::stdin().lock().lines() {
+fn events(
+    lines: impl Iterator<Item = std::io::Result<String>>,
+    mut listen: impl FnMut(&Path) -> Result<(Transcript, f64), String>,
+    mut send: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut pieces = Pieces::default();
+    for line in lines {
         let line = line.map_err(|e| format!("stdin: {e}"))?;
         // what is not an event (a log line) goes through as it came
         let Ok(Value::Object(mut event)) = serde_json::from_str::<Value>(&line) else {
             send(&line)?;
             continue;
         };
+        let part = event.get("parte").and_then(Value::as_u64);
+        if part == Some(1) {
+            pieces = Pieces::default(); // the command before it may have had no end
+        }
+        let last = event.contains_key("comando");
+        let long = last && part > Some(1);
         if let Some(file) = event.get("wav").and_then(Value::as_str).map(PathBuf::from) {
             // one unreadable file must not stop the assistant
-            match listen(stt, &file, &mut event) {
-                Ok(t) => pieces.extend((!t.text.is_empty()).then_some(t.text)),
+            match listen(&file) {
+                Ok((t, ms)) => {
+                    pieces.add(&t);
+                    fill(&mut event, &t, t.doubtful() && !long, ms);
+                }
                 Err(e) => {
                     event.insert("erro".into(), json!(e));
                 }
             }
         }
-        if event.contains_key("comando") {
-            if event.get("parte").and_then(Value::as_u64).unwrap_or(1) > 1 {
-                event.insert("texto_completo".into(), json!(pieces.join(" ")));
+        // luna_vad and luna_engine also say here that a WAV could not be written
+        pieces.failed += usize::from(event.contains_key("erro"));
+        if long {
+            event.insert("texto_completo".into(), json!(pieces.text()));
+            if pieces.doubtful() {
+                event.insert("duvidoso".into(), json!(true));
             }
-            pieces.clear();
+            if pieces.failed > 0 {
+                event.insert("partes_com_erro".into(), json!(pieces.failed));
+            }
+        }
+        if last {
+            pieces = Pieces::default();
         }
         send(&Value::Object(event).to_string())?;
     }
@@ -184,4 +210,69 @@ fn events(stt: &mut Stt) -> Result<(), String> {
 fn send(line: &str) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What comes out for these lines, when a WAV says its own name; one called "noise" is unclear.
+    fn heard(lines: &[&str]) -> Vec<Value> {
+        let listen = |file: &Path| {
+            let name = file.to_str().unwrap();
+            let confidence = if name == "noise" { 0.3 } else { 0.9 };
+            let heard = Transcript { text: name.into(), confidence, ..Default::default() };
+            if name == "gone" { Err(name.into()) } else { Ok((heard, 1.0)) }
+        };
+        let mut out = Vec::new();
+        let lines = lines.iter().map(|line| Ok(line.to_string()));
+        let send = |line: &str| {
+            out.push(serde_json::from_str(line).unwrap_or(json!(line)));
+            Ok(())
+        };
+        events(lines, listen, send).unwrap();
+        out
+    }
+
+    #[test]
+    fn the_last_line_of_a_long_speech_speaks_for_all_of_it() {
+        let out = heard(&[
+            r#"{"parcial": true, "parte": 1, "wav": "given up"}"#,
+            r#"{"comando": true, "motivo": "novo_gatilho"}"#,
+            r#"{"parcial": true, "parte": 1, "wav": "no end"}"#,
+            r#"{"parcial": true, "parte": 1, "wav": "once"}"#,
+            r#"{"parcial": true, "parte": 2, "wav": "gone"}"#,
+            r#"{"parcial": true, "parte": 3, "wav": null, "erro": "disk full"}"#,
+            r#"{"comando": true, "parte": 4, "wav": "noise"}"#,
+            r#"{"comando": true, "parte": 1, "wav": "noise"}"#,
+        ]);
+        assert_eq!(out[1], json!({"comando": true, "motivo": "novo_gatilho"}));
+        assert_eq!(out[4], json!({"parcial": true, "parte": 2, "wav": "gone", "erro": "gone"}));
+        // "noise" alone would be doubtful, but there was a clear piece before it
+        let last = json!({"comando": true, "parte": 4, "wav": "noise", "texto": "noise", "confianca": 0.3, "stt_ms": 1.0,
+            "texto_completo": "once noise", "partes_com_erro": 2});
+        assert_eq!(out[6], last);
+        // and the next command starts from nothing
+        let next = json!({"comando": true, "parte": 1, "wav": "noise", "texto": "noise", "confianca": 0.3, "stt_ms": 1.0,
+            "duvidoso": true});
+        assert_eq!(out[7], next);
+    }
+
+    #[test]
+    fn a_long_speech_with_no_clear_piece_is_doubtful() {
+        let out = heard(&[
+            r#"{"parcial": true, "parte": 1, "wav": "noise"}"#,
+            r#"{"comando": true, "parte": 2, "wav": "gone"}"#,
+        ]);
+        assert_eq!(out[0]["duvidoso"], json!(true));
+        let last = json!({"comando": true, "parte": 2, "wav": "gone", "erro": "gone",
+            "texto_completo": "noise", "duvidoso": true, "partes_com_erro": 1});
+        assert_eq!(out[1], last);
+    }
+
+    #[test]
+    fn what_is_not_an_event_goes_through_as_it_came() {
+        let lines = ["ready", "", "[1, 2]", r#"{"gatilho_s":1.0}"#];
+        assert_eq!(heard(&lines), [json!("ready"), json!(""), json!([1, 2]), json!({"gatilho_s": 1.0})]);
+    }
 }
