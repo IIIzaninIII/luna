@@ -18,7 +18,9 @@ Results: [RESULTS.md](RESULTS.md).
   is not better than the original here.
 - **Nemotron 3.5** almost never invents text in noise (1 of 100 clips), but misses far more words. Only its
   fp32 export was tried.
-- **Left to solve with Cohere**: it writes something in 15 (2B) or 22 (Nano) of 100 clips without speech, and
+- **luna-stt**, the library of this repository, is Cohere on the CPU plus the two things below: 2.2% WER with the
+  2B and 5.1% with the Nano. `luna-stt` and `luna-stt-nano` use the names in `names.txt`.
+- **What Cohere alone leaves to solve**: it writes something in 15 (2B) or 22 (Nano) of 100 clips without speech, and
   writes "Javan" for "Djavan". Clean and verbatim modes gave practically the same text.
 
 ## Candidates
@@ -36,6 +38,17 @@ revision of each one.
 | `parakeet-v3` | NVIDIA Parakeet TDT 0.6B v3 | int8, 0.7 GB | CC BY 4.0 |
 | `parakeet-ptbr` | the same, fine-tuned for pt-BR (TAGARELA) | int8, 0.7 GB | CC BY 4.0 |
 | `nemotron-3.5` | NVIDIA Nemotron 3.5 ASR Streaming 0.6B, 560 ms chunks | fp32, 2.6 GB | OpenMDW-1.1 |
+
+`luna-stt` and `luna-stt-nano` use the two Cohere weights above, through `../target/release/luna_stt.exe`.
+
+## How luna-stt's limits were chosen
+
+Both on these recordings, so they are optimistic.
+- **Names** (6 nats): "Djavan" costs 2.3 to 4.8 nats against "Javan", over the 18 clips and both models. Among 134
+  clips and a list full of lookalikes, the nearest wrong name cost 7.5 ("Sara" for "sala", with voices behind) and
+  the next one 13.
+- **Confidence** (0.7): of the 15 noise clips the 2B wrote something for, 4 stay above it (Nano: 5 of 22). Below it
+  are 1 of the 540 commands with the 2B and 3 with the Nano, all of them already wrong.
 
 ## Running it
 

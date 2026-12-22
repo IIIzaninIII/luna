@@ -4,25 +4,29 @@ Written by `score.py`; how it was measured is in README.md.
 
 ## Commands (540 clips: 60 recordings of 30 sentences, 9 conditions)
 
-| candidate | WER | 95% interval | difference to cohere-2b-cpu | WER clean | exact | exact clean | WER without accents | CER |
+| candidate | WER | 95% interval | difference to luna-stt | WER clean | exact | exact clean | WER without accents | CER |
 |---|---|---|---|---|---|---|---|---|
-| cohere-2b-cpu | 2.7% | 1.3–4.4 | — | 1.6% | 86% | 90% | 2.7% | 1.1% |
-| cohere-2b-gpu | 2.7% | 1.3–4.4 | +0.0 to +0.0 | 1.6% | 86% | 90% | 2.7% | 1.1% |
-| cohere-nano-gpu | 5.5% | 3.3–8.0 | +1.1 to +4.7 | 2.1% | 76% | 88% | 5.4% | 2.2% |
-| cohere-nano-clean | 5.7% | 3.5–8.3 | +1.2 to +5.1 | 2.6% | 75% | 87% | 5.6% | 2.3% |
-| cohere-nano-verbatim | 5.8% | 3.5–8.4 | +1.3 to +5.1 | 2.6% | 75% | 87% | 5.7% | 2.3% |
-| whisper-large-v3-gpu | 6.5% | 4.4–9.0 | +1.6 to +6.4 | 2.9% | 74% | 85% | 6.4% | 3.2% |
-| whisper-turbo-gpu | 6.6% | 3.9–10.1 | +1.1 to +7.4 | 2.9% | 74% | 85% | 6.6% | 2.9% |
-| parakeet-v3 | 8.0% | 4.9–11.7 | +2.7 to +8.6 | 3.4% | 71% | 85% | 8.0% | 4.3% |
-| parakeet-ptbr | 10.3% | 6.2–15.0 | +3.7 to +12.1 | 5.5% | 66% | 72% | 10.0% | 4.9% |
-| nemotron-3.5 | 17.1% | 12.5–22.1 | +10.0 to +19.2 | 11.6% | 49% | 58% | 16.6% | 8.6% |
+| luna-stt | 2.2% | 1.2–3.2 | — | 1.0% | 89% | 93% | 2.2% | 1.0% |
+| cohere-2b-cpu | 2.7% | 1.3–4.4 | -0.1 to +1.6 | 1.6% | 86% | 90% | 2.7% | 1.1% |
+| cohere-2b-gpu | 2.7% | 1.3–4.4 | -0.1 to +1.6 | 1.6% | 86% | 90% | 2.7% | 1.1% |
+| luna-stt-nano | 5.1% | 3.2–7.4 | +1.2 to +4.9 | 2.1% | 77% | 88% | 5.1% | 2.2% |
+| cohere-nano-gpu | 5.5% | 3.3–8.0 | +1.4 to +5.5 | 2.1% | 76% | 88% | 5.4% | 2.2% |
+| cohere-nano-clean | 5.7% | 3.5–8.3 | +1.5 to +5.9 | 2.6% | 75% | 87% | 5.6% | 2.3% |
+| cohere-nano-verbatim | 5.8% | 3.5–8.4 | +1.6 to +6.0 | 2.6% | 75% | 87% | 5.7% | 2.3% |
+| whisper-large-v3-gpu | 6.5% | 4.4–9.0 | +2.5 to +6.7 | 2.9% | 74% | 85% | 6.4% | 3.2% |
+| whisper-turbo-gpu | 6.6% | 3.9–10.1 | +1.9 to +7.7 | 2.9% | 74% | 85% | 6.6% | 2.9% |
+| parakeet-v3 | 8.0% | 4.9–11.7 | +3.0 to +9.2 | 3.4% | 71% | 85% | 8.0% | 4.3% |
+| parakeet-ptbr | 10.3% | 6.2–15.0 | +4.2 to +12.6 | 5.5% | 66% | 72% | 10.0% | 4.9% |
+| nemotron-3.5 | 17.1% | 12.5–22.1 | +10.5 to +19.8 | 11.6% | 49% | 58% | 16.6% | 8.6% |
 
 ### WER by condition
 
 | candidate | clean | home_10 | home_5 | music_10 | music_5 | noise_10 | noise_5 | voices_10 | voices_5 |
 |---|---|---|---|---|---|---|---|---|---|
+| luna-stt | 1.0 | 1.0 | 1.6 | 1.3 | 2.4 | 1.0 | 3.4 | 2.4 | 5.5 |
 | cohere-2b-cpu | 1.6 | 1.6 | 2.4 | 1.8 | 2.9 | 1.6 | 3.7 | 2.9 | 6.1 |
 | cohere-2b-gpu | 1.6 | 1.6 | 2.4 | 1.8 | 2.9 | 1.6 | 3.7 | 2.9 | 6.1 |
+| luna-stt-nano | 2.1 | 3.4 | 3.9 | 4.2 | 7.8 | 4.9 | 6.0 | 4.7 | 8.9 |
 | cohere-nano-gpu | 2.1 | 3.7 | 4.5 | 5.2 | 8.4 | 5.5 | 6.3 | 5.2 | 8.9 |
 | cohere-nano-clean | 2.6 | 3.7 | 4.5 | 5.2 | 8.4 | 5.5 | 7.1 | 5.8 | 8.9 |
 | cohere-nano-verbatim | 2.6 | 3.7 | 4.5 | 5.2 | 8.4 | 5.5 | 7.1 | 5.8 | 9.4 |
@@ -36,8 +40,10 @@ Written by `score.py`; how it was measured is in README.md.
 
 | candidate | pausa | preenchida | alongada | duas_pausas | fluente |
 |---|---|---|---|---|---|
+| luna-stt | 3.4 | 0.6 | 4.1 | 1.9 | 1.1 |
 | cohere-2b-cpu | 3.5 | 2.2 | 4.1 | 1.9 | 0.7 |
 | cohere-2b-gpu | 3.5 | 2.2 | 4.1 | 1.9 | 0.7 |
+| luna-stt-nano | 4.0 | 5.2 | 9.2 | 2.4 | 8.1 |
 | cohere-nano-gpu | 4.0 | 6.5 | 8.9 | 2.4 | 8.1 |
 | cohere-nano-clean | 4.1 | 6.8 | 9.2 | 2.4 | 8.1 |
 | cohere-nano-verbatim | 4.1 | 7.0 | 9.2 | 2.4 | 8.1 |
@@ -51,8 +57,10 @@ Written by `score.py`; how it was measured is in README.md.
 
 | candidate | clips with text | words invented |
 |---|---|---|
+| luna-stt | 15 | 52 |
 | cohere-2b-cpu | 15 | 54 |
 | cohere-2b-gpu | 15 | 52 |
+| luna-stt-nano | 22 | 85 |
 | cohere-nano-gpu | 22 | 88 |
 | cohere-nano-clean | 22 | 86 |
 | cohere-nano-verbatim | 22 | 84 |
@@ -66,8 +74,10 @@ Written by `score.py`; how it was measured is in README.md.
 
 | candidate | common_voice WER (200) | mls WER (60) |
 |---|---|---|
+| luna-stt | 2.1% | 3.4% |
 | cohere-2b-cpu | 2.1% | 3.4% |
 | cohere-2b-gpu | 2.1% | 3.4% |
+| luna-stt-nano | 3.5% | 4.5% |
 | cohere-nano-gpu | 3.5% | 4.6% |
 | cohere-nano-clean | 3.3% | 4.6% |
 | cohere-nano-verbatim | 3.3% | 4.6% |

@@ -13,3 +13,6 @@ __pycache__/
 *.onnx.data
 *.onnx_data
 /stt_bench/paths.toml
+# The names of the owner's life, and command WAVs, never go into this repository
+/nomes.txt
+/comandos/

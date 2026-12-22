@@ -1,0 +1,21 @@
+# Names for the luna-stt candidate: one that is said in the recordings, and others that only look like words
+# said in them (sala, manda, pausa, para...), which must not be written.
+Djavan
+Marisa Monte
+Sara
+Luma
+Médici
+Paula
+Pará
+Carla
+Múcio
+Liz
+Cenira
+Joana
+Amanda
+Teca
+Bolt
+Alana
+Monique
+Tobias
+Dalila

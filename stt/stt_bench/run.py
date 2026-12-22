@@ -26,6 +26,7 @@ DATA, OUT, MODELS = ROOT / "data", ROOT / "out", ROOT / "models"
 RUNNER = ROOT / "runner/target/release/stt_runner.exe"
 ORT = ROOT / ".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"
 GPU_SITE = ROOT / "gpu_ort/.venv/Lib/site-packages"
+LUNA = ROOT.parent / "target/release/luna_stt.exe"
 WHISPER = [str(ROOT / "gpu_whisper/.venv/Scripts/python.exe"), str(ROOT / "gpu_whisper/whisper_runner.py")]
 
 CANDIDATES = {  # name -> (weights, runner options)
@@ -39,6 +40,8 @@ CANDIDATES = {  # name -> (weights, runner options)
     "cohere-nano-gpu": ("cohere-nano-int8", ["--engine", "cohere", "--gpu", "1"]),
     "whisper-turbo-gpu": ("whisper-turbo", []),
     "whisper-large-v3-gpu": ("whisper-large-v3", []),
+    "luna-stt": ("cohere-2b-int8", []),  # this repository's library, with names.txt
+    "luna-stt-nano": ("cohere-nano-int8", []),
 }
 LATENCY_THREADS = (2, 4, 8)
 LATENCY_COMMANDS, LATENCY_LONG, LATENCY_REPEAT = 20, 5, 3
@@ -82,8 +85,13 @@ def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
         command = [str(RUNNER), "--ort", str(GPU_SITE / "onnxruntime/capi/onnxruntime.dll")]
         folders = [str(p) for p in (GPU_SITE / "nvidia").glob("*/bin/**/") if any(p.glob("*.dll"))]
         env = {**os.environ, "PATH": os.pathsep.join([*folders, os.environ["PATH"]])}
-    process = subprocess.Popen([*command, *engine, "--model", str(MODELS / weights), "--list", str(list_),
-                                "--out", str(part), *options], env=env)
+    if candidate.startswith("luna-stt"):
+        process = subprocess.Popen([str(LUNA), "--events", "--model", str(MODELS / weights), "--ort", str(ORT),
+                                    "--names", str(ROOT / "names.txt"), *options],
+                                   stdin=open(list_, "rb"), stdout=open(part, "wb"), stderr=subprocess.DEVNULL)
+    else:
+        process = subprocess.Popen([*command, *engine, "--model", str(MODELS / weights), "--list", str(list_),
+                                    "--out", str(part), *options], env=env)
     watched, cpu, peak = psutil.Process(process.pid), 0.0, 0
     while process.poll() is None:
         try:
@@ -95,6 +103,11 @@ def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
         time.sleep(0.05)
     if process.wait() != 0:
         raise SystemExit(f"{candidate}: runner failed on {list_.name}")
+    if candidate.startswith("luna-stt"):
+        events = [json.loads(x) for x in part.read_text(encoding="utf-8").splitlines()]
+        rows = [{"load_ms": None}] + [{"id": e["id"], "text": e["texto"], "ms": e["stt_ms"], "confidence": e["confianca"],
+                                       "names": e.get("nomes", [])} for e in events]
+        part.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     part.replace(out)
     return {**json.loads(out.read_text(encoding="utf-8").splitlines()[0]), "cpu_s": cpu, "peak_mb": peak / 1e6}
 
