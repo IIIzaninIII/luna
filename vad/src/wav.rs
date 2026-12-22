@@ -179,8 +179,20 @@ impl Folder {
 
 /// A whole 16 kHz WAV, or none: what is left of one that failed is deleted.
 fn write(path: &Path, audio: &[i16]) -> Result<(), String> {
+    fill(std::fs::File::create(path), path, audio)
+}
+
+/// The same, but never over another file: false if there is one with this name.
+pub fn write_new(path: &Path, audio: &[i16]) -> Result<bool, String> {
+    match std::fs::File::create_new(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        file => fill(file, path, audio).map(|()| true),
+    }
+}
+
+fn fill(file: std::io::Result<std::fs::File>, path: &Path, audio: &[i16]) -> Result<(), String> {
     let error = |e| format!("{}: {e}", path.display());
-    let file = std::fs::File::create(path).map_err(error)?; // a file that is there and cannot be replaced is left alone
+    let file = file.map_err(error)?; // a file that is there and cannot be replaced is left alone
     let done = Recorder::on(file).map_err(error).and_then(|mut wav| wav.write(audio));
     if done.is_err() {
         let _ = std::fs::remove_file(path);

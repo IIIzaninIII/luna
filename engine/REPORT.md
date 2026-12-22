@@ -33,9 +33,10 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 ```
 
 - **Mining (phase C, `src\mining.rs`):** with `--mine DIR`, every time the score goes above `--collect` (default 0.3)
-  the engine writes 3 s before and 1 s after to `DIR\<session>_<n>.wav` and a line to `DIR\events.jsonl` (max score,
+  the engine writes 3 s before and 1 s after to `DIR\<date_time>_<n>.wav` and a line to `DIR\events.jsonl` (max score,
   whether it fired at the threshold). Every 5 min a status line is added with the audio time heard, to compute FA/h.
-  The clips are labeled with `mining\label.py` (plays each one and asks correct/false).
+  The clips are labeled with `mining\label.py` (plays each one and asks correct/false). Several runs may share the
+  folder: a clip never replaces another, and each run counts its audio in a `session` of its own.
 
 - The model is an argument (`--model`, default `models\ei_luna_r2.onnx` with `--threshold` 0.45
   since the evening of 2026-12-19 (before that r1, at 0.4 and 0.45; see `train\ei_luna_r2\RESULTS.md`); before

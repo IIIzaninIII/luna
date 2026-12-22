@@ -2,11 +2,14 @@
 //!
 //! Whenever the score goes above `collect` (default 0.3, below the trigger threshold), it writes 3 s
 //! before and 1 s after to `<dir>\<date_time>_<n>.wav` and appends a line to `<dir>\events.jsonl`:
-//!   {"file": ..., "time": ..., "audio_s": ..., "max_score": ..., "fired": true|false}
+//!   {"file": ..., "time": ..., "session": ..., "audio_s": ..., "max_score": ..., "fired": true|false}
 //! `fired` = the event's max score went above the engine's threshold. Every 5 min a line
-//! {"status": true, "time": ..., "audio_s": ...} is added with the total audio heard, so false
-//! alarms per hour can be computed even if the process is closed without warning. The audio stays on
+//! {"status": true, "time": ..., "session": ..., "audio_s": ...} is added with the total audio heard, so
+//! false alarms per hour can be computed even if the process is closed without warning. The audio stays on
 //! the local disk only.
+//!
+//! Several runs may mine into the same folder, even started in the same second: a clip takes the next free
+//! number, and `session` is different in each run (label.py adds up the audio of each one).
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -39,6 +42,7 @@ pub struct Miner {
     total: u64,
     next_status: u64,
     n: u64,
+    /// The run, `YYYYMMDD_HHMMSS_mmm-pid`. The clips' names have only its date and time.
     session: String,
 }
 
@@ -49,7 +53,8 @@ fn line(dir: &Path, text: &str) -> Result<(), String> {
         .append(true)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    writeln!(f, "{text}").map_err(|e| format!("{}: {e}", path.display()))
+    // in a single write, or the lines of two runs could get mixed
+    f.write_all(format!("{text}\n").as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 impl Miner {
@@ -73,7 +78,7 @@ impl Miner {
             total: 0,
             next_status: STATUS,
             n: 0,
-            session: time.replace(['-', ':'], "").replace(' ', "_"),
+            session: format!("{}-{}", process::stamp(), std::process::id()),
         })
     }
 
@@ -120,10 +125,13 @@ impl Miner {
     }
 
     fn save(&mut self, ev: Event) -> Result<(), String> {
-        self.n += 1;
-        let name = format!("{}_{:04}.wav", self.session, self.n);
-        let mut g = wav::Recorder::create(&self.dir.join(&name))?;
-        g.write(&ev.audio)?;
+        let name = loop {
+            self.n += 1;
+            let name = format!("{}_{:04}.wav", &self.session[..15], self.n);
+            if wav::write_new(&self.dir.join(&name), &ev.audio)? {
+                break name;
+            }
+        };
         let fired = ev.max_score >= self.threshold;
         line(
             &self.dir,
@@ -142,5 +150,71 @@ impl Miner {
             if fired { " (fired)" } else { "" }
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for each test, which does not exist yet.
+    fn folder(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("luna_mining_{test}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn miner(dir: &Path) -> Miner {
+        Miner::new(dir, 0.3, 0.45, Path::new("m.onnx")).unwrap()
+    }
+
+    /// A trigger with `value` in all the audio, up to the end of its clip and of the interval after it.
+    fn trigger(m: &mut Miner, value: i16) -> Result<(), String> {
+        m.feed(&[value; RATE], 0.9)?;
+        let saved = m.feed(&[value; RATE], 0.0);
+        m.feed(&[value; RATE], 0.0)?;
+        saved
+    }
+
+    /// The value of a string key in each line that has it.
+    fn values(dir: &Path, key: &str) -> Vec<String> {
+        let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        let after = |l: &str| Some(l.split_once(&format!("\"{key}\": \""))?.1.split_once('"')?.0.to_string());
+        log.lines().filter_map(after).collect()
+    }
+
+    #[test]
+    fn runs_of_the_same_second_keep_their_clips() {
+        let dir = folder("same_second");
+        let mut a = miner(&dir);
+        std::thread::sleep(std::time::Duration::from_millis(40)); // more than a step of the clock
+        let mut b = miner(&dir);
+        assert_ne!(a.session, b.session);
+        b.session.replace_range(..15, &a.session[..15]);
+        trigger(&mut a, 1).unwrap();
+        trigger(&mut b, 2).unwrap();
+        trigger(&mut b, 3).unwrap();
+        trigger(&mut a, 4).unwrap();
+        let files = values(&dir, "file");
+        let expected: Vec<String> = (1..=4).map(|n| format!("{}_{n:04}.wav", &a.session[..15])).collect();
+        assert_eq!(files, expected);
+        for (file, value) in files.iter().zip(1i16..) {
+            assert_eq!(wav::read(&dir.join(file)).unwrap().0.last(), Some(&value), "{file}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lines_of_several_runs_do_not_mix() {
+        let dir = folder("lines");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| (0..100).for_each(|_| line(&dir, "{\"file\": \"a.wav\"}").unwrap()));
+            }
+        });
+        let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        assert_eq!(log, "{\"file\": \"a.wav\"}\n".repeat(800));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
