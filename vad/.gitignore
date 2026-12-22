@@ -1,0 +1,4 @@
+/target/
+# Command WAVs written by luna_vad (the owner's voice never goes into this repository)
+/comandos/
+*.wav

@@ -1,0 +1,74 @@
+# luna-vad
+
+The "ear" that runs after the wake word of a local voice assistant: it hears where the spoken command
+starts and ends, and hands it over as JSON and a WAV. It joins two open models:
+- **Silero VAD v6.3** (MIT) says where there is speech;
+- **Smart Turn v3.2** (BSD-2) is asked at every pause whether the sentence is finished, so a hesitation
+  ("liga a luz da… é… da cozinha") does not cut the command.
+
+It is the Rust part of the "ouvido" work, taken out of `luna_engine`
+([luna-wakeword](https://github.com/IIIzaninIII/luna-wakeword)), where the same code runs as
+`--comando`. On the same audio both give identical output.
+
+## How it decides
+
+After the trigger it waits up to 4 s for speech (else `sem_fala`). Once speech starts:
+- VAD with hysteresis (enters at 0.5, leaves at 0.35); 100 ms of speech opens the command;
+- at 250 ms and 500 ms of silence it asks Smart Turn; ≥ 0.95 ends the command (`turno`);
+- with no confirmation, 2 s of silence ends it (`silencio`);
+- a command under 450 ms of speech waits: more speech joins it;
+- past 6 s of speech (a story) the pauses are longer: Smart Turn at 1 s and 1.5 s, the end at 3 s;
+- there is no length limit: long speech comes in contiguous pieces (`parcial`), cut at a pause after
+  15 s, or at the quietest moment by 25 s;
+- the WAV keeps 300 ms before the speech and 100 ms after it.
+
+Every value is an option (`luna_vad --help`).
+
+## Use
+
+```
+cargo build --release
+target\release\luna_vad.exe --wav command.wav
+target\release\luna_vad.exe --stdin --continuo     (raw 16 kHz mono int16 on stdin)
+```
+
+Output, one JSON line per event:
+```
+{"fala_inicio": true, "t": 1.024}
+{"comando": true, "parte": 1, "inicio_s": 0.724, "fim_s": 3.3, "dur_s": 2.576, "decisao_s": 3.55, "motivo": "turno", "smart_turn": 0.97, "gatilho_s": 0.0, "wav": "comandos\\command_0000724ms.wav"}
+```
+`motivo` is `turno`, `silencio`, `max`, `sem_fala` or `novo_gatilho`. Long speech also sends
+`{"parcial": true, ...}` for each piece before the last one.
+
+It needs `onnxruntime.dll` (1.22 or newer): `--ort`, `ORT_DYLIB_PATH`, the exe folder, or the
+livekit-wakeword venv next to this repository. As a library: `luna_vad::Comando` (feed 20 ms blocks
+with `feed`, start with `trigger`).
+
+## Results
+
+60 commands with hesitations (pt-BR, real recordings of the author), clean and mixed with home noise,
+other voices and music at 10 and 5 dB (300 noisy runs). A cut is a decision before the end of speech.
+
+| | luna-vad | Silero + Smart Turn | LiveKit default (VAD + EOT) | Silero, 1 s silence | LiveKit VAD, 0.7 s |
+|---|---|---|---|---|---|
+| cuts, clean (of 60) | **0** | 0 | 9 | 8 | 14 |
+| cuts, noisy (of 300) | **11** | 44 | 43 | 50 | 76 |
+| … before any speech | 0 | 36 | 0 | 3 | 2 |
+| never ended, noisy | 2 | 5 | 0 | 3 | 0 |
+| mean latency, clean | 910 ms | 960 ms | 774 ms | 1024 ms | 723 ms |
+| mean latency, noisy | 636 ms | 711 ms | 1018 ms | 1104 ms | 853 ms |
+| CPU while listening | 25 ms/s | 12 ms/s | 22 ms/s | 3 ms/s | 0.5 ms/s |
+
+A Smart Turn ask takes ~44 ms. The Silero VAD skips all-zero blocks (a headset's noise gate) without
+running the model. It costs nothing at rest: it only runs after the trigger.
+
+## Models
+
+| file | sha256 |
+|---|---|
+| `models/silero_vad_16k_op15.onnx` | `59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b` |
+| `models/smart-turn-v3.2-cpu.onnx` | `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f` |
+
+## License
+
+Apache 2.0 (see `LICENSE` and `NOTICE`). The models keep their own licenses (`LICENSES/`).
