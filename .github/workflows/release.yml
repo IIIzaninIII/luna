@@ -1,0 +1,64 @@
+name: Release
+
+# A tag v* builds the Windows package and publishes it as a GitHub release.
+# Run it by hand (workflow_dispatch) to build the same package as an artifact, without publishing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install (everything but the speech model, which install.ps1 downloads on the user's side) and test
+        shell: powershell
+        run: |
+          .\install.ps1 -Model none
+          Set-Location engine
+          cargo test --release --locked
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+      - name: Assemble the package
+        shell: pwsh
+        run: |
+          $name = if ($env:GITHUB_REF_TYPE -eq "tag") { "luna-$env:GITHUB_REF_NAME-windows-x64" } else { "luna-dev-windows-x64" }
+          $d = "dist\$name"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item engine\target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE, README.md $d
+          Copy-Item -Recurse models, licenses $d
+          "NAME=$name" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Smoke run from the package
+        shell: pwsh
+        working-directory: dist/${{ env.NAME }}
+        run: |
+          python -c "import wave; w = wave.open('silence.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(320000)); w.close()"
+          .\luna_engine.exe --wav silence.wav --comando --no-wav
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
+          Remove-Item silence.wav
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path "dist\$env:NAME" -DestinationPath "dist\$env:NAME.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: dist/${{ env.NAME }}.zip
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          Windows x64 package: unzip, run ``powershell -ExecutionPolicy Bypass -File install.ps1`` to download the speech model (3.1 GB; ``-Model cohere-nano-int8`` for the light one), and then ``luna_engine.exe --mic --texto``.
+          "@
+          gh release create $env:GITHUB_REF_NAME "dist\$env:NAME.zip" --title "Luna $env:GITHUB_REF_NAME" --notes $notes

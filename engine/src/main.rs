@@ -1,4 +1,5 @@
-//! luna_engine — 24/7 runtime for the "ei luna" wake word (livekit-wakeword streaming model).
+//! luna_engine — Luna's ear, 24/7: the "ei luna" wake word (livekit-wakeword streaming model), the command after
+//! it (--comando) and what it says (--texto).
 //!
 //! Modes:
 //!   luna_engine --list
@@ -38,7 +39,7 @@ use luna_vad as turno;
 /// Before: r1 at 0.4 and 0.45; ei_luna_v2_tts at 0.7; and before that the v1 model at 0.5.
 const DEFAULT_MODEL: &str = "models/ei_luna_r2.onnx";
 const DEFAULT_THRESHOLD: f32 = 0.45;
-/// onnxruntime.dll of a venv, relative to the folder that holds this repository.
+/// Without the onnxruntime.dll of install.ps1: the one of a venv, relative to the folder that holds this repository.
 /// The one luna-stt/stt_bench installs serves too.
 const ORT_VENVS: [&str; 2] = [
     "livekit-wakeword/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
@@ -97,9 +98,9 @@ struct Options {
 const HELP: &str = "\
 usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --protocol) [options]
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
-                    exe or in this repository)
+                    exe, in this repository or in a luna-wakeword checkout next to it)
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
-  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then the venv of a
+  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, this repository, then the venv of a
                     livekit-wakeword or luna-stt/stt_bench next to this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav)
@@ -299,9 +300,9 @@ fn repo_dir() -> Option<PathBuf> {
     exe_dir().and_then(|d| d.ancestors().nth(3).map(Path::to_path_buf))
 }
 
-/// models/ei_luna_r2.onnx next to the exe if it is there, otherwise in the repository.
+/// models/ei_luna_r2.onnx: next to the exe, in this repository, or in the luna-wakeword checkout next to it.
 fn default_model() -> PathBuf {
-    default_file(DEFAULT_MODEL)
+    sibling_file("luna-wakeword", DEFAULT_MODEL)
 }
 
 /// A file next to the exe if it is there, otherwise in the repository.
@@ -321,10 +322,15 @@ fn beside(rel: &str) -> Option<PathBuf> {
     repo_dir().and_then(|r| r.parent().map(|b| b.join(rel))).filter(|p| p.exists())
 }
 
-/// A luna-vad model: next to the exe, in this repository, or in the luna-vad checkout next to it.
-fn vad_file(rel: &str) -> PathBuf {
+/// A file next to the exe, in this repository, or in the checkout of `repo` next to it.
+fn sibling_file(repo: &str, rel: &str) -> PathBuf {
     let p = default_file(rel);
-    if p.exists() { p } else { beside(&format!("luna-vad/{rel}")).unwrap_or(p) }
+    if p.exists() { p } else { beside(&format!("{repo}/{rel}")).unwrap_or(p) }
+}
+
+/// A luna-vad model.
+fn vad_file(rel: &str) -> PathBuf {
+    sibling_file("luna-vad", rel)
 }
 
 /// The folder of a luna-stt model: as given, or its name next to the exe, in this repository, or in the
@@ -353,12 +359,8 @@ fn ort_path(o: &Options) -> PathBuf {
     if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
         return p.into();
     }
-    if let Some(p) = exe_dir().map(|d| d.join("onnxruntime.dll")) {
-        if p.exists() {
-            return p;
-        }
-    }
-    ORT_VENVS.iter().find_map(|v| beside(v)).unwrap_or("onnxruntime.dll".into())
+    let p = default_file("onnxruntime.dll");
+    if p.exists() { p } else { ORT_VENVS.iter().find_map(|v| beside(v)).unwrap_or(p) }
 }
 
 /// ONNX Runtime with 1 thread and no busy spinning (same as the comparison harness's
@@ -475,7 +477,7 @@ impl CommandOut {
             let folder = stt_folder(&o.stt_model);
             if !folder.is_dir() {
                 let name = o.stt_model.display();
-                return Err(format!("speech model not found: {name} (in luna-stt/stt_bench: uv run python download.py {name})"));
+                return Err(format!("speech model not found: {name} (install.ps1 -Model {name} downloads it)"));
             }
             Some(text::Writer::start(env, &folder, options, eco)?)
         } else {

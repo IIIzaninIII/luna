@@ -1,0 +1,19 @@
+# Audio of the owner's voice never goes into this repository, nor do the names in their life
+*.wav
+*.flac
+*.mp3
+comandos/
+nomes.txt
+
+# What install.ps1 downloads
+/models/
+/licenses/
+/onnxruntime.dll
+*.part
+
+# Build output, environments, credentials
+target/
+/dist/
+.venv/
+__pycache__/
+.env*

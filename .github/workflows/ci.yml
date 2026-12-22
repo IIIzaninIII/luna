@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    name: Install, test and smoke run
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Windows PowerShell 5.1, the one every Windows has
+      - name: Install
+        shell: powershell
+        run: .\install.ps1 -Model cohere-nano-int8
+
+      - name: Unit tests
+        working-directory: engine
+        run: cargo test --release --locked
+
+      - name: Smoke run on 10 s of silence
+        shell: pwsh
+        run: |
+          python -c "import wave; w = wave.open('silence.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(320000)); w.close()"
+          $exe = ".\engine\target\release\luna_engine.exe"
+          & $exe --wav silence.wav --json out.json
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
+          $r = (Get-Content out.json -Raw | ConvertFrom-Json).results[0]
+          if ($r.score.max -ge 0.45) { throw "unexpected score on silence: $($r.score.max)" }
+          $lines = & $exe --wav silence.wav --no-trigger --texto --no-wav --stt-model cohere-nano-int8
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine --texto failed ($LASTEXITCODE)" }
+          $lines
+          if (-not ($lines -match '"sem_fala"')) { throw "silence should give up with sem_fala" }

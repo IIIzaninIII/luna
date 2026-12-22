@@ -1,0 +1,88 @@
+# Luna
+
+[![CI](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml/badge.svg)](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml)
+
+A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna listens and writes**: say "ei luna"
+and a command, and it comes out as text. Understanding, answering and acting come next, in this repository.
+
+Nothing leaves the computer: the microphone, the models and the text all stay on it, and the GPU is left free.
+
+## How it works
+
+One program, `luna_engine` (Rust), listens 24 hours a day:
+
+| step | what does it | made and measured in |
+|---|---|---|
+| 1. "ei luna" | a wake-word model of our own, trained with livekit-wakeword | [luna-wakeword](https://github.com/IIIzaninIII/luna-wakeword) |
+| 2. where the command starts and ends | Silero VAD + Smart Turn v3.2, which waits through hesitations | [luna-vad](https://github.com/IIIzaninIII/luna-vad) |
+| 3. what was said | Cohere Transcribe 2 on the CPU, with a confidence and a list of names | [luna-stt](https://github.com/IIIzaninIII/luna-stt) |
+
+## Install
+
+You need Windows 10 or 11 (x64) and [Rust](https://rustup.rs).
+
+```powershell
+git clone https://github.com/IIIzaninIII/luna
+cd luna
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+The script downloads the models and ONNX Runtime into this folder (3.2 GB), checks each file, and builds the engine.
+With `-Model cohere-nano-int8` it is 0.8 GB, and with `-Model none` there is no text, only the cut command.
+
+## Use
+
+```powershell
+.\engine\target\release\luna_engine.exe --list              # the microphones
+.\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic A50 picks by name
+```
+
+Say "ei luna" and a command. The text is in the `transcricao` line:
+
+```
+{"comando": true, "parte": 1, "dur_s": 5.392, "motivo": "silencio", "wav": "comandos\\...", ...}
+{"transcricao": true, "final": true, "parte": 1, "texto": "Toca aquela música do... como que é o nome? Do Djavan.", "confianca": 0.94, "nomes": [{"de": "Javan", "para": "Djavan", "ganho": -3.5}], "stt_ms": 716, ...}
+```
+
+- `"duvidoso": true` marks what is probably noise. The text still comes, and who receives it decides.
+- Long speech comes in pieces (`"final": false`), and the last line has all of it in `texto_completo`.
+- **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line. Git ignores the file.
+- The 50 newest commands are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav` keeps none.
+- `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.
+  `--help` shows everything.
+
+## Results
+
+On a Ryzen 7 7800X3D with a headset (Astro A50), one speaker. How each was measured, and its limits, is in the
+repository of each step and in [`engine/REPORT.md`](engine/REPORT.md).
+
+| | |
+|---|---|
+| "ei luna" detected, near the microphone / with the TV on | 20 of 20 / 17 of 20 |
+| false alarms in 16.4 h of Portuguese speech | 0.06 per hour |
+| commands with hesitations cut in the middle | 0 of 60 |
+| end of speech → command closed | median 0.26 s, mean 0.87 s |
+| command closed → text | 0.4 to 0.7 s |
+| words wrong, over 540 clips clean and with noise | 2.2% |
+| commands with no error, in the same clips | 89% |
+| memory | 3.8 GB (0.9 GB with `cohere-nano-int8`, which gets 5.1% of the words wrong) |
+
+These come from recordings. The whole chain was tested on 8 commands put together from recordings: all 8 were
+detected, cut and written, one of them with a wrong word. A very quiet voice still fails to wake it.
+
+## Layout
+
+| | |
+|---|---|
+| `engine/` | the program. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
+| `install.ps1` | downloads and builds |
+
+If you develop the parts, clone `luna-wakeword`, `luna-vad` or `luna-stt` next to this folder: the engine and
+`install.ps1` use the models they already have. The code of `luna-vad` and `luna-stt` comes from the versions pinned
+in `engine/Cargo.toml`.
+
+## License
+
+Apache 2.0 (see `LICENSE` and `NOTICE`, which lists what is downloaded and its licenses). The "ei luna" model was
+trained partly with synthetic voices from XTTS-v2, whose license does not allow commercial use. No recording, name
+or transcript of the owner is in this repository.

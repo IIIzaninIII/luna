@@ -1,5 +1,8 @@
 # luna_engine: 24/7 runtime for the "ei luna" wake word, in Rust
 
+(The engine lived in [luna-wakeword](https://github.com/IIIzaninIII/luna-wakeword) until 2026-12-21. Paths below that
+start with `train\`, `collect\`, `mining\` or `verifier\` are there.)
+
 (Named `motor_rs` while it was being built; renamed when the repository was translated to English.)
 
 Date: 2026-12-19. Machine: Ryzen 7 7800X3D (16 threads), 32 GB, Windows 11. Microphone: Astro A50
@@ -40,9 +43,10 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
   at 0.5): the later phases only swap the file. See `train\ei_luna_r1\RESULTS.md` and
   `train\ei_luna_v2_tts\RESULTS.md`. The parity, protocol and live tests below were done with v1; RAM and CPU
   were measured with both.
-- The default model is looked up next to the exe and then in the repository (`engine\target\release\..\..\..`).
+- The default model is looked up next to the exe, in the repository (`engine\target\release\..\..\..`) and in a
+  `luna-wakeword` checkout next to it.
 - ONNX Runtime is loaded dynamically (crate `ort` 2.0.0-rc.15 with `load-dynamic`, no
-  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and finally
+  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, this repository (where `install.ps1` puts it), and finally
   `livekit-wakeword\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime.dll` next to this repository
   (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
 - `--mic A50` is more robust than `--mic 0`: the A50 is wireless and, if it turns off, the
@@ -53,7 +57,39 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
   arguments like the harness's `trabalhador.py`. Its JSON keys (`pronto`, `det`, `nota`, `ms_por_s`) are
   the harness's protocol and stay in Portuguese.
 
-Files: `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
+### How `luna_engine` relates to livekit-wakeword
+
+`luna_engine` runs the same computation as livekit-wakeword's Python runtime, so it gives the same scores.
+Only the part around the model was rewritten in Rust:
+
+| part | livekit-wakeword (Python) | `luna_engine` (Rust) |
+|---|---|---|
+| The math (mel spectrogram, embedding, classifier) | ONNX Runtime | the same ONNX Runtime: it loads the same `onnxruntime.dll` |
+| The model | a `.onnx` file | the same file: `ei_luna_r2.onnx` was trained and exported with livekit-wakeword |
+| The streaming loop (`_Stream` in `model.py`) | Python | ported to Rust: 1280-sample (80 ms) blocks, `int16 / 32768`, state fed back through `<name>_out`, starts from zeros warmed up with 2 s of silence |
+| Trigger rule | threshold + 2 s minimum interval | the same |
+| Around it | none | microphone capture (WASAPI) and 48→16 kHz resampling, reconnection when the microphone drops, low priority and EcoQoS, the micro → standard cascade, trigger mining (`--mine`), the stdin/JSON protocol |
+
+Measured on the four old T4 recordings, the per-frame difference from livekit in Python is at most 2.9e-8,
+and the detections are identical at 10 thresholds from 0.1 to 0.95 (below). From the microphone at 48 kHz,
+the engine converts the resampled audio to int16, and Python keeps it as float. That gives a per-frame difference of up to 0.02,
+with the same detections.
+
+What changes is the cost of listening all day, because there is no Python interpreter and none of its
+libraries (same audio fed in real time for 60 s, same model):
+
+| | working set | private memory | CPU (% of one core) | threads |
+|---|---|---|---|---|
+| livekit-wakeword in Python (economical ONNX settings) | 79.7 MB | 536 MB | 2.97% | 20 |
+| `luna_engine --protocol` | 12.6 MB | 27.2 MB | 0.57% | 3 |
+
+So livekit-wakeword is the tool used to **train and evaluate** models, and `luna_engine` is what **runs**
+them. Other livekit-wakeword `.onnx` models run with `--model` too, as long as livekit keeps the same model
+format; a new format would need the engine updated.
+
+### Files
+
+`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
 `Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
 (priority/EcoQoS), `src\wav.rs`, `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper log-mel, Smart Turn and
 the command state machine are the `luna_vad` crate ([luna-vad](https://github.com/IIIzaninIII/luna-vad), v0.1.0). Scripts: `parity.py`, `measure.py`.

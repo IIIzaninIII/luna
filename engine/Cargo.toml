@@ -2,7 +2,7 @@
 name = "luna_engine"
 version = "0.1.0"
 edition = "2024"
-description = "24/7 runtime for the \"ei luna\" wake word (livekit-wakeword streaming, dynamic ONNX Runtime)"
+description = "Luna's ear, 24/7: the \"ei luna\" wake word, the command after it and what it says"
 
 [dependencies]
 cpal = "0.18"
