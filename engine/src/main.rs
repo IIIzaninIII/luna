@@ -11,6 +11,7 @@
 //!          --mine DIR [--collect 0.3]  (phase C: saves audio and score of every near trigger; see mining.rs)
 //!          --micro X_micro_audio.onnx [--suspect 0.1]  (phase F: always-on micro → standard cascade)
 //!          --comando  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: the luna-vad crate)
+//!          --texto  (--comando, and what was said in each command: the luna-stt crate)
 //!          --cascata  (Silero always on; the wake-word model only runs while there is speech)
 
 mod capture;
@@ -18,6 +19,7 @@ mod detector;
 mod mining;
 mod process;
 mod resample;
+mod text;
 mod wav;
 
 use std::io::{Read, Write};
@@ -36,8 +38,12 @@ use luna_vad as turno;
 /// Before: r1 at 0.4 and 0.45; ei_luna_v2_tts at 0.7; and before that the v1 model at 0.5.
 const DEFAULT_MODEL: &str = "models/ei_luna_r2.onnx";
 const DEFAULT_THRESHOLD: f32 = 0.45;
-/// onnxruntime.dll of the livekit-wakeword venv, relative to the folder that holds this repository.
-const ORT_VENV: &str = "livekit-wakeword/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll";
+/// onnxruntime.dll of a venv, relative to the folder that holds this repository.
+/// The one luna-stt/stt_bench installs serves too.
+const ORT_VENVS: [&str; 2] = [
+    "livekit-wakeword/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
+    "luna-stt/stt_bench/.venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
+];
 /// Minimum interval between detections.
 const INTERVAL: u64 = 2 * RATE as u64;
 /// Thresholds at which --wav mode lists detections in the JSON.
@@ -45,6 +51,8 @@ const THRESHOLDS: [f64; 10] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95
 /// Voice activity (MIT) and end of turn (BSD-2) for --comando and --cascata, from luna-vad (see vad_file).
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
 const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
+/// Speech to text (Apache-2.0) for --texto, from luna-stt (see stt_folder).
+const DEFAULT_STT_MODEL: &str = "cohere-2b-int8";
 /// --cascata: the VAD's "suspicion", the audio replayed to the wake-word model when it wakes, and how
 /// long it stays awake after the last speech (vad_bench T5: 1 s of pre-roll, 300 ms of hold).
 const CASCADE_VAD_THRESHOLD: f32 = 0.5;
@@ -76,6 +84,9 @@ struct Options {
     no_trigger: bool,
     vad_model: PathBuf,
     turn_model: PathBuf,
+    texto: bool,
+    stt_model: PathBuf,
+    names: Option<PathBuf>,
     out_dir: Option<PathBuf>,
     keep: usize,
     params: turno::Params,
@@ -88,8 +99,8 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
                     exe or in this repository)
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
-  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then the livekit-wakeword
-                    venv next to this repository)
+  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then the venv of a
+                    livekit-wakeword or luna-stt/stt_bench next to this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav)
   --no-eco          does not lower the priority, turn on EcoQoS or trim memory
@@ -127,6 +138,13 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
     --no-trigger    (--wav) starts already triggered, for recordings with no \"ei luna\"
     --tail-s S      (--wav) silence added after the file (default 3)
     --trim-end-ms MS (--wav) drops the end of the file (e.g. the click of the key that stopped it)
+  --texto           --comando, and after each piece a JSON line with what was said, from Cohere Transcribe 2
+                    on the CPU: {\"transcricao\": true, \"final\": .., \"texto\": .., \"confianca\": ..}
+                    (\"duvidoso\": probably noise; \"texto_completo\": all the pieces of a long speech)
+    --stt-model M        folder of the model, or its name in models\\ or in a luna-stt checkout next to this
+                         repository (default cohere-2b-int8; cohere-nano-int8 is lighter)
+    --names FILE         names the text may have, one per line (default: nomes.txt next to the exe, in this
+                         repository or in luna-stt, if there is one)
   --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
                     speech (1 s replayed on waking); cannot be used with --micro";
 
@@ -151,6 +169,9 @@ fn read_options() -> Result<Options, String> {
         no_trigger: false,
         vad_model: vad_file(DEFAULT_VAD_MODEL),
         turn_model: vad_file(DEFAULT_TURN_MODEL),
+        texto: false,
+        stt_model: DEFAULT_STT_MODEL.into(),
+        names: None,
         out_dir: Some(PathBuf::from("comandos")),
         keep: 50,
         params: turno::Params::default(),
@@ -190,6 +211,9 @@ fn read_options() -> Result<Options, String> {
             "--collect" => o.collect = number(value(&mut a, "--collect")?, "--collect")?,
             "--no-eco" => o.eco = false,
             "--comando" => o.comando = true,
+            "--texto" => (o.comando, o.texto) = (true, true),
+            "--stt-model" => o.stt_model = value(&mut a, "--stt-model")?.into(),
+            "--names" => o.names = Some(value(&mut a, "--names")?.into()),
             "--cascata" => o.cascata = true,
             "--no-trigger" => o.no_trigger = true,
             "--vad-model" => o.vad_model = value(&mut a, "--vad-model")?.into(),
@@ -292,16 +316,34 @@ fn default_file(rel: &str) -> PathBuf {
     PathBuf::from(rel)
 }
 
+/// A file of a checkout next to this repository, if it exists.
+fn beside(rel: &str) -> Option<PathBuf> {
+    repo_dir().and_then(|r| r.parent().map(|b| b.join(rel))).filter(|p| p.exists())
+}
+
 /// A luna-vad model: next to the exe, in this repository, or in the luna-vad checkout next to it.
 fn vad_file(rel: &str) -> PathBuf {
     let p = default_file(rel);
-    if p.exists() {
-        return p;
+    if p.exists() { p } else { beside(&format!("luna-vad/{rel}")).unwrap_or(p) }
+}
+
+/// The folder of a luna-stt model: as given, or its name next to the exe, in this repository, or in the
+/// luna-stt checkout next to it (stt_bench/download.py puts it there).
+fn stt_folder(model: &Path) -> PathBuf {
+    let name = model.to_string_lossy();
+    let p = default_file(&format!("models/{name}"));
+    if model.is_dir() || p.is_dir() {
+        return if model.is_dir() { model.to_path_buf() } else { p };
     }
-    match repo_dir().and_then(|r| r.parent().map(|b| b.join("luna-vad").join(rel))) {
-        Some(q) if q.exists() => q,
-        _ => p,
-    }
+    ["models", "stt_bench/models"].iter().find_map(|d| beside(&format!("luna-stt/{d}/{name}"))).unwrap_or(p)
+}
+
+/// The list of names for --texto: --names, or a nomes.txt if there is one.
+fn read_names(o: &Options) -> Result<Vec<String>, String> {
+    let default = || Some(default_file("nomes.txt")).filter(|p| p.exists()).or_else(|| beside("luna-stt/nomes.txt"));
+    let Some(file) = o.names.clone().or_else(default) else { return Ok(Vec::new()) };
+    let list = std::fs::read_to_string(&file).map_err(|e| format!("read {}: {e}", file.display()))?;
+    Ok(luna_stt::names::read_list(&list))
 }
 
 fn ort_path(o: &Options) -> PathBuf {
@@ -316,10 +358,7 @@ fn ort_path(o: &Options) -> PathBuf {
             return p;
         }
     }
-    match repo_dir().and_then(|r| r.parent().map(|b| b.join(ORT_VENV))) {
-        Some(p) => p,
-        None => PathBuf::from("onnxruntime.dll"),
-    }
+    ORT_VENVS.iter().find_map(|v| beside(v)).unwrap_or("onnxruntime.dll".into())
 }
 
 /// ONNX Runtime with 1 thread and no busy spinning (same as the comparison harness's
@@ -409,25 +448,61 @@ fn new_comando(o: &Options, env: &ort::environment::Environment) -> Result<Optio
     Ok(Some(turno::Comando::new(vad, turn, o.params.clone())))
 }
 
+/// One line on stdout, whole: the text thread writes there too.
+fn send(line: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
+}
+
 /// Turns --comando events into JSON lines and writes the command WAVs (keeping the newest --keep).
 struct CommandOut {
     dir: Option<PathBuf>,
     keep: usize,
     /// --wav: names the WAVs after the input file and the position (reproducible); otherwise the time
     stem: Option<String>,
+    /// --texto
+    text: Option<text::Writer>,
 }
 
 impl CommandOut {
-    fn new(o: &Options, stem: Option<String>) -> Result<Self, String> {
+    fn new(o: &Options, env: &ort::environment::Environment, stem: Option<String>) -> Result<Self, String> {
         if let Some(d) = &o.out_dir {
             std::fs::create_dir_all(d).map_err(|e| format!("create {}: {e}", d.display()))?;
         }
-        Ok(CommandOut { dir: o.out_dir.clone(), keep: o.keep, stem })
+        let text = if o.texto {
+            let options = luna_stt::Options { names: read_names(o)?, ..Default::default() };
+            let eco = o.eco && stem.is_none(); // --wav never calls economize()
+            let folder = stt_folder(&o.stt_model);
+            if !folder.is_dir() {
+                let name = o.stt_model.display();
+                return Err(format!("speech model not found: {name} (in luna-stt/stt_bench: uv run python download.py {name})"));
+            }
+            Some(text::Writer::start(env, &folder, options, eco)?)
+        } else {
+            None
+        };
+        Ok(CommandOut { dir: o.out_dir.clone(), keep: o.keep, stem, text })
     }
 
-    fn line(&self, ev: turno::Event) -> Result<String, String> {
+    /// The event's line, and then its audio to the text thread.
+    fn emit(&self, ev: turno::Event) -> Result<(), String> {
+        send(&self.line(&ev)?)?;
+        if let Some(t) = &self.text {
+            t.event(ev);
+        }
+        Ok(())
+    }
+
+    /// Waits for the texts still to come (--texto).
+    fn finish(&self) {
+        if let Some(t) = &self.text {
+            t.wait();
+        }
+    }
+
+    fn line(&self, ev: &turno::Event) -> Result<String, String> {
         let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
-        Ok(match ev {
+        Ok(match *ev {
             turno::Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
             turno::Event::Dropped { start, end } => {
                 format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
@@ -435,8 +510,8 @@ impl CommandOut {
             turno::Event::Command { reason, trigger, cut: None } => {
                 format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
             }
-            turno::Event::Partial { trigger, cut: c } => {
-                let wav = self.save(&c)?;
+            turno::Event::Partial { trigger, cut: ref c } => {
+                let wav = self.save(c)?;
                 format!(
                     "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
                     c.part,
@@ -446,8 +521,8 @@ impl CommandOut {
                     s(trigger)
                 )
             }
-            turno::Event::Command { reason, trigger, cut: Some(c) } => {
-                let wav = self.save(&c)?;
+            turno::Event::Command { reason, trigger, cut: Some(ref c) } => {
+                let wav = self.save(c)?;
                 let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
                 format!(
                     "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
@@ -644,11 +719,11 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         cmd.trace_vad();
     }
     let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let out = CommandOut::new(o, Some(stem))?;
+    let out = CommandOut::new(o, env, Some(stem))?;
     let (mut spent_wake, mut spent_cmd) = (Duration::ZERO, Duration::ZERO);
     if o.no_trigger {
         for ev in cmd.trigger(0)? {
-            println!("{}", out.line(ev)?);
+            out.emit(ev)?;
         }
     }
     for block in audio.chunks_exact(BLOCK) {
@@ -667,14 +742,15 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         };
         spent_cmd += t1.elapsed();
         for ev in evs {
-            println!("{}", out.line(ev)?);
+            out.emit(ev)?;
         }
         if let Some(d) = det {
             println!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2));
         }
         for ev in started {
-            println!("{}", out.line(ev)?);
+            out.emit(ev)?;
         }
+        out.finish(); // offline the audio does not wait: the text goes right after its command
     }
     let dur = audio.len() as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
@@ -708,17 +784,12 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
     let env = ort_environment(o)?;
     let mut trigger = new_trigger(o, &env, true)?;
     let mut cmd = new_comando(o, &env)?;
-    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, None)?) } else { None };
     if o.eco {
         process::trim_memory();
     }
-    let out = std::io::stdout();
-    let mut out = out.lock();
-    let mut send = |line: String| -> Result<(), String> {
-        out.write_all(line.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush())
-            .map_err(|e| format!("stdout: {e}"))
-    };
-    send("{\"pronto\": true}".into())?;
+    // after the trim: the pages of the speech model must stay in memory
+    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
+    send("{\"pronto\": true}")?;
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
     let mut block = [0i16; BLOCK];
@@ -740,17 +811,17 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
             let evs = c.feed(&block)?;
             spent_cmd += t1.elapsed();
             for ev in evs {
-                send(w.line(ev)?)?;
+                w.emit(ev)?;
             }
         }
         if let Some(d) = det {
-            send(format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2)))?;
+            send(&format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2)))?;
             if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
                 let t1 = Instant::now();
                 let evs = c.trigger(d.pos)?;
                 spent_cmd += t1.elapsed();
                 for ev in evs {
-                    send(w.line(ev)?)?;
+                    w.emit(ev)?;
                 }
             }
         }
@@ -760,11 +831,14 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
             let ms = 1000.0 * spent.as_secs_f64() / secs;
             if cmd.is_some() {
                 let mc = 1000.0 * spent_cmd.as_secs_f64() / secs;
-                send(format!("{{\"status\": true, \"ms_por_s\": {:?}, \"ms_por_s_comando\": {:?}}}", round_to(ms, 2), round_to(mc, 2)))?;
+                send(&format!("{{\"status\": true, \"ms_por_s\": {:?}, \"ms_por_s_comando\": {:?}}}", round_to(ms, 2), round_to(mc, 2)))?;
             } else {
-                send(format!("{{\"status\": true, \"ms_por_s\": {:?}}}", round_to(ms, 2)))?;
+                send(&format!("{{\"status\": true, \"ms_por_s\": {:?}}}", round_to(ms, 2)))?;
             }
         }
+    }
+    if let Some(w) = &cmd_out {
+        w.finish();
     }
     Ok(())
 }
@@ -780,7 +854,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let env = ort_environment(o)?;
     let mut trigger = new_trigger(o, &env, false)?;
     let mut cmd = new_comando(o, &env)?;
-    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, None)?) } else { None };
+    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
     eprintln!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
@@ -817,6 +891,9 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         if let Some(c) = cmd.as_mut() {
             c.cancel();
         }
+        if let Some(t) = cmd_out.as_ref().and_then(|w| w.text.as_ref()) {
+            t.forget();
+        }
         let (mut window_max, mut window_samples) = (0f32, 0usize);
         let mut samples_since_open = 0usize;
         loop {
@@ -837,23 +914,24 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                         m.feed(&block, score)?;
                     }
                     // 2 s after opening the microphone, give back the pages used only while loading
-                    // (model, ORT, WASAPI): the working set drops from ~46 to ~19 MB and stays there
+                    // (model, ORT, WASAPI): the working set drops from ~46 to ~19 MB and stays there.
+                    // Not with --texto: the 3 GB of the speech model would leave memory too
                     if samples_since_open < 2 * RATE {
                         samples_since_open += block.len();
-                        if samples_since_open >= 2 * RATE && o.eco {
+                        if samples_since_open >= 2 * RATE && o.eco && !o.texto {
                             process::trim_memory();
                         }
                     }
                     if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
                         for ev in c.feed(&block)? {
-                            println!("{}", w.line(ev)?);
+                            w.emit(ev)?;
                         }
                     }
                     if let Some(d) = det {
                         println!("{} detection score={:.2} (t={:.2} s)", process::now(), d.score, d.pos as f64 / RATE as f64);
                         if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
                             for ev in c.trigger(d.pos)? {
-                                println!("{}", w.line(ev)?);
+                                w.emit(ev)?;
                             }
                         }
                     }

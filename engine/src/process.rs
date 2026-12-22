@@ -14,23 +14,26 @@ pub fn economize() -> Result<(), String> {
         if SetPriorityClass(me, BELOW_NORMAL_PRIORITY_CLASS) == 0 {
             return Err(format!("SetPriorityClass failed: {}", std::io::Error::last_os_error()));
         }
+    }
+    if set_eco(true) { Ok(()) } else { Err(format!("SetProcessInformation (EcoQoS) failed: {}", std::io::Error::last_os_error())) }
+}
+
+/// EcoQoS for the whole process, on or off (off: high QoS, for short work someone is waiting for).
+pub fn set_eco(on: bool) -> bool {
+    unsafe {
         let mask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
             ControlMask: mask,
-            StateMask: mask,
+            StateMask: if on { mask } else { PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION },
         };
-        let ok = SetProcessInformation(
-            me,
+        SetProcessInformation(
+            GetCurrentProcess(),
             ProcessPowerThrottling,
             &state as *const _ as *const _,
             std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
-        );
-        if ok == 0 {
-            return Err(format!("SetProcessInformation (EcoQoS) failed: {}", std::io::Error::last_os_error()));
-        }
+        ) != 0
     }
-    Ok(())
 }
 
 /// Takes the current thread out of EcoQoS (the process stays in it). Used on the cpal capture

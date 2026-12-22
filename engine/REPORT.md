@@ -378,6 +378,38 @@ this repository's `models\`, then in a `luna-vad` checkout next to this reposito
   - Memory: `--protocol --comando` holds 44.8 MB private / 27.8 MB working set, against 27.2 / 12.1 MB
     without it (+18 / +16 MB).
 
+### Text (`--texto`, 2026-12-21)
+
+`--texto` is `--comando` plus the text of each piece, from the [luna-stt](https://github.com/IIIzaninIII/luna-stt)
+crate (Cohere Transcribe 2, int8, 4 threads on the CPU; accuracy and limits are measured there).
+
+- **Output.** The `--comando` lines do not change. The text comes in a line of its own when it is ready:
+  `{"transcricao": true, "final", "parte", "inicio_s", "gatilho_s", "texto", "confianca", "stt_ms"}`, with
+  `duvidoso` (probably noise), `nomes` (what the list of names changed) and `erro` when they apply. `final` is
+  false for the pieces of a speech that is still going on; the last one brings `texto_completo`. A command that
+  is given up (`novo_gatilho`) also drops the pieces before it.
+- **The engine keeps listening.** Transcription runs on its own thread, fed from memory (no WAV is needed).
+  EcoQoS is off only while it works: with EcoQoS and low priority the same model took 520 ms instead of 455.
+- **Memory is not trimmed** after the model loads: Windows would move its 3 GB out, and the next command would
+  wait for them (656 ms instead of 454 in a test).
+
+Test: 8 real "ei luna", each followed by a real command (both recorded before, put together in one file). All 8
+were detected, cut and written, with one word wrong ("Abra" for "Abre") and one "hã" kept as "hum". In real time through `--protocol`, with 3 of them:
+
+| | |
+|---|---|
+| end of the command decided → text | 382, 457 and 697 ms (the last one checks a name) |
+| delay of the detection line | 2 ms, also with "ei luna" said right after a command |
+| memory | 3.8 GB working set, 2.7 GB private |
+| CPU with no audio coming in | 0% |
+| load | 5 s |
+
+Without `--texto` nothing changes: on `live_2` and on that file, alone, with `--comando` and with `--comando
+--cascata`, and through `--protocol`, the output is the same as before, apart from the timings. The exe went from 1.4 to
+4.2 MB (the tokenizer).
+
+Not tested yet: a whole command said live into the microphone.
+
 ### VAD → wake-word cascade (`--cascata`)
 
 Silero is always on and the wake-word model only runs while there is speech: it wakes with the last
