@@ -1,0 +1,3942 @@
+{
+ "spellings": [
+  "A LUNA",
+  "ELUNA"
+ ],
+ "model": "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+ "summary": {
+  "0.05": {
+   "t3": {
+    "hours": 16.38,
+    "fa": 2,
+    "fa_h": 0.12,
+    "ms_per_s": 24.46
+   },
+   "t4": {
+    "near": {
+     "hits": 10,
+     "of": 20,
+     "outside": 0
+    },
+    "tv": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "quiet": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "confusables": {
+     "fired": 2,
+     "of": 19,
+     "which": [
+      "aluna",
+      "ei lona"
+     ]
+    }
+   },
+   "held_out": {
+    "positives": {
+     "fired": 91,
+     "of": 129
+    },
+    "tv": {
+     "fired": 12,
+     "of": 34
+    },
+    "run_on": {
+     "fired": 24,
+     "of": 36
+    },
+    "confusables": {
+     "fired": 4,
+     "of": 53
+    },
+    "ambient": {
+     "fired": 0,
+     "of": 144
+    },
+    "confusables_fired": [
+     "ei lona",
+     "ei lua",
+     "aluna",
+     "ei lona"
+    ]
+   }
+  },
+  "0.2": {
+   "t3": {
+    "hours": 16.38,
+    "fa": 2,
+    "fa_h": 0.12,
+    "ms_per_s": 24.41
+   },
+   "t4": {
+    "near": {
+     "hits": 10,
+     "of": 20,
+     "outside": 0
+    },
+    "tv": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "quiet": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "confusables": {
+     "fired": 2,
+     "of": 19,
+     "which": [
+      "aluna",
+      "ei lona"
+     ]
+    }
+   },
+   "held_out": {
+    "positives": {
+     "fired": 88,
+     "of": 129
+    },
+    "tv": {
+     "fired": 11,
+     "of": 34
+    },
+    "run_on": {
+     "fired": 24,
+     "of": 36
+    },
+    "confusables": {
+     "fired": 4,
+     "of": 53
+    },
+    "ambient": {
+     "fired": 0,
+     "of": 144
+    },
+    "confusables_fired": [
+     "ei lona",
+     "ei lua",
+     "aluna",
+     "ei lona"
+    ]
+   }
+  },
+  "0.3": {
+   "t3": {
+    "hours": 16.38,
+    "fa": 2,
+    "fa_h": 0.12,
+    "ms_per_s": 24.61
+   },
+   "t4": {
+    "near": {
+     "hits": 9,
+     "of": 20,
+     "outside": 0
+    },
+    "tv": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "quiet": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "confusables": {
+     "fired": 2,
+     "of": 19,
+     "which": [
+      "aluna",
+      "ei lona"
+     ]
+    }
+   },
+   "held_out": {
+    "positives": {
+     "fired": 81,
+     "of": 129
+    },
+    "tv": {
+     "fired": 9,
+     "of": 34
+    },
+    "run_on": {
+     "fired": 23,
+     "of": 36
+    },
+    "confusables": {
+     "fired": 4,
+     "of": 53
+    },
+    "ambient": {
+     "fired": 0,
+     "of": 144
+    },
+    "confusables_fired": [
+     "ei lona",
+     "ei lua",
+     "aluna",
+     "ei lona"
+    ]
+   }
+  },
+  "0.4": {
+   "t3": {
+    "hours": 16.38,
+    "fa": 2,
+    "fa_h": 0.12,
+    "ms_per_s": 24.26
+   },
+   "t4": {
+    "near": {
+     "hits": 8,
+     "of": 20,
+     "outside": 0
+    },
+    "tv": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "quiet": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "confusables": {
+     "fired": 2,
+     "of": 19,
+     "which": [
+      "aluna",
+      "ei lona"
+     ]
+    }
+   },
+   "held_out": {
+    "positives": {
+     "fired": 70,
+     "of": 129
+    },
+    "tv": {
+     "fired": 6,
+     "of": 34
+    },
+    "run_on": {
+     "fired": 21,
+     "of": 36
+    },
+    "confusables": {
+     "fired": 1,
+     "of": 53
+    },
+    "ambient": {
+     "fired": 0,
+     "of": 144
+    },
+    "confusables_fired": [
+     "aluna"
+    ]
+   }
+  },
+  "0.5": {
+   "t3": {
+    "hours": 16.38,
+    "fa": 2,
+    "fa_h": 0.12,
+    "ms_per_s": 24.4
+   },
+   "t4": {
+    "near": {
+     "hits": 3,
+     "of": 20,
+     "outside": 0
+    },
+    "tv": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "quiet": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "confusables": {
+     "fired": 1,
+     "of": 19,
+     "which": [
+      "ei lona"
+     ]
+    }
+   },
+   "held_out": {
+    "positives": {
+     "fired": 44,
+     "of": 129
+    },
+    "tv": {
+     "fired": 4,
+     "of": 34
+    },
+    "run_on": {
+     "fired": 12,
+     "of": 36
+    },
+    "confusables": {
+     "fired": 1,
+     "of": 53
+    },
+    "ambient": {
+     "fired": 0,
+     "of": 144
+    },
+    "confusables_fired": [
+     "aluna"
+    ]
+   }
+  },
+  "0.6": {
+   "t3": {
+    "hours": 16.38,
+    "fa": 0,
+    "fa_h": 0.0,
+    "ms_per_s": 24.3
+   },
+   "t4": {
+    "near": {
+     "hits": 1,
+     "of": 20,
+     "outside": 0
+    },
+    "tv": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "quiet": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "confusables": {
+     "fired": 1,
+     "of": 19,
+     "which": [
+      "ei lona"
+     ]
+    }
+   },
+   "held_out": {
+    "positives": {
+     "fired": 23,
+     "of": 129
+    },
+    "tv": {
+     "fired": 1,
+     "of": 34
+    },
+    "run_on": {
+     "fired": 6,
+     "of": 36
+    },
+    "confusables": {
+     "fired": 0,
+     "of": 53
+    },
+    "ambient": {
+     "fired": 0,
+     "of": 144
+    },
+    "confusables_fired": []
+   }
+  },
+  "0.7": {
+   "t3": {
+    "hours": 16.38,
+    "fa": 0,
+    "fa_h": 0.0,
+    "ms_per_s": 22.07
+   },
+   "t4": {
+    "near": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "tv": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "quiet": {
+     "hits": 0,
+     "of": 20,
+     "outside": 0
+    },
+    "confusables": {
+     "fired": 0,
+     "of": 19,
+     "which": []
+    }
+   },
+   "held_out": {
+    "positives": {
+     "fired": 6,
+     "of": 129
+    },
+    "tv": {
+     "fired": 0,
+     "of": 34
+    },
+    "run_on": {
+     "fired": 2,
+     "of": 36
+    },
+    "confusables": {
+     "fired": 0,
+     "of": 53
+    },
+    "ambient": {
+     "fired": 0,
+     "of": 144
+    },
+    "confusables_fired": []
+   }
+  }
+ },
+ "raw": {
+  "0.05": {
+   "t3": {
+    "mls_pt_9_hours_00.wav": [],
+    "mls_pt_9_hours_01.wav": [],
+    "mls_pt_9_hours_02.wav": [],
+    "mls_pt_9_hours_03.wav": [],
+    "mls_pt_9_hours_04.wav": [
+     1219.7
+    ],
+    "mls_pt_9_hours_05.wav": [],
+    "mls_pt_9_hours_06.wav": [],
+    "mls_pt_9_hours_07.wav": [],
+    "mls_pt_9_hours_08.wav": [],
+    "mls_pt_9_hours_09.wav": [],
+    "mls_pt_9_hours_10.wav": [],
+    "mls_pt_9_hours_11.wav": [],
+    "mls_pt_9_hours_12.wav": [],
+    "mls_pt_9_hours_13.wav": [],
+    "mls_pt_9_hours_14.wav": [],
+    "mls_pt_9_hours_15.wav": [],
+    "mls_pt_9_hours_16.wav": [],
+    "mls_pt_9_hours_17.wav": [],
+    "mls_pt_dev_00.wav": [],
+    "mls_pt_dev_01.wav": [],
+    "mls_pt_dev_02.wav": [],
+    "mls_pt_dev_03.wav": [],
+    "mls_pt_dev_04.wav": [],
+    "mls_pt_dev_05.wav": [],
+    "mls_pt_dev_06.wav": [],
+    "mls_pt_dev_07.wav": [],
+    "mls_pt_test_00.wav": [],
+    "mls_pt_test_01.wav": [],
+    "mls_pt_test_02.wav": [],
+    "mls_pt_test_03.wav": [
+     681.2
+    ],
+    "mls_pt_test_04.wav": [],
+    "mls_pt_test_05.wav": [],
+    "mls_pt_test_06.wav": [],
+    "mls_pt_test_07.wav": []
+   },
+   "t4": {
+    "perto": [
+     6.9,
+     11.7,
+     16.5,
+     21.6,
+     46.6,
+     51.4,
+     61.6,
+     72.2,
+     96.8,
+     101.6
+    ],
+    "tv": [],
+    "baixo": [],
+    "confusas": [
+     7.9,
+     37.0,
+     47.2
+    ]
+   },
+   "clips": {
+    "baixo_000.wav": [
+     3.4
+    ],
+    "baixo_002.wav": [
+     3.4
+    ],
+    "baixo_004.wav": [
+     3.7
+    ],
+    "baixo_006.wav": [],
+    "baixo_007.wav": [],
+    "baixo_008.wav": [],
+    "baixo_009.wav": [],
+    "baixo_015.wav": [],
+    "baixo_023.wav": [
+     3.4
+    ],
+    "baixo_040.wav": [
+     3.4
+    ],
+    "baixo_043.wav": [
+     3.1
+    ],
+    "baixo_048.wav": [
+     3.4
+    ],
+    "baixo_050.wav": [],
+    "baixo_056.wav": [
+     3.4
+    ],
+    "baixo_060.wav": [
+     3.1
+    ],
+    "baixo_061.wav": [
+     3.4
+    ],
+    "comando_001.wav": [
+     3.1
+    ],
+    "comando_002.wav": [
+     4.0
+    ],
+    "comando_003.wav": [
+     3.7
+    ],
+    "comando_005.wav": [
+     3.1
+    ],
+    "comando_013.wav": [
+     4.0
+    ],
+    "comando_014.wav": [
+     3.4
+    ],
+    "comando_017.wav": [
+     3.7
+    ],
+    "comando_018.wav": [
+     3.7
+    ],
+    "comando_019.wav": [],
+    "comando_020.wav": [
+     3.7
+    ],
+    "comando_024.wav": [
+     3.1
+    ],
+    "comando_026.wav": [
+     3.4
+    ],
+    "comando_027.wav": [
+     3.4
+    ],
+    "comando_029.wav": [
+     3.7
+    ],
+    "comando_030.wav": [
+     3.4
+    ],
+    "comando_031.wav": [
+     4.0
+    ],
+    "comando_032.wav": [],
+    "comando_033.wav": [],
+    "comando_035.wav": [
+     3.4
+    ],
+    "comando_040.wav": [],
+    "comando_043.wav": [
+     3.7
+    ],
+    "comando_045.wav": [
+     3.1
+    ],
+    "comando_046.wav": [],
+    "comando_047.wav": [
+     3.7
+    ],
+    "comando_053.wav": [
+     4.0
+    ],
+    "comando_058.wav": [],
+    "comando_059.wav": [
+     3.7
+    ],
+    "comando_061.wav": [],
+    "comando_063.wav": [],
+    "comando_065.wav": [
+     4.0
+    ],
+    "comando_069.wav": [],
+    "comando_070.wav": [],
+    "comando_071.wav": [],
+    "comando_074.wav": [],
+    "comando_077.wav": [
+     3.7
+    ],
+    "comando_078.wav": [
+     4.4
+    ],
+    "normal_004.wav": [],
+    "normal_013.wav": [
+     3.4
+    ],
+    "normal_015.wav": [
+     3.1
+    ],
+    "normal_016.wav": [],
+    "normal_017.wav": [
+     3.4
+    ],
+    "normal_022.wav": [],
+    "normal_025.wav": [
+     3.1
+    ],
+    "normal_029.wav": [
+     3.1
+    ],
+    "normal_031.wav": [
+     3.1
+    ],
+    "normal_038.wav": [],
+    "normal_040.wav": [],
+    "normal_041.wav": [
+     3.4
+    ],
+    "normal_058.wav": [],
+    "normal_060.wav": [
+     2.8
+    ],
+    "normal_071.wav": [],
+    "normal_074.wav": [
+     3.4
+    ],
+    "normal_082.wav": [],
+    "normal_087.wav": [],
+    "normal_090.wav": [
+     3.4
+    ],
+    "normal_092.wav": [],
+    "normal_093.wav": [],
+    "normal_097.wav": [],
+    "normal_098.wav": [
+     3.1
+    ],
+    "normal_099.wav": [
+     3.1
+    ],
+    "ritmo_001.wav": [
+     3.7
+    ],
+    "ritmo_003.wav": [
+     3.1
+    ],
+    "ritmo_007.wav": [
+     3.7
+    ],
+    "ritmo_010.wav": [
+     3.7
+    ],
+    "ritmo_017.wav": [
+     3.4
+    ],
+    "ritmo_026.wav": [
+     3.4
+    ],
+    "ritmo_027.wav": [],
+    "ritmo_032.wav": [
+     3.1
+    ],
+    "ritmo_034.wav": [
+     3.4
+    ],
+    "ritmo_042.wav": [
+     4.0
+    ],
+    "ritmo_043.wav": [],
+    "ritmo_044.wav": [
+     3.4
+    ],
+    "ritmo_057.wav": [
+     3.7
+    ],
+    "ritmo_060.wav": [
+     4.0
+    ],
+    "ritmo_065.wav": [
+     3.7
+    ],
+    "ritmo_067.wav": [
+     3.4
+    ],
+    "ritmo_070.wav": [],
+    "ritmo_072.wav": [],
+    "ritmo_075.wav": [
+     3.7
+    ],
+    "ritmo_079.wav": [
+     3.4
+    ],
+    "tv_000.wav": [],
+    "tv_001.wav": [],
+    "tv_004.wav": [],
+    "tv_014.wav": [],
+    "tv_016.wav": [],
+    "tv_020.wav": [],
+    "tv_024.wav": [],
+    "tv_025.wav": [
+     3.1
+    ],
+    "tv_027.wav": [],
+    "tv_049.wav": [],
+    "tv_050.wav": [
+     3.4
+    ],
+    "tv_051.wav": [
+     3.7
+    ],
+    "tv_056.wav": [],
+    "tv_057.wav": [],
+    "tv_061.wav": [],
+    "tv_062.wav": [],
+    "tv_063.wav": [],
+    "tv_064.wav": [
+     3.1
+    ],
+    "tv_066.wav": [],
+    "tv_069.wav": [],
+    "tv_075.wav": [],
+    "tv_077.wav": [],
+    "tv_079.wav": [
+     3.4
+    ],
+    "tv_082.wav": [
+     3.1
+    ],
+    "tv_097.wav": [
+     3.4
+    ],
+    "tv_alta_001.wav": [],
+    "tv_alta_002.wav": [],
+    "tv_alta_003.wav": [
+     3.1
+    ],
+    "tv_alta_007.wav": [
+     2.8
+    ],
+    "tv_alta_009.wav": [],
+    "tv_alta_012.wav": [],
+    "tv_alta_015.wav": [],
+    "tv_alta_023.wav": [],
+    "tv_alta_031.wav": [],
+    "tv_alta_034.wav": [],
+    "tv_alta_039.wav": [
+     3.4
+    ],
+    "tv_alta_057.wav": [],
+    "tv_alta_058.wav": [],
+    "tv_alta_067.wav": [],
+    "tv_alta2_009.wav": [],
+    "tv_alta2_012.wav": [],
+    "tv_alta2_014.wav": [],
+    "tv_alta2_016.wav": [],
+    "tv_alta2_019.wav": [],
+    "tv_alta2_021.wav": [],
+    "tv_alta2_026.wav": [],
+    "tv_alta2_036.wav": [],
+    "tv_alta2_038.wav": [],
+    "tv_alta2_044.wav": [],
+    "tv_alta2_047.wav": [
+     3.1
+    ],
+    "tv_alta2_048.wav": [
+     3.4
+    ],
+    "tv_alta2_058.wav": [
+     3.1
+    ],
+    "variado_008.wav": [
+     3.7
+    ],
+    "variado_013.wav": [
+     3.7
+    ],
+    "variado_015.wav": [
+     3.4
+    ],
+    "variado_017.wav": [
+     3.7
+    ],
+    "variado_019.wav": [
+     3.7
+    ],
+    "variado_022.wav": [],
+    "variado_024.wav": [],
+    "variado_027.wav": [
+     3.4
+    ],
+    "variado_029.wav": [],
+    "variado_031.wav": [
+     3.7
+    ],
+    "variado_032.wav": [
+     4.0
+    ],
+    "variado_034.wav": [],
+    "variado_039.wav": [
+     4.0
+    ],
+    "variado_049.wav": [],
+    "variado_056.wav": [],
+    "variado_073.wav": [],
+    "variado_083.wav": [
+     3.4
+    ],
+    "variado_092.wav": [
+     3.4
+    ],
+    "variado_095.wav": [
+     3.1
+    ],
+    "variado_096.wav": [],
+    "variado_097.wav": [
+     3.7
+    ],
+    "variado_100.wav": [
+     3.4
+    ],
+    "variado_101.wav": [
+     3.4
+    ],
+    "variado_103.wav": [],
+    "variado_105.wav": [],
+    "variado_114.wav": [
+     3.1
+    ],
+    "variado_118.wav": [],
+    "variado_119.wav": [
+     3.1
+    ],
+    "variado_126.wav": [],
+    "variado_128.wav": [],
+    "variado_131.wav": [],
+    "variado_141.wav": [
+     3.4
+    ],
+    "variado_145.wav": [
+     3.7
+    ],
+    "variado_148.wav": [
+     3.4
+    ],
+    "ambiente1_0111.wav": [],
+    "ambiente1_0112.wav": [],
+    "ambiente1_0113.wav": [],
+    "ambiente1_0114.wav": [],
+    "ambiente1_0115.wav": [],
+    "ambiente1_0116.wav": [],
+    "ambiente1_0117.wav": [],
+    "ambiente1_0118.wav": [],
+    "ambiente1_0119.wav": [],
+    "ambiente1_0120.wav": [],
+    "ambiente1_0121.wav": [],
+    "ambiente1_0122.wav": [],
+    "ambiente1_0123.wav": [],
+    "ambiente1_0124.wav": [],
+    "ambiente1_0125.wav": [],
+    "ambiente1_0126.wav": [],
+    "ambiente1_0127.wav": [],
+    "ambiente1_0128.wav": [],
+    "ambiente1_0129.wav": [],
+    "ambiente1_0130.wav": [],
+    "ambiente1_0131.wav": [],
+    "ambiente1_0132.wav": [],
+    "ambiente1_0133.wav": [],
+    "ambiente1_0134.wav": [],
+    "ambiente1_0135.wav": [],
+    "ambiente1_0136.wav": [],
+    "ambiente1_0137.wav": [],
+    "ambiente1_0138.wav": [],
+    "ambiente1_0139.wav": [],
+    "ambiente1_0140.wav": [],
+    "ambiente1_0141.wav": [],
+    "ambiente1_0142.wav": [],
+    "ambiente1_0143.wav": [],
+    "ambiente1_0144.wav": [],
+    "ambiente1_0145.wav": [],
+    "ambiente1_0146.wav": [],
+    "ambiente1_0147.wav": [],
+    "ambiente1_0148.wav": [],
+    "ambiente2_0111.wav": [],
+    "ambiente2_0112.wav": [],
+    "ambiente2_0113.wav": [],
+    "ambiente2_0114.wav": [],
+    "ambiente2_0115.wav": [],
+    "ambiente2_0116.wav": [],
+    "ambiente2_0117.wav": [],
+    "ambiente2_0118.wav": [],
+    "ambiente2_0119.wav": [],
+    "ambiente2_0120.wav": [],
+    "ambiente2_0121.wav": [],
+    "ambiente2_0122.wav": [],
+    "ambiente2_0123.wav": [],
+    "ambiente2_0124.wav": [],
+    "ambiente2_0125.wav": [],
+    "ambiente2_0126.wav": [],
+    "ambiente2_0127.wav": [],
+    "ambiente2_0128.wav": [],
+    "ambiente2_0129.wav": [],
+    "ambiente2_0130.wav": [],
+    "ambiente2_0131.wav": [],
+    "ambiente2_0132.wav": [],
+    "ambiente2_0133.wav": [],
+    "ambiente2_0134.wav": [],
+    "ambiente2_0135.wav": [],
+    "ambiente2_0136.wav": [],
+    "ambiente2_0137.wav": [],
+    "ambiente2_0138.wav": [],
+    "ambiente2_0139.wav": [],
+    "ambiente2_0140.wav": [],
+    "ambiente2_0141.wav": [],
+    "ambiente2_0142.wav": [],
+    "ambiente2_0143.wav": [],
+    "ambiente2_0144.wav": [],
+    "ambiente2_0145.wav": [],
+    "ambiente2_0146.wav": [],
+    "ambiente2_0147.wav": [],
+    "ambiente2_0148.wav": [],
+    "ambiente3_0111.wav": [],
+    "ambiente3_0112.wav": [],
+    "ambiente3_0113.wav": [],
+    "ambiente3_0114.wav": [],
+    "ambiente3_0115.wav": [],
+    "ambiente3_0116.wav": [],
+    "ambiente3_0117.wav": [],
+    "ambiente3_0118.wav": [],
+    "ambiente3_0119.wav": [],
+    "ambiente3_0120.wav": [],
+    "ambiente3_0121.wav": [],
+    "ambiente3_0122.wav": [],
+    "ambiente3_0123.wav": [],
+    "ambiente3_0124.wav": [],
+    "ambiente3_0125.wav": [],
+    "ambiente3_0126.wav": [],
+    "ambiente3_0127.wav": [],
+    "ambiente3_0128.wav": [],
+    "ambiente3_0129.wav": [],
+    "ambiente3_0130.wav": [],
+    "ambiente3_0131.wav": [],
+    "ambiente3_0132.wav": [],
+    "ambiente3_0133.wav": [],
+    "ambiente3_0134.wav": [],
+    "ambiente3_0135.wav": [],
+    "ambiente3_0136.wav": [],
+    "ambiente3_0137.wav": [],
+    "ambiente3_0138.wav": [],
+    "ambiente3_0139.wav": [],
+    "ambiente3_0140.wav": [],
+    "ambiente3_0141.wav": [],
+    "ambiente3_0142.wav": [],
+    "ambiente3_0143.wav": [],
+    "ambiente3_0144.wav": [],
+    "ambiente3_0145.wav": [],
+    "ambiente3_0146.wav": [],
+    "ambiente3_0147.wav": [],
+    "ambiente3_0148.wav": [],
+    "ambiente_tv_0089.wav": [],
+    "ambiente_tv_0090.wav": [],
+    "ambiente_tv_0091.wav": [],
+    "ambiente_tv_0092.wav": [],
+    "ambiente_tv_0093.wav": [],
+    "ambiente_tv_0094.wav": [],
+    "ambiente_tv_0095.wav": [],
+    "ambiente_tv_0096.wav": [],
+    "ambiente_tv_0097.wav": [],
+    "ambiente_tv_0098.wav": [],
+    "ambiente_tv_0099.wav": [],
+    "ambiente_tv_0100.wav": [],
+    "ambiente_tv_0101.wav": [],
+    "ambiente_tv_0102.wav": [],
+    "ambiente_tv_0103.wav": [],
+    "ambiente_tv_0104.wav": [],
+    "ambiente_tv_0105.wav": [],
+    "ambiente_tv_0106.wav": [],
+    "ambiente_tv_0107.wav": [],
+    "ambiente_tv_0108.wav": [],
+    "ambiente_tv_0109.wav": [],
+    "ambiente_tv_0110.wav": [],
+    "ambiente_tv_0111.wav": [],
+    "ambiente_tv_0112.wav": [],
+    "ambiente_tv_0113.wav": [],
+    "ambiente_tv_0114.wav": [],
+    "ambiente_tv_0115.wav": [],
+    "ambiente_tv_0116.wav": [],
+    "ambiente_tv_0117.wav": [],
+    "ambiente_tv_0118.wav": []
+   }
+  },
+  "0.2": {
+   "t3": {
+    "mls_pt_9_hours_00.wav": [],
+    "mls_pt_9_hours_01.wav": [],
+    "mls_pt_9_hours_02.wav": [],
+    "mls_pt_9_hours_03.wav": [],
+    "mls_pt_9_hours_04.wav": [
+     1219.7
+    ],
+    "mls_pt_9_hours_05.wav": [],
+    "mls_pt_9_hours_06.wav": [],
+    "mls_pt_9_hours_07.wav": [],
+    "mls_pt_9_hours_08.wav": [],
+    "mls_pt_9_hours_09.wav": [],
+    "mls_pt_9_hours_10.wav": [],
+    "mls_pt_9_hours_11.wav": [],
+    "mls_pt_9_hours_12.wav": [],
+    "mls_pt_9_hours_13.wav": [],
+    "mls_pt_9_hours_14.wav": [],
+    "mls_pt_9_hours_15.wav": [],
+    "mls_pt_9_hours_16.wav": [],
+    "mls_pt_9_hours_17.wav": [],
+    "mls_pt_dev_00.wav": [],
+    "mls_pt_dev_01.wav": [],
+    "mls_pt_dev_02.wav": [],
+    "mls_pt_dev_03.wav": [],
+    "mls_pt_dev_04.wav": [],
+    "mls_pt_dev_05.wav": [],
+    "mls_pt_dev_06.wav": [],
+    "mls_pt_dev_07.wav": [],
+    "mls_pt_test_00.wav": [],
+    "mls_pt_test_01.wav": [],
+    "mls_pt_test_02.wav": [],
+    "mls_pt_test_03.wav": [
+     681.2
+    ],
+    "mls_pt_test_04.wav": [],
+    "mls_pt_test_05.wav": [],
+    "mls_pt_test_06.wav": [],
+    "mls_pt_test_07.wav": []
+   },
+   "t4": {
+    "perto": [
+     6.9,
+     11.7,
+     16.5,
+     21.6,
+     46.6,
+     51.4,
+     61.6,
+     72.2,
+     96.8,
+     101.6
+    ],
+    "tv": [],
+    "baixo": [],
+    "confusas": [
+     7.9,
+     37.0,
+     47.2
+    ]
+   },
+   "clips": {
+    "baixo_000.wav": [
+     3.4
+    ],
+    "baixo_002.wav": [
+     3.4
+    ],
+    "baixo_004.wav": [
+     3.7
+    ],
+    "baixo_006.wav": [],
+    "baixo_007.wav": [],
+    "baixo_008.wav": [],
+    "baixo_009.wav": [],
+    "baixo_015.wav": [],
+    "baixo_023.wav": [
+     3.4
+    ],
+    "baixo_040.wav": [
+     3.4
+    ],
+    "baixo_043.wav": [
+     3.1
+    ],
+    "baixo_048.wav": [
+     3.4
+    ],
+    "baixo_050.wav": [],
+    "baixo_056.wav": [
+     3.4
+    ],
+    "baixo_060.wav": [
+     3.1
+    ],
+    "baixo_061.wav": [
+     3.4
+    ],
+    "comando_001.wav": [
+     3.1
+    ],
+    "comando_002.wav": [
+     4.0
+    ],
+    "comando_003.wav": [
+     3.7
+    ],
+    "comando_005.wav": [
+     3.1
+    ],
+    "comando_013.wav": [
+     4.0
+    ],
+    "comando_014.wav": [
+     3.4
+    ],
+    "comando_017.wav": [
+     3.7
+    ],
+    "comando_018.wav": [
+     3.7
+    ],
+    "comando_019.wav": [],
+    "comando_020.wav": [
+     3.7
+    ],
+    "comando_024.wav": [
+     3.1
+    ],
+    "comando_026.wav": [
+     3.4
+    ],
+    "comando_027.wav": [
+     3.4
+    ],
+    "comando_029.wav": [
+     3.7
+    ],
+    "comando_030.wav": [
+     3.4
+    ],
+    "comando_031.wav": [
+     4.0
+    ],
+    "comando_032.wav": [],
+    "comando_033.wav": [],
+    "comando_035.wav": [
+     3.4
+    ],
+    "comando_040.wav": [],
+    "comando_043.wav": [
+     3.7
+    ],
+    "comando_045.wav": [
+     3.1
+    ],
+    "comando_046.wav": [],
+    "comando_047.wav": [
+     3.7
+    ],
+    "comando_053.wav": [
+     4.0
+    ],
+    "comando_058.wav": [],
+    "comando_059.wav": [
+     3.7
+    ],
+    "comando_061.wav": [],
+    "comando_063.wav": [],
+    "comando_065.wav": [
+     4.0
+    ],
+    "comando_069.wav": [],
+    "comando_070.wav": [],
+    "comando_071.wav": [],
+    "comando_074.wav": [],
+    "comando_077.wav": [
+     3.7
+    ],
+    "comando_078.wav": [
+     4.4
+    ],
+    "normal_004.wav": [],
+    "normal_013.wav": [
+     3.4
+    ],
+    "normal_015.wav": [
+     3.1
+    ],
+    "normal_016.wav": [],
+    "normal_017.wav": [
+     3.4
+    ],
+    "normal_022.wav": [],
+    "normal_025.wav": [
+     3.1
+    ],
+    "normal_029.wav": [],
+    "normal_031.wav": [
+     3.1
+    ],
+    "normal_038.wav": [],
+    "normal_040.wav": [],
+    "normal_041.wav": [
+     3.4
+    ],
+    "normal_058.wav": [],
+    "normal_060.wav": [
+     2.8
+    ],
+    "normal_071.wav": [],
+    "normal_074.wav": [
+     3.4
+    ],
+    "normal_082.wav": [],
+    "normal_087.wav": [],
+    "normal_090.wav": [
+     3.4
+    ],
+    "normal_092.wav": [],
+    "normal_093.wav": [],
+    "normal_097.wav": [],
+    "normal_098.wav": [
+     3.1
+    ],
+    "normal_099.wav": [
+     3.1
+    ],
+    "ritmo_001.wav": [
+     3.7
+    ],
+    "ritmo_003.wav": [
+     3.1
+    ],
+    "ritmo_007.wav": [
+     3.7
+    ],
+    "ritmo_010.wav": [
+     3.7
+    ],
+    "ritmo_017.wav": [
+     3.4
+    ],
+    "ritmo_026.wav": [],
+    "ritmo_027.wav": [],
+    "ritmo_032.wav": [
+     3.1
+    ],
+    "ritmo_034.wav": [
+     3.4
+    ],
+    "ritmo_042.wav": [
+     4.0
+    ],
+    "ritmo_043.wav": [],
+    "ritmo_044.wav": [
+     3.4
+    ],
+    "ritmo_057.wav": [
+     3.7
+    ],
+    "ritmo_060.wav": [
+     4.0
+    ],
+    "ritmo_065.wav": [
+     3.7
+    ],
+    "ritmo_067.wav": [
+     3.4
+    ],
+    "ritmo_070.wav": [],
+    "ritmo_072.wav": [],
+    "ritmo_075.wav": [
+     3.7
+    ],
+    "ritmo_079.wav": [
+     3.4
+    ],
+    "tv_000.wav": [],
+    "tv_001.wav": [],
+    "tv_004.wav": [],
+    "tv_014.wav": [],
+    "tv_016.wav": [],
+    "tv_020.wav": [],
+    "tv_024.wav": [],
+    "tv_025.wav": [
+     3.1
+    ],
+    "tv_027.wav": [],
+    "tv_049.wav": [],
+    "tv_050.wav": [
+     3.4
+    ],
+    "tv_051.wav": [
+     3.7
+    ],
+    "tv_056.wav": [],
+    "tv_057.wav": [],
+    "tv_061.wav": [],
+    "tv_062.wav": [],
+    "tv_063.wav": [],
+    "tv_064.wav": [
+     3.1
+    ],
+    "tv_066.wav": [],
+    "tv_069.wav": [],
+    "tv_075.wav": [],
+    "tv_077.wav": [],
+    "tv_079.wav": [
+     3.4
+    ],
+    "tv_082.wav": [
+     3.1
+    ],
+    "tv_097.wav": [],
+    "tv_alta_001.wav": [],
+    "tv_alta_002.wav": [],
+    "tv_alta_003.wav": [
+     3.1
+    ],
+    "tv_alta_007.wav": [
+     2.8
+    ],
+    "tv_alta_009.wav": [],
+    "tv_alta_012.wav": [],
+    "tv_alta_015.wav": [],
+    "tv_alta_023.wav": [],
+    "tv_alta_031.wav": [],
+    "tv_alta_034.wav": [],
+    "tv_alta_039.wav": [
+     3.4
+    ],
+    "tv_alta_057.wav": [],
+    "tv_alta_058.wav": [],
+    "tv_alta_067.wav": [],
+    "tv_alta2_009.wav": [],
+    "tv_alta2_012.wav": [],
+    "tv_alta2_014.wav": [],
+    "tv_alta2_016.wav": [],
+    "tv_alta2_019.wav": [],
+    "tv_alta2_021.wav": [],
+    "tv_alta2_026.wav": [],
+    "tv_alta2_036.wav": [],
+    "tv_alta2_038.wav": [],
+    "tv_alta2_044.wav": [],
+    "tv_alta2_047.wav": [
+     3.1
+    ],
+    "tv_alta2_048.wav": [
+     3.4
+    ],
+    "tv_alta2_058.wav": [
+     3.1
+    ],
+    "variado_008.wav": [
+     3.7
+    ],
+    "variado_013.wav": [
+     3.7
+    ],
+    "variado_015.wav": [
+     3.4
+    ],
+    "variado_017.wav": [
+     3.7
+    ],
+    "variado_019.wav": [
+     3.7
+    ],
+    "variado_022.wav": [],
+    "variado_024.wav": [],
+    "variado_027.wav": [
+     3.4
+    ],
+    "variado_029.wav": [],
+    "variado_031.wav": [
+     3.7
+    ],
+    "variado_032.wav": [
+     4.0
+    ],
+    "variado_034.wav": [],
+    "variado_039.wav": [
+     4.0
+    ],
+    "variado_049.wav": [],
+    "variado_056.wav": [],
+    "variado_073.wav": [],
+    "variado_083.wav": [
+     3.4
+    ],
+    "variado_092.wav": [
+     3.4
+    ],
+    "variado_095.wav": [
+     3.1
+    ],
+    "variado_096.wav": [],
+    "variado_097.wav": [
+     3.7
+    ],
+    "variado_100.wav": [
+     3.4
+    ],
+    "variado_101.wav": [
+     3.4
+    ],
+    "variado_103.wav": [],
+    "variado_105.wav": [],
+    "variado_114.wav": [
+     3.1
+    ],
+    "variado_118.wav": [],
+    "variado_119.wav": [
+     3.1
+    ],
+    "variado_126.wav": [],
+    "variado_128.wav": [],
+    "variado_131.wav": [],
+    "variado_141.wav": [
+     3.4
+    ],
+    "variado_145.wav": [
+     3.7
+    ],
+    "variado_148.wav": [
+     3.4
+    ],
+    "ambiente1_0111.wav": [],
+    "ambiente1_0112.wav": [],
+    "ambiente1_0113.wav": [],
+    "ambiente1_0114.wav": [],
+    "ambiente1_0115.wav": [],
+    "ambiente1_0116.wav": [],
+    "ambiente1_0117.wav": [],
+    "ambiente1_0118.wav": [],
+    "ambiente1_0119.wav": [],
+    "ambiente1_0120.wav": [],
+    "ambiente1_0121.wav": [],
+    "ambiente1_0122.wav": [],
+    "ambiente1_0123.wav": [],
+    "ambiente1_0124.wav": [],
+    "ambiente1_0125.wav": [],
+    "ambiente1_0126.wav": [],
+    "ambiente1_0127.wav": [],
+    "ambiente1_0128.wav": [],
+    "ambiente1_0129.wav": [],
+    "ambiente1_0130.wav": [],
+    "ambiente1_0131.wav": [],
+    "ambiente1_0132.wav": [],
+    "ambiente1_0133.wav": [],
+    "ambiente1_0134.wav": [],
+    "ambiente1_0135.wav": [],
+    "ambiente1_0136.wav": [],
+    "ambiente1_0137.wav": [],
+    "ambiente1_0138.wav": [],
+    "ambiente1_0139.wav": [],
+    "ambiente1_0140.wav": [],
+    "ambiente1_0141.wav": [],
+    "ambiente1_0142.wav": [],
+    "ambiente1_0143.wav": [],
+    "ambiente1_0144.wav": [],
+    "ambiente1_0145.wav": [],
+    "ambiente1_0146.wav": [],
+    "ambiente1_0147.wav": [],
+    "ambiente1_0148.wav": [],
+    "ambiente2_0111.wav": [],
+    "ambiente2_0112.wav": [],
+    "ambiente2_0113.wav": [],
+    "ambiente2_0114.wav": [],
+    "ambiente2_0115.wav": [],
+    "ambiente2_0116.wav": [],
+    "ambiente2_0117.wav": [],
+    "ambiente2_0118.wav": [],
+    "ambiente2_0119.wav": [],
+    "ambiente2_0120.wav": [],
+    "ambiente2_0121.wav": [],
+    "ambiente2_0122.wav": [],
+    "ambiente2_0123.wav": [],
+    "ambiente2_0124.wav": [],
+    "ambiente2_0125.wav": [],
+    "ambiente2_0126.wav": [],
+    "ambiente2_0127.wav": [],
+    "ambiente2_0128.wav": [],
+    "ambiente2_0129.wav": [],
+    "ambiente2_0130.wav": [],
+    "ambiente2_0131.wav": [],
+    "ambiente2_0132.wav": [],
+    "ambiente2_0133.wav": [],
+    "ambiente2_0134.wav": [],
+    "ambiente2_0135.wav": [],
+    "ambiente2_0136.wav": [],
+    "ambiente2_0137.wav": [],
+    "ambiente2_0138.wav": [],
+    "ambiente2_0139.wav": [],
+    "ambiente2_0140.wav": [],
+    "ambiente2_0141.wav": [],
+    "ambiente2_0142.wav": [],
+    "ambiente2_0143.wav": [],
+    "ambiente2_0144.wav": [],
+    "ambiente2_0145.wav": [],
+    "ambiente2_0146.wav": [],
+    "ambiente2_0147.wav": [],
+    "ambiente2_0148.wav": [],
+    "ambiente3_0111.wav": [],
+    "ambiente3_0112.wav": [],
+    "ambiente3_0113.wav": [],
+    "ambiente3_0114.wav": [],
+    "ambiente3_0115.wav": [],
+    "ambiente3_0116.wav": [],
+    "ambiente3_0117.wav": [],
+    "ambiente3_0118.wav": [],
+    "ambiente3_0119.wav": [],
+    "ambiente3_0120.wav": [],
+    "ambiente3_0121.wav": [],
+    "ambiente3_0122.wav": [],
+    "ambiente3_0123.wav": [],
+    "ambiente3_0124.wav": [],
+    "ambiente3_0125.wav": [],
+    "ambiente3_0126.wav": [],
+    "ambiente3_0127.wav": [],
+    "ambiente3_0128.wav": [],
+    "ambiente3_0129.wav": [],
+    "ambiente3_0130.wav": [],
+    "ambiente3_0131.wav": [],
+    "ambiente3_0132.wav": [],
+    "ambiente3_0133.wav": [],
+    "ambiente3_0134.wav": [],
+    "ambiente3_0135.wav": [],
+    "ambiente3_0136.wav": [],
+    "ambiente3_0137.wav": [],
+    "ambiente3_0138.wav": [],
+    "ambiente3_0139.wav": [],
+    "ambiente3_0140.wav": [],
+    "ambiente3_0141.wav": [],
+    "ambiente3_0142.wav": [],
+    "ambiente3_0143.wav": [],
+    "ambiente3_0144.wav": [],
+    "ambiente3_0145.wav": [],
+    "ambiente3_0146.wav": [],
+    "ambiente3_0147.wav": [],
+    "ambiente3_0148.wav": [],
+    "ambiente_tv_0089.wav": [],
+    "ambiente_tv_0090.wav": [],
+    "ambiente_tv_0091.wav": [],
+    "ambiente_tv_0092.wav": [],
+    "ambiente_tv_0093.wav": [],
+    "ambiente_tv_0094.wav": [],
+    "ambiente_tv_0095.wav": [],
+    "ambiente_tv_0096.wav": [],
+    "ambiente_tv_0097.wav": [],
+    "ambiente_tv_0098.wav": [],
+    "ambiente_tv_0099.wav": [],
+    "ambiente_tv_0100.wav": [],
+    "ambiente_tv_0101.wav": [],
+    "ambiente_tv_0102.wav": [],
+    "ambiente_tv_0103.wav": [],
+    "ambiente_tv_0104.wav": [],
+    "ambiente_tv_0105.wav": [],
+    "ambiente_tv_0106.wav": [],
+    "ambiente_tv_0107.wav": [],
+    "ambiente_tv_0108.wav": [],
+    "ambiente_tv_0109.wav": [],
+    "ambiente_tv_0110.wav": [],
+    "ambiente_tv_0111.wav": [],
+    "ambiente_tv_0112.wav": [],
+    "ambiente_tv_0113.wav": [],
+    "ambiente_tv_0114.wav": [],
+    "ambiente_tv_0115.wav": [],
+    "ambiente_tv_0116.wav": [],
+    "ambiente_tv_0117.wav": [],
+    "ambiente_tv_0118.wav": []
+   }
+  },
+  "0.3": {
+   "t3": {
+    "mls_pt_9_hours_00.wav": [],
+    "mls_pt_9_hours_01.wav": [],
+    "mls_pt_9_hours_02.wav": [],
+    "mls_pt_9_hours_03.wav": [],
+    "mls_pt_9_hours_04.wav": [
+     1219.7
+    ],
+    "mls_pt_9_hours_05.wav": [],
+    "mls_pt_9_hours_06.wav": [],
+    "mls_pt_9_hours_07.wav": [],
+    "mls_pt_9_hours_08.wav": [],
+    "mls_pt_9_hours_09.wav": [],
+    "mls_pt_9_hours_10.wav": [],
+    "mls_pt_9_hours_11.wav": [],
+    "mls_pt_9_hours_12.wav": [],
+    "mls_pt_9_hours_13.wav": [],
+    "mls_pt_9_hours_14.wav": [],
+    "mls_pt_9_hours_15.wav": [],
+    "mls_pt_9_hours_16.wav": [],
+    "mls_pt_9_hours_17.wav": [],
+    "mls_pt_dev_00.wav": [],
+    "mls_pt_dev_01.wav": [],
+    "mls_pt_dev_02.wav": [],
+    "mls_pt_dev_03.wav": [],
+    "mls_pt_dev_04.wav": [],
+    "mls_pt_dev_05.wav": [],
+    "mls_pt_dev_06.wav": [],
+    "mls_pt_dev_07.wav": [],
+    "mls_pt_test_00.wav": [],
+    "mls_pt_test_01.wav": [],
+    "mls_pt_test_02.wav": [],
+    "mls_pt_test_03.wav": [
+     681.2
+    ],
+    "mls_pt_test_04.wav": [],
+    "mls_pt_test_05.wav": [],
+    "mls_pt_test_06.wav": [],
+    "mls_pt_test_07.wav": []
+   },
+   "t4": {
+    "perto": [
+     6.9,
+     11.7,
+     16.5,
+     21.6,
+     46.6,
+     51.4,
+     61.6,
+     96.8,
+     101.6
+    ],
+    "tv": [],
+    "baixo": [],
+    "confusas": [
+     7.9,
+     37.0,
+     47.2
+    ]
+   },
+   "clips": {
+    "baixo_000.wav": [
+     3.4
+    ],
+    "baixo_002.wav": [],
+    "baixo_004.wav": [
+     3.7
+    ],
+    "baixo_006.wav": [],
+    "baixo_007.wav": [],
+    "baixo_008.wav": [],
+    "baixo_009.wav": [],
+    "baixo_015.wav": [],
+    "baixo_023.wav": [
+     3.4
+    ],
+    "baixo_040.wav": [
+     3.4
+    ],
+    "baixo_043.wav": [
+     3.1
+    ],
+    "baixo_048.wav": [
+     3.4
+    ],
+    "baixo_050.wav": [],
+    "baixo_056.wav": [
+     3.4
+    ],
+    "baixo_060.wav": [
+     3.1
+    ],
+    "baixo_061.wav": [],
+    "comando_001.wav": [
+     3.1
+    ],
+    "comando_002.wav": [
+     4.0
+    ],
+    "comando_003.wav": [
+     3.7
+    ],
+    "comando_005.wav": [
+     3.1
+    ],
+    "comando_013.wav": [
+     4.0
+    ],
+    "comando_014.wav": [
+     3.4
+    ],
+    "comando_017.wav": [
+     3.7
+    ],
+    "comando_018.wav": [
+     3.7
+    ],
+    "comando_019.wav": [],
+    "comando_020.wav": [
+     3.7
+    ],
+    "comando_024.wav": [
+     3.1
+    ],
+    "comando_026.wav": [
+     3.4
+    ],
+    "comando_027.wav": [
+     3.4
+    ],
+    "comando_029.wav": [
+     3.7
+    ],
+    "comando_030.wav": [
+     3.4
+    ],
+    "comando_031.wav": [
+     4.0
+    ],
+    "comando_032.wav": [],
+    "comando_033.wav": [],
+    "comando_035.wav": [
+     3.4
+    ],
+    "comando_040.wav": [],
+    "comando_043.wav": [],
+    "comando_045.wav": [
+     3.1
+    ],
+    "comando_046.wav": [],
+    "comando_047.wav": [
+     3.7
+    ],
+    "comando_053.wav": [
+     4.0
+    ],
+    "comando_058.wav": [],
+    "comando_059.wav": [
+     3.7
+    ],
+    "comando_061.wav": [],
+    "comando_063.wav": [],
+    "comando_065.wav": [
+     4.0
+    ],
+    "comando_069.wav": [],
+    "comando_070.wav": [],
+    "comando_071.wav": [],
+    "comando_074.wav": [],
+    "comando_077.wav": [
+     3.7
+    ],
+    "comando_078.wav": [
+     4.4
+    ],
+    "normal_004.wav": [],
+    "normal_013.wav": [
+     3.4
+    ],
+    "normal_015.wav": [
+     3.1
+    ],
+    "normal_016.wav": [],
+    "normal_017.wav": [
+     3.4
+    ],
+    "normal_022.wav": [],
+    "normal_025.wav": [
+     3.1
+    ],
+    "normal_029.wav": [],
+    "normal_031.wav": [
+     3.1
+    ],
+    "normal_038.wav": [],
+    "normal_040.wav": [],
+    "normal_041.wav": [
+     3.4
+    ],
+    "normal_058.wav": [],
+    "normal_060.wav": [
+     2.8
+    ],
+    "normal_071.wav": [],
+    "normal_074.wav": [
+     3.4
+    ],
+    "normal_082.wav": [],
+    "normal_087.wav": [],
+    "normal_090.wav": [
+     3.4
+    ],
+    "normal_092.wav": [],
+    "normal_093.wav": [],
+    "normal_097.wav": [],
+    "normal_098.wav": [],
+    "normal_099.wav": [
+     3.1
+    ],
+    "ritmo_001.wav": [
+     3.7
+    ],
+    "ritmo_003.wav": [
+     3.1
+    ],
+    "ritmo_007.wav": [
+     3.7
+    ],
+    "ritmo_010.wav": [
+     3.7
+    ],
+    "ritmo_017.wav": [
+     3.4
+    ],
+    "ritmo_026.wav": [],
+    "ritmo_027.wav": [],
+    "ritmo_032.wav": [
+     3.1
+    ],
+    "ritmo_034.wav": [
+     3.4
+    ],
+    "ritmo_042.wav": [
+     4.0
+    ],
+    "ritmo_043.wav": [],
+    "ritmo_044.wav": [
+     3.4
+    ],
+    "ritmo_057.wav": [
+     3.7
+    ],
+    "ritmo_060.wav": [
+     4.0
+    ],
+    "ritmo_065.wav": [
+     3.7
+    ],
+    "ritmo_067.wav": [
+     3.4
+    ],
+    "ritmo_070.wav": [],
+    "ritmo_072.wav": [],
+    "ritmo_075.wav": [
+     3.7
+    ],
+    "ritmo_079.wav": [
+     3.4
+    ],
+    "tv_000.wav": [],
+    "tv_001.wav": [],
+    "tv_004.wav": [],
+    "tv_014.wav": [],
+    "tv_016.wav": [],
+    "tv_020.wav": [],
+    "tv_024.wav": [],
+    "tv_025.wav": [
+     3.1
+    ],
+    "tv_027.wav": [],
+    "tv_049.wav": [],
+    "tv_050.wav": [
+     3.4
+    ],
+    "tv_051.wav": [
+     3.7
+    ],
+    "tv_056.wav": [],
+    "tv_057.wav": [],
+    "tv_061.wav": [],
+    "tv_062.wav": [],
+    "tv_063.wav": [],
+    "tv_064.wav": [
+     3.1
+    ],
+    "tv_066.wav": [],
+    "tv_069.wav": [],
+    "tv_075.wav": [],
+    "tv_077.wav": [],
+    "tv_079.wav": [
+     3.4
+    ],
+    "tv_082.wav": [
+     3.1
+    ],
+    "tv_097.wav": [],
+    "tv_alta_001.wav": [],
+    "tv_alta_002.wav": [],
+    "tv_alta_003.wav": [
+     3.1
+    ],
+    "tv_alta_007.wav": [
+     2.8
+    ],
+    "tv_alta_009.wav": [],
+    "tv_alta_012.wav": [],
+    "tv_alta_015.wav": [],
+    "tv_alta_023.wav": [],
+    "tv_alta_031.wav": [],
+    "tv_alta_034.wav": [],
+    "tv_alta_039.wav": [],
+    "tv_alta_057.wav": [],
+    "tv_alta_058.wav": [],
+    "tv_alta_067.wav": [],
+    "tv_alta2_009.wav": [],
+    "tv_alta2_012.wav": [],
+    "tv_alta2_014.wav": [],
+    "tv_alta2_016.wav": [],
+    "tv_alta2_019.wav": [],
+    "tv_alta2_021.wav": [],
+    "tv_alta2_026.wav": [],
+    "tv_alta2_036.wav": [],
+    "tv_alta2_038.wav": [],
+    "tv_alta2_044.wav": [],
+    "tv_alta2_047.wav": [
+     3.1
+    ],
+    "tv_alta2_048.wav": [],
+    "tv_alta2_058.wav": [
+     3.1
+    ],
+    "variado_008.wav": [
+     3.7
+    ],
+    "variado_013.wav": [
+     3.7
+    ],
+    "variado_015.wav": [
+     3.4
+    ],
+    "variado_017.wav": [
+     3.7
+    ],
+    "variado_019.wav": [
+     3.7
+    ],
+    "variado_022.wav": [],
+    "variado_024.wav": [],
+    "variado_027.wav": [
+     3.4
+    ],
+    "variado_029.wav": [],
+    "variado_031.wav": [
+     3.7
+    ],
+    "variado_032.wav": [
+     4.0
+    ],
+    "variado_034.wav": [],
+    "variado_039.wav": [
+     4.0
+    ],
+    "variado_049.wav": [],
+    "variado_056.wav": [],
+    "variado_073.wav": [],
+    "variado_083.wav": [
+     3.4
+    ],
+    "variado_092.wav": [
+     3.4
+    ],
+    "variado_095.wav": [
+     3.1
+    ],
+    "variado_096.wav": [],
+    "variado_097.wav": [
+     3.7
+    ],
+    "variado_100.wav": [
+     3.4
+    ],
+    "variado_101.wav": [],
+    "variado_103.wav": [],
+    "variado_105.wav": [],
+    "variado_114.wav": [
+     3.1
+    ],
+    "variado_118.wav": [],
+    "variado_119.wav": [
+     3.1
+    ],
+    "variado_126.wav": [],
+    "variado_128.wav": [],
+    "variado_131.wav": [],
+    "variado_141.wav": [
+     3.4
+    ],
+    "variado_145.wav": [
+     3.7
+    ],
+    "variado_148.wav": [
+     3.4
+    ],
+    "ambiente1_0111.wav": [],
+    "ambiente1_0112.wav": [],
+    "ambiente1_0113.wav": [],
+    "ambiente1_0114.wav": [],
+    "ambiente1_0115.wav": [],
+    "ambiente1_0116.wav": [],
+    "ambiente1_0117.wav": [],
+    "ambiente1_0118.wav": [],
+    "ambiente1_0119.wav": [],
+    "ambiente1_0120.wav": [],
+    "ambiente1_0121.wav": [],
+    "ambiente1_0122.wav": [],
+    "ambiente1_0123.wav": [],
+    "ambiente1_0124.wav": [],
+    "ambiente1_0125.wav": [],
+    "ambiente1_0126.wav": [],
+    "ambiente1_0127.wav": [],
+    "ambiente1_0128.wav": [],
+    "ambiente1_0129.wav": [],
+    "ambiente1_0130.wav": [],
+    "ambiente1_0131.wav": [],
+    "ambiente1_0132.wav": [],
+    "ambiente1_0133.wav": [],
+    "ambiente1_0134.wav": [],
+    "ambiente1_0135.wav": [],
+    "ambiente1_0136.wav": [],
+    "ambiente1_0137.wav": [],
+    "ambiente1_0138.wav": [],
+    "ambiente1_0139.wav": [],
+    "ambiente1_0140.wav": [],
+    "ambiente1_0141.wav": [],
+    "ambiente1_0142.wav": [],
+    "ambiente1_0143.wav": [],
+    "ambiente1_0144.wav": [],
+    "ambiente1_0145.wav": [],
+    "ambiente1_0146.wav": [],
+    "ambiente1_0147.wav": [],
+    "ambiente1_0148.wav": [],
+    "ambiente2_0111.wav": [],
+    "ambiente2_0112.wav": [],
+    "ambiente2_0113.wav": [],
+    "ambiente2_0114.wav": [],
+    "ambiente2_0115.wav": [],
+    "ambiente2_0116.wav": [],
+    "ambiente2_0117.wav": [],
+    "ambiente2_0118.wav": [],
+    "ambiente2_0119.wav": [],
+    "ambiente2_0120.wav": [],
+    "ambiente2_0121.wav": [],
+    "ambiente2_0122.wav": [],
+    "ambiente2_0123.wav": [],
+    "ambiente2_0124.wav": [],
+    "ambiente2_0125.wav": [],
+    "ambiente2_0126.wav": [],
+    "ambiente2_0127.wav": [],
+    "ambiente2_0128.wav": [],
+    "ambiente2_0129.wav": [],
+    "ambiente2_0130.wav": [],
+    "ambiente2_0131.wav": [],
+    "ambiente2_0132.wav": [],
+    "ambiente2_0133.wav": [],
+    "ambiente2_0134.wav": [],
+    "ambiente2_0135.wav": [],
+    "ambiente2_0136.wav": [],
+    "ambiente2_0137.wav": [],
+    "ambiente2_0138.wav": [],
+    "ambiente2_0139.wav": [],
+    "ambiente2_0140.wav": [],
+    "ambiente2_0141.wav": [],
+    "ambiente2_0142.wav": [],
+    "ambiente2_0143.wav": [],
+    "ambiente2_0144.wav": [],
+    "ambiente2_0145.wav": [],
+    "ambiente2_0146.wav": [],
+    "ambiente2_0147.wav": [],
+    "ambiente2_0148.wav": [],
+    "ambiente3_0111.wav": [],
+    "ambiente3_0112.wav": [],
+    "ambiente3_0113.wav": [],
+    "ambiente3_0114.wav": [],
+    "ambiente3_0115.wav": [],
+    "ambiente3_0116.wav": [],
+    "ambiente3_0117.wav": [],
+    "ambiente3_0118.wav": [],
+    "ambiente3_0119.wav": [],
+    "ambiente3_0120.wav": [],
+    "ambiente3_0121.wav": [],
+    "ambiente3_0122.wav": [],
+    "ambiente3_0123.wav": [],
+    "ambiente3_0124.wav": [],
+    "ambiente3_0125.wav": [],
+    "ambiente3_0126.wav": [],
+    "ambiente3_0127.wav": [],
+    "ambiente3_0128.wav": [],
+    "ambiente3_0129.wav": [],
+    "ambiente3_0130.wav": [],
+    "ambiente3_0131.wav": [],
+    "ambiente3_0132.wav": [],
+    "ambiente3_0133.wav": [],
+    "ambiente3_0134.wav": [],
+    "ambiente3_0135.wav": [],
+    "ambiente3_0136.wav": [],
+    "ambiente3_0137.wav": [],
+    "ambiente3_0138.wav": [],
+    "ambiente3_0139.wav": [],
+    "ambiente3_0140.wav": [],
+    "ambiente3_0141.wav": [],
+    "ambiente3_0142.wav": [],
+    "ambiente3_0143.wav": [],
+    "ambiente3_0144.wav": [],
+    "ambiente3_0145.wav": [],
+    "ambiente3_0146.wav": [],
+    "ambiente3_0147.wav": [],
+    "ambiente3_0148.wav": [],
+    "ambiente_tv_0089.wav": [],
+    "ambiente_tv_0090.wav": [],
+    "ambiente_tv_0091.wav": [],
+    "ambiente_tv_0092.wav": [],
+    "ambiente_tv_0093.wav": [],
+    "ambiente_tv_0094.wav": [],
+    "ambiente_tv_0095.wav": [],
+    "ambiente_tv_0096.wav": [],
+    "ambiente_tv_0097.wav": [],
+    "ambiente_tv_0098.wav": [],
+    "ambiente_tv_0099.wav": [],
+    "ambiente_tv_0100.wav": [],
+    "ambiente_tv_0101.wav": [],
+    "ambiente_tv_0102.wav": [],
+    "ambiente_tv_0103.wav": [],
+    "ambiente_tv_0104.wav": [],
+    "ambiente_tv_0105.wav": [],
+    "ambiente_tv_0106.wav": [],
+    "ambiente_tv_0107.wav": [],
+    "ambiente_tv_0108.wav": [],
+    "ambiente_tv_0109.wav": [],
+    "ambiente_tv_0110.wav": [],
+    "ambiente_tv_0111.wav": [],
+    "ambiente_tv_0112.wav": [],
+    "ambiente_tv_0113.wav": [],
+    "ambiente_tv_0114.wav": [],
+    "ambiente_tv_0115.wav": [],
+    "ambiente_tv_0116.wav": [],
+    "ambiente_tv_0117.wav": [],
+    "ambiente_tv_0118.wav": []
+   }
+  },
+  "0.4": {
+   "t3": {
+    "mls_pt_9_hours_00.wav": [],
+    "mls_pt_9_hours_01.wav": [],
+    "mls_pt_9_hours_02.wav": [],
+    "mls_pt_9_hours_03.wav": [],
+    "mls_pt_9_hours_04.wav": [
+     1219.7
+    ],
+    "mls_pt_9_hours_05.wav": [],
+    "mls_pt_9_hours_06.wav": [],
+    "mls_pt_9_hours_07.wav": [],
+    "mls_pt_9_hours_08.wav": [],
+    "mls_pt_9_hours_09.wav": [],
+    "mls_pt_9_hours_10.wav": [],
+    "mls_pt_9_hours_11.wav": [],
+    "mls_pt_9_hours_12.wav": [],
+    "mls_pt_9_hours_13.wav": [],
+    "mls_pt_9_hours_14.wav": [],
+    "mls_pt_9_hours_15.wav": [],
+    "mls_pt_9_hours_16.wav": [],
+    "mls_pt_9_hours_17.wav": [],
+    "mls_pt_dev_00.wav": [],
+    "mls_pt_dev_01.wav": [],
+    "mls_pt_dev_02.wav": [],
+    "mls_pt_dev_03.wav": [],
+    "mls_pt_dev_04.wav": [],
+    "mls_pt_dev_05.wav": [],
+    "mls_pt_dev_06.wav": [],
+    "mls_pt_dev_07.wav": [],
+    "mls_pt_test_00.wav": [],
+    "mls_pt_test_01.wav": [],
+    "mls_pt_test_02.wav": [],
+    "mls_pt_test_03.wav": [
+     681.2
+    ],
+    "mls_pt_test_04.wav": [],
+    "mls_pt_test_05.wav": [],
+    "mls_pt_test_06.wav": [],
+    "mls_pt_test_07.wav": []
+   },
+   "t4": {
+    "perto": [
+     6.9,
+     11.7,
+     21.6,
+     46.6,
+     51.4,
+     61.6,
+     96.8,
+     101.6
+    ],
+    "tv": [],
+    "baixo": [],
+    "confusas": [
+     7.9,
+     37.0,
+     47.2
+    ]
+   },
+   "clips": {
+    "baixo_000.wav": [
+     3.4
+    ],
+    "baixo_002.wav": [],
+    "baixo_004.wav": [
+     3.7
+    ],
+    "baixo_006.wav": [],
+    "baixo_007.wav": [],
+    "baixo_008.wav": [],
+    "baixo_009.wav": [],
+    "baixo_015.wav": [],
+    "baixo_023.wav": [
+     3.4
+    ],
+    "baixo_040.wav": [
+     3.4
+    ],
+    "baixo_043.wav": [
+     3.1
+    ],
+    "baixo_048.wav": [
+     3.4
+    ],
+    "baixo_050.wav": [],
+    "baixo_056.wav": [
+     3.4
+    ],
+    "baixo_060.wav": [
+     3.1
+    ],
+    "baixo_061.wav": [],
+    "comando_001.wav": [
+     3.1
+    ],
+    "comando_002.wav": [
+     4.0
+    ],
+    "comando_003.wav": [
+     3.7
+    ],
+    "comando_005.wav": [],
+    "comando_013.wav": [
+     4.0
+    ],
+    "comando_014.wav": [
+     3.4
+    ],
+    "comando_017.wav": [
+     3.7
+    ],
+    "comando_018.wav": [
+     3.7
+    ],
+    "comando_019.wav": [],
+    "comando_020.wav": [
+     3.7
+    ],
+    "comando_024.wav": [
+     3.1
+    ],
+    "comando_026.wav": [
+     3.4
+    ],
+    "comando_027.wav": [
+     3.4
+    ],
+    "comando_029.wav": [
+     3.7
+    ],
+    "comando_030.wav": [
+     3.4
+    ],
+    "comando_031.wav": [
+     4.0
+    ],
+    "comando_032.wav": [],
+    "comando_033.wav": [],
+    "comando_035.wav": [
+     3.4
+    ],
+    "comando_040.wav": [],
+    "comando_043.wav": [],
+    "comando_045.wav": [
+     3.1
+    ],
+    "comando_046.wav": [],
+    "comando_047.wav": [
+     3.7
+    ],
+    "comando_053.wav": [
+     4.0
+    ],
+    "comando_058.wav": [],
+    "comando_059.wav": [
+     3.7
+    ],
+    "comando_061.wav": [],
+    "comando_063.wav": [],
+    "comando_065.wav": [
+     4.0
+    ],
+    "comando_069.wav": [],
+    "comando_070.wav": [],
+    "comando_071.wav": [],
+    "comando_074.wav": [],
+    "comando_077.wav": [
+     3.7
+    ],
+    "comando_078.wav": [],
+    "normal_004.wav": [],
+    "normal_013.wav": [
+     3.4
+    ],
+    "normal_015.wav": [
+     3.1
+    ],
+    "normal_016.wav": [],
+    "normal_017.wav": [
+     3.4
+    ],
+    "normal_022.wav": [],
+    "normal_025.wav": [
+     3.1
+    ],
+    "normal_029.wav": [],
+    "normal_031.wav": [
+     3.1
+    ],
+    "normal_038.wav": [],
+    "normal_040.wav": [],
+    "normal_041.wav": [
+     3.4
+    ],
+    "normal_058.wav": [],
+    "normal_060.wav": [
+     2.8
+    ],
+    "normal_071.wav": [],
+    "normal_074.wav": [
+     3.4
+    ],
+    "normal_082.wav": [],
+    "normal_087.wav": [],
+    "normal_090.wav": [
+     3.4
+    ],
+    "normal_092.wav": [],
+    "normal_093.wav": [],
+    "normal_097.wav": [],
+    "normal_098.wav": [],
+    "normal_099.wav": [
+     3.1
+    ],
+    "ritmo_001.wav": [
+     3.7
+    ],
+    "ritmo_003.wav": [],
+    "ritmo_007.wav": [
+     3.7
+    ],
+    "ritmo_010.wav": [
+     3.7
+    ],
+    "ritmo_017.wav": [],
+    "ritmo_026.wav": [],
+    "ritmo_027.wav": [],
+    "ritmo_032.wav": [],
+    "ritmo_034.wav": [
+     3.4
+    ],
+    "ritmo_042.wav": [
+     4.0
+    ],
+    "ritmo_043.wav": [],
+    "ritmo_044.wav": [],
+    "ritmo_057.wav": [
+     3.7
+    ],
+    "ritmo_060.wav": [
+     4.0
+    ],
+    "ritmo_065.wav": [
+     3.7
+    ],
+    "ritmo_067.wav": [
+     3.4
+    ],
+    "ritmo_070.wav": [],
+    "ritmo_072.wav": [],
+    "ritmo_075.wav": [
+     3.7
+    ],
+    "ritmo_079.wav": [],
+    "tv_000.wav": [],
+    "tv_001.wav": [],
+    "tv_004.wav": [],
+    "tv_014.wav": [],
+    "tv_016.wav": [],
+    "tv_020.wav": [],
+    "tv_024.wav": [],
+    "tv_025.wav": [],
+    "tv_027.wav": [],
+    "tv_049.wav": [],
+    "tv_050.wav": [],
+    "tv_051.wav": [
+     3.7
+    ],
+    "tv_056.wav": [],
+    "tv_057.wav": [],
+    "tv_061.wav": [],
+    "tv_062.wav": [],
+    "tv_063.wav": [],
+    "tv_064.wav": [
+     3.1
+    ],
+    "tv_066.wav": [],
+    "tv_069.wav": [],
+    "tv_075.wav": [],
+    "tv_077.wav": [],
+    "tv_079.wav": [],
+    "tv_082.wav": [],
+    "tv_097.wav": [],
+    "tv_alta_001.wav": [],
+    "tv_alta_002.wav": [],
+    "tv_alta_003.wav": [
+     3.1
+    ],
+    "tv_alta_007.wav": [
+     2.8
+    ],
+    "tv_alta_009.wav": [],
+    "tv_alta_012.wav": [],
+    "tv_alta_015.wav": [],
+    "tv_alta_023.wav": [],
+    "tv_alta_031.wav": [],
+    "tv_alta_034.wav": [],
+    "tv_alta_039.wav": [],
+    "tv_alta_057.wav": [],
+    "tv_alta_058.wav": [],
+    "tv_alta_067.wav": [],
+    "tv_alta2_009.wav": [],
+    "tv_alta2_012.wav": [],
+    "tv_alta2_014.wav": [],
+    "tv_alta2_016.wav": [],
+    "tv_alta2_019.wav": [],
+    "tv_alta2_021.wav": [],
+    "tv_alta2_026.wav": [],
+    "tv_alta2_036.wav": [],
+    "tv_alta2_038.wav": [],
+    "tv_alta2_044.wav": [],
+    "tv_alta2_047.wav": [
+     3.1
+    ],
+    "tv_alta2_048.wav": [],
+    "tv_alta2_058.wav": [
+     3.1
+    ],
+    "variado_008.wav": [
+     3.7
+    ],
+    "variado_013.wav": [
+     3.7
+    ],
+    "variado_015.wav": [
+     3.4
+    ],
+    "variado_017.wav": [
+     3.7
+    ],
+    "variado_019.wav": [
+     3.7
+    ],
+    "variado_022.wav": [],
+    "variado_024.wav": [],
+    "variado_027.wav": [
+     3.4
+    ],
+    "variado_029.wav": [],
+    "variado_031.wav": [],
+    "variado_032.wav": [
+     4.0
+    ],
+    "variado_034.wav": [],
+    "variado_039.wav": [
+     4.0
+    ],
+    "variado_049.wav": [],
+    "variado_056.wav": [],
+    "variado_073.wav": [],
+    "variado_083.wav": [],
+    "variado_092.wav": [
+     3.4
+    ],
+    "variado_095.wav": [
+     3.1
+    ],
+    "variado_096.wav": [],
+    "variado_097.wav": [
+     3.7
+    ],
+    "variado_100.wav": [
+     3.4
+    ],
+    "variado_101.wav": [],
+    "variado_103.wav": [],
+    "variado_105.wav": [],
+    "variado_114.wav": [
+     3.1
+    ],
+    "variado_118.wav": [],
+    "variado_119.wav": [],
+    "variado_126.wav": [],
+    "variado_128.wav": [],
+    "variado_131.wav": [],
+    "variado_141.wav": [
+     3.4
+    ],
+    "variado_145.wav": [
+     3.7
+    ],
+    "variado_148.wav": [
+     3.4
+    ],
+    "ambiente1_0111.wav": [],
+    "ambiente1_0112.wav": [],
+    "ambiente1_0113.wav": [],
+    "ambiente1_0114.wav": [],
+    "ambiente1_0115.wav": [],
+    "ambiente1_0116.wav": [],
+    "ambiente1_0117.wav": [],
+    "ambiente1_0118.wav": [],
+    "ambiente1_0119.wav": [],
+    "ambiente1_0120.wav": [],
+    "ambiente1_0121.wav": [],
+    "ambiente1_0122.wav": [],
+    "ambiente1_0123.wav": [],
+    "ambiente1_0124.wav": [],
+    "ambiente1_0125.wav": [],
+    "ambiente1_0126.wav": [],
+    "ambiente1_0127.wav": [],
+    "ambiente1_0128.wav": [],
+    "ambiente1_0129.wav": [],
+    "ambiente1_0130.wav": [],
+    "ambiente1_0131.wav": [],
+    "ambiente1_0132.wav": [],
+    "ambiente1_0133.wav": [],
+    "ambiente1_0134.wav": [],
+    "ambiente1_0135.wav": [],
+    "ambiente1_0136.wav": [],
+    "ambiente1_0137.wav": [],
+    "ambiente1_0138.wav": [],
+    "ambiente1_0139.wav": [],
+    "ambiente1_0140.wav": [],
+    "ambiente1_0141.wav": [],
+    "ambiente1_0142.wav": [],
+    "ambiente1_0143.wav": [],
+    "ambiente1_0144.wav": [],
+    "ambiente1_0145.wav": [],
+    "ambiente1_0146.wav": [],
+    "ambiente1_0147.wav": [],
+    "ambiente1_0148.wav": [],
+    "ambiente2_0111.wav": [],
+    "ambiente2_0112.wav": [],
+    "ambiente2_0113.wav": [],
+    "ambiente2_0114.wav": [],
+    "ambiente2_0115.wav": [],
+    "ambiente2_0116.wav": [],
+    "ambiente2_0117.wav": [],
+    "ambiente2_0118.wav": [],
+    "ambiente2_0119.wav": [],
+    "ambiente2_0120.wav": [],
+    "ambiente2_0121.wav": [],
+    "ambiente2_0122.wav": [],
+    "ambiente2_0123.wav": [],
+    "ambiente2_0124.wav": [],
+    "ambiente2_0125.wav": [],
+    "ambiente2_0126.wav": [],
+    "ambiente2_0127.wav": [],
+    "ambiente2_0128.wav": [],
+    "ambiente2_0129.wav": [],
+    "ambiente2_0130.wav": [],
+    "ambiente2_0131.wav": [],
+    "ambiente2_0132.wav": [],
+    "ambiente2_0133.wav": [],
+    "ambiente2_0134.wav": [],
+    "ambiente2_0135.wav": [],
+    "ambiente2_0136.wav": [],
+    "ambiente2_0137.wav": [],
+    "ambiente2_0138.wav": [],
+    "ambiente2_0139.wav": [],
+    "ambiente2_0140.wav": [],
+    "ambiente2_0141.wav": [],
+    "ambiente2_0142.wav": [],
+    "ambiente2_0143.wav": [],
+    "ambiente2_0144.wav": [],
+    "ambiente2_0145.wav": [],
+    "ambiente2_0146.wav": [],
+    "ambiente2_0147.wav": [],
+    "ambiente2_0148.wav": [],
+    "ambiente3_0111.wav": [],
+    "ambiente3_0112.wav": [],
+    "ambiente3_0113.wav": [],
+    "ambiente3_0114.wav": [],
+    "ambiente3_0115.wav": [],
+    "ambiente3_0116.wav": [],
+    "ambiente3_0117.wav": [],
+    "ambiente3_0118.wav": [],
+    "ambiente3_0119.wav": [],
+    "ambiente3_0120.wav": [],
+    "ambiente3_0121.wav": [],
+    "ambiente3_0122.wav": [],
+    "ambiente3_0123.wav": [],
+    "ambiente3_0124.wav": [],
+    "ambiente3_0125.wav": [],
+    "ambiente3_0126.wav": [],
+    "ambiente3_0127.wav": [],
+    "ambiente3_0128.wav": [],
+    "ambiente3_0129.wav": [],
+    "ambiente3_0130.wav": [],
+    "ambiente3_0131.wav": [],
+    "ambiente3_0132.wav": [],
+    "ambiente3_0133.wav": [],
+    "ambiente3_0134.wav": [],
+    "ambiente3_0135.wav": [],
+    "ambiente3_0136.wav": [],
+    "ambiente3_0137.wav": [],
+    "ambiente3_0138.wav": [],
+    "ambiente3_0139.wav": [],
+    "ambiente3_0140.wav": [],
+    "ambiente3_0141.wav": [],
+    "ambiente3_0142.wav": [],
+    "ambiente3_0143.wav": [],
+    "ambiente3_0144.wav": [],
+    "ambiente3_0145.wav": [],
+    "ambiente3_0146.wav": [],
+    "ambiente3_0147.wav": [],
+    "ambiente3_0148.wav": [],
+    "ambiente_tv_0089.wav": [],
+    "ambiente_tv_0090.wav": [],
+    "ambiente_tv_0091.wav": [],
+    "ambiente_tv_0092.wav": [],
+    "ambiente_tv_0093.wav": [],
+    "ambiente_tv_0094.wav": [],
+    "ambiente_tv_0095.wav": [],
+    "ambiente_tv_0096.wav": [],
+    "ambiente_tv_0097.wav": [],
+    "ambiente_tv_0098.wav": [],
+    "ambiente_tv_0099.wav": [],
+    "ambiente_tv_0100.wav": [],
+    "ambiente_tv_0101.wav": [],
+    "ambiente_tv_0102.wav": [],
+    "ambiente_tv_0103.wav": [],
+    "ambiente_tv_0104.wav": [],
+    "ambiente_tv_0105.wav": [],
+    "ambiente_tv_0106.wav": [],
+    "ambiente_tv_0107.wav": [],
+    "ambiente_tv_0108.wav": [],
+    "ambiente_tv_0109.wav": [],
+    "ambiente_tv_0110.wav": [],
+    "ambiente_tv_0111.wav": [],
+    "ambiente_tv_0112.wav": [],
+    "ambiente_tv_0113.wav": [],
+    "ambiente_tv_0114.wav": [],
+    "ambiente_tv_0115.wav": [],
+    "ambiente_tv_0116.wav": [],
+    "ambiente_tv_0117.wav": [],
+    "ambiente_tv_0118.wav": []
+   }
+  },
+  "0.5": {
+   "t3": {
+    "mls_pt_9_hours_00.wav": [],
+    "mls_pt_9_hours_01.wav": [],
+    "mls_pt_9_hours_02.wav": [],
+    "mls_pt_9_hours_03.wav": [],
+    "mls_pt_9_hours_04.wav": [
+     1219.7
+    ],
+    "mls_pt_9_hours_05.wav": [],
+    "mls_pt_9_hours_06.wav": [],
+    "mls_pt_9_hours_07.wav": [],
+    "mls_pt_9_hours_08.wav": [],
+    "mls_pt_9_hours_09.wav": [],
+    "mls_pt_9_hours_10.wav": [],
+    "mls_pt_9_hours_11.wav": [],
+    "mls_pt_9_hours_12.wav": [],
+    "mls_pt_9_hours_13.wav": [],
+    "mls_pt_9_hours_14.wav": [],
+    "mls_pt_9_hours_15.wav": [],
+    "mls_pt_9_hours_16.wav": [],
+    "mls_pt_9_hours_17.wav": [],
+    "mls_pt_dev_00.wav": [],
+    "mls_pt_dev_01.wav": [],
+    "mls_pt_dev_02.wav": [],
+    "mls_pt_dev_03.wav": [],
+    "mls_pt_dev_04.wav": [],
+    "mls_pt_dev_05.wav": [],
+    "mls_pt_dev_06.wav": [],
+    "mls_pt_dev_07.wav": [],
+    "mls_pt_test_00.wav": [],
+    "mls_pt_test_01.wav": [],
+    "mls_pt_test_02.wav": [],
+    "mls_pt_test_03.wav": [
+     681.2
+    ],
+    "mls_pt_test_04.wav": [],
+    "mls_pt_test_05.wav": [],
+    "mls_pt_test_06.wav": [],
+    "mls_pt_test_07.wav": []
+   },
+   "t4": {
+    "perto": [
+     46.6,
+     51.4,
+     101.6
+    ],
+    "tv": [],
+    "baixo": [],
+    "confusas": [
+     47.2
+    ]
+   },
+   "clips": {
+    "baixo_000.wav": [],
+    "baixo_002.wav": [],
+    "baixo_004.wav": [
+     3.7
+    ],
+    "baixo_006.wav": [],
+    "baixo_007.wav": [],
+    "baixo_008.wav": [],
+    "baixo_009.wav": [],
+    "baixo_015.wav": [],
+    "baixo_023.wav": [
+     3.4
+    ],
+    "baixo_040.wav": [],
+    "baixo_043.wav": [
+     3.1
+    ],
+    "baixo_048.wav": [],
+    "baixo_050.wav": [],
+    "baixo_056.wav": [
+     3.4
+    ],
+    "baixo_060.wav": [
+     3.1
+    ],
+    "baixo_061.wav": [],
+    "comando_001.wav": [],
+    "comando_002.wav": [],
+    "comando_003.wav": [],
+    "comando_005.wav": [],
+    "comando_013.wav": [
+     4.0
+    ],
+    "comando_014.wav": [],
+    "comando_017.wav": [],
+    "comando_018.wav": [
+     3.7
+    ],
+    "comando_019.wav": [],
+    "comando_020.wav": [
+     3.7
+    ],
+    "comando_024.wav": [
+     3.1
+    ],
+    "comando_026.wav": [
+     3.4
+    ],
+    "comando_027.wav": [],
+    "comando_029.wav": [],
+    "comando_030.wav": [
+     3.4
+    ],
+    "comando_031.wav": [
+     4.0
+    ],
+    "comando_032.wav": [],
+    "comando_033.wav": [],
+    "comando_035.wav": [
+     3.4
+    ],
+    "comando_040.wav": [],
+    "comando_043.wav": [],
+    "comando_045.wav": [
+     3.1
+    ],
+    "comando_046.wav": [],
+    "comando_047.wav": [
+     3.7
+    ],
+    "comando_053.wav": [
+     4.0
+    ],
+    "comando_058.wav": [],
+    "comando_059.wav": [
+     3.7
+    ],
+    "comando_061.wav": [],
+    "comando_063.wav": [],
+    "comando_065.wav": [],
+    "comando_069.wav": [],
+    "comando_070.wav": [],
+    "comando_071.wav": [],
+    "comando_074.wav": [],
+    "comando_077.wav": [],
+    "comando_078.wav": [],
+    "normal_004.wav": [],
+    "normal_013.wav": [
+     3.4
+    ],
+    "normal_015.wav": [],
+    "normal_016.wav": [],
+    "normal_017.wav": [
+     3.4
+    ],
+    "normal_022.wav": [],
+    "normal_025.wav": [
+     3.1
+    ],
+    "normal_029.wav": [],
+    "normal_031.wav": [],
+    "normal_038.wav": [],
+    "normal_040.wav": [],
+    "normal_041.wav": [
+     3.4
+    ],
+    "normal_058.wav": [],
+    "normal_060.wav": [
+     2.8
+    ],
+    "normal_071.wav": [],
+    "normal_074.wav": [],
+    "normal_082.wav": [],
+    "normal_087.wav": [],
+    "normal_090.wav": [
+     3.4
+    ],
+    "normal_092.wav": [],
+    "normal_093.wav": [],
+    "normal_097.wav": [],
+    "normal_098.wav": [],
+    "normal_099.wav": [
+     3.1
+    ],
+    "ritmo_001.wav": [],
+    "ritmo_003.wav": [],
+    "ritmo_007.wav": [
+     3.7
+    ],
+    "ritmo_010.wav": [
+     3.7
+    ],
+    "ritmo_017.wav": [],
+    "ritmo_026.wav": [],
+    "ritmo_027.wav": [],
+    "ritmo_032.wav": [],
+    "ritmo_034.wav": [
+     3.4
+    ],
+    "ritmo_042.wav": [
+     4.0
+    ],
+    "ritmo_043.wav": [],
+    "ritmo_044.wav": [],
+    "ritmo_057.wav": [],
+    "ritmo_060.wav": [
+     4.0
+    ],
+    "ritmo_065.wav": [],
+    "ritmo_067.wav": [
+     3.4
+    ],
+    "ritmo_070.wav": [],
+    "ritmo_072.wav": [],
+    "ritmo_075.wav": [
+     3.7
+    ],
+    "ritmo_079.wav": [],
+    "tv_000.wav": [],
+    "tv_001.wav": [],
+    "tv_004.wav": [],
+    "tv_014.wav": [],
+    "tv_016.wav": [],
+    "tv_020.wav": [],
+    "tv_024.wav": [],
+    "tv_025.wav": [],
+    "tv_027.wav": [],
+    "tv_049.wav": [],
+    "tv_050.wav": [],
+    "tv_051.wav": [
+     3.7
+    ],
+    "tv_056.wav": [],
+    "tv_057.wav": [],
+    "tv_061.wav": [],
+    "tv_062.wav": [],
+    "tv_063.wav": [],
+    "tv_064.wav": [
+     3.1
+    ],
+    "tv_066.wav": [],
+    "tv_069.wav": [],
+    "tv_075.wav": [],
+    "tv_077.wav": [],
+    "tv_079.wav": [],
+    "tv_082.wav": [],
+    "tv_097.wav": [],
+    "tv_alta_001.wav": [],
+    "tv_alta_002.wav": [],
+    "tv_alta_003.wav": [
+     3.1
+    ],
+    "tv_alta_007.wav": [],
+    "tv_alta_009.wav": [],
+    "tv_alta_012.wav": [],
+    "tv_alta_015.wav": [],
+    "tv_alta_023.wav": [],
+    "tv_alta_031.wav": [],
+    "tv_alta_034.wav": [],
+    "tv_alta_039.wav": [],
+    "tv_alta_057.wav": [],
+    "tv_alta_058.wav": [],
+    "tv_alta_067.wav": [],
+    "tv_alta2_009.wav": [],
+    "tv_alta2_012.wav": [],
+    "tv_alta2_014.wav": [],
+    "tv_alta2_016.wav": [],
+    "tv_alta2_019.wav": [],
+    "tv_alta2_021.wav": [],
+    "tv_alta2_026.wav": [],
+    "tv_alta2_036.wav": [],
+    "tv_alta2_038.wav": [],
+    "tv_alta2_044.wav": [],
+    "tv_alta2_047.wav": [],
+    "tv_alta2_048.wav": [],
+    "tv_alta2_058.wav": [
+     3.1
+    ],
+    "variado_008.wav": [
+     3.7
+    ],
+    "variado_013.wav": [],
+    "variado_015.wav": [
+     3.4
+    ],
+    "variado_017.wav": [
+     3.7
+    ],
+    "variado_019.wav": [
+     3.7
+    ],
+    "variado_022.wav": [],
+    "variado_024.wav": [],
+    "variado_027.wav": [],
+    "variado_029.wav": [],
+    "variado_031.wav": [],
+    "variado_032.wav": [],
+    "variado_034.wav": [],
+    "variado_039.wav": [
+     4.0
+    ],
+    "variado_049.wav": [],
+    "variado_056.wav": [],
+    "variado_073.wav": [],
+    "variado_083.wav": [],
+    "variado_092.wav": [
+     3.4
+    ],
+    "variado_095.wav": [
+     3.1
+    ],
+    "variado_096.wav": [],
+    "variado_097.wav": [
+     3.7
+    ],
+    "variado_100.wav": [],
+    "variado_101.wav": [],
+    "variado_103.wav": [],
+    "variado_105.wav": [],
+    "variado_114.wav": [],
+    "variado_118.wav": [],
+    "variado_119.wav": [],
+    "variado_126.wav": [],
+    "variado_128.wav": [],
+    "variado_131.wav": [],
+    "variado_141.wav": [
+     3.4
+    ],
+    "variado_145.wav": [
+     3.7
+    ],
+    "variado_148.wav": [],
+    "ambiente1_0111.wav": [],
+    "ambiente1_0112.wav": [],
+    "ambiente1_0113.wav": [],
+    "ambiente1_0114.wav": [],
+    "ambiente1_0115.wav": [],
+    "ambiente1_0116.wav": [],
+    "ambiente1_0117.wav": [],
+    "ambiente1_0118.wav": [],
+    "ambiente1_0119.wav": [],
+    "ambiente1_0120.wav": [],
+    "ambiente1_0121.wav": [],
+    "ambiente1_0122.wav": [],
+    "ambiente1_0123.wav": [],
+    "ambiente1_0124.wav": [],
+    "ambiente1_0125.wav": [],
+    "ambiente1_0126.wav": [],
+    "ambiente1_0127.wav": [],
+    "ambiente1_0128.wav": [],
+    "ambiente1_0129.wav": [],
+    "ambiente1_0130.wav": [],
+    "ambiente1_0131.wav": [],
+    "ambiente1_0132.wav": [],
+    "ambiente1_0133.wav": [],
+    "ambiente1_0134.wav": [],
+    "ambiente1_0135.wav": [],
+    "ambiente1_0136.wav": [],
+    "ambiente1_0137.wav": [],
+    "ambiente1_0138.wav": [],
+    "ambiente1_0139.wav": [],
+    "ambiente1_0140.wav": [],
+    "ambiente1_0141.wav": [],
+    "ambiente1_0142.wav": [],
+    "ambiente1_0143.wav": [],
+    "ambiente1_0144.wav": [],
+    "ambiente1_0145.wav": [],
+    "ambiente1_0146.wav": [],
+    "ambiente1_0147.wav": [],
+    "ambiente1_0148.wav": [],
+    "ambiente2_0111.wav": [],
+    "ambiente2_0112.wav": [],
+    "ambiente2_0113.wav": [],
+    "ambiente2_0114.wav": [],
+    "ambiente2_0115.wav": [],
+    "ambiente2_0116.wav": [],
+    "ambiente2_0117.wav": [],
+    "ambiente2_0118.wav": [],
+    "ambiente2_0119.wav": [],
+    "ambiente2_0120.wav": [],
+    "ambiente2_0121.wav": [],
+    "ambiente2_0122.wav": [],
+    "ambiente2_0123.wav": [],
+    "ambiente2_0124.wav": [],
+    "ambiente2_0125.wav": [],
+    "ambiente2_0126.wav": [],
+    "ambiente2_0127.wav": [],
+    "ambiente2_0128.wav": [],
+    "ambiente2_0129.wav": [],
+    "ambiente2_0130.wav": [],
+    "ambiente2_0131.wav": [],
+    "ambiente2_0132.wav": [],
+    "ambiente2_0133.wav": [],
+    "ambiente2_0134.wav": [],
+    "ambiente2_0135.wav": [],
+    "ambiente2_0136.wav": [],
+    "ambiente2_0137.wav": [],
+    "ambiente2_0138.wav": [],
+    "ambiente2_0139.wav": [],
+    "ambiente2_0140.wav": [],
+    "ambiente2_0141.wav": [],
+    "ambiente2_0142.wav": [],
+    "ambiente2_0143.wav": [],
+    "ambiente2_0144.wav": [],
+    "ambiente2_0145.wav": [],
+    "ambiente2_0146.wav": [],
+    "ambiente2_0147.wav": [],
+    "ambiente2_0148.wav": [],
+    "ambiente3_0111.wav": [],
+    "ambiente3_0112.wav": [],
+    "ambiente3_0113.wav": [],
+    "ambiente3_0114.wav": [],
+    "ambiente3_0115.wav": [],
+    "ambiente3_0116.wav": [],
+    "ambiente3_0117.wav": [],
+    "ambiente3_0118.wav": [],
+    "ambiente3_0119.wav": [],
+    "ambiente3_0120.wav": [],
+    "ambiente3_0121.wav": [],
+    "ambiente3_0122.wav": [],
+    "ambiente3_0123.wav": [],
+    "ambiente3_0124.wav": [],
+    "ambiente3_0125.wav": [],
+    "ambiente3_0126.wav": [],
+    "ambiente3_0127.wav": [],
+    "ambiente3_0128.wav": [],
+    "ambiente3_0129.wav": [],
+    "ambiente3_0130.wav": [],
+    "ambiente3_0131.wav": [],
+    "ambiente3_0132.wav": [],
+    "ambiente3_0133.wav": [],
+    "ambiente3_0134.wav": [],
+    "ambiente3_0135.wav": [],
+    "ambiente3_0136.wav": [],
+    "ambiente3_0137.wav": [],
+    "ambiente3_0138.wav": [],
+    "ambiente3_0139.wav": [],
+    "ambiente3_0140.wav": [],
+    "ambiente3_0141.wav": [],
+    "ambiente3_0142.wav": [],
+    "ambiente3_0143.wav": [],
+    "ambiente3_0144.wav": [],
+    "ambiente3_0145.wav": [],
+    "ambiente3_0146.wav": [],
+    "ambiente3_0147.wav": [],
+    "ambiente3_0148.wav": [],
+    "ambiente_tv_0089.wav": [],
+    "ambiente_tv_0090.wav": [],
+    "ambiente_tv_0091.wav": [],
+    "ambiente_tv_0092.wav": [],
+    "ambiente_tv_0093.wav": [],
+    "ambiente_tv_0094.wav": [],
+    "ambiente_tv_0095.wav": [],
+    "ambiente_tv_0096.wav": [],
+    "ambiente_tv_0097.wav": [],
+    "ambiente_tv_0098.wav": [],
+    "ambiente_tv_0099.wav": [],
+    "ambiente_tv_0100.wav": [],
+    "ambiente_tv_0101.wav": [],
+    "ambiente_tv_0102.wav": [],
+    "ambiente_tv_0103.wav": [],
+    "ambiente_tv_0104.wav": [],
+    "ambiente_tv_0105.wav": [],
+    "ambiente_tv_0106.wav": [],
+    "ambiente_tv_0107.wav": [],
+    "ambiente_tv_0108.wav": [],
+    "ambiente_tv_0109.wav": [],
+    "ambiente_tv_0110.wav": [],
+    "ambiente_tv_0111.wav": [],
+    "ambiente_tv_0112.wav": [],
+    "ambiente_tv_0113.wav": [],
+    "ambiente_tv_0114.wav": [],
+    "ambiente_tv_0115.wav": [],
+    "ambiente_tv_0116.wav": [],
+    "ambiente_tv_0117.wav": [],
+    "ambiente_tv_0118.wav": []
+   }
+  },
+  "0.6": {
+   "t3": {
+    "mls_pt_9_hours_00.wav": [],
+    "mls_pt_9_hours_01.wav": [],
+    "mls_pt_9_hours_02.wav": [],
+    "mls_pt_9_hours_03.wav": [],
+    "mls_pt_9_hours_04.wav": [],
+    "mls_pt_9_hours_05.wav": [],
+    "mls_pt_9_hours_06.wav": [],
+    "mls_pt_9_hours_07.wav": [],
+    "mls_pt_9_hours_08.wav": [],
+    "mls_pt_9_hours_09.wav": [],
+    "mls_pt_9_hours_10.wav": [],
+    "mls_pt_9_hours_11.wav": [],
+    "mls_pt_9_hours_12.wav": [],
+    "mls_pt_9_hours_13.wav": [],
+    "mls_pt_9_hours_14.wav": [],
+    "mls_pt_9_hours_15.wav": [],
+    "mls_pt_9_hours_16.wav": [],
+    "mls_pt_9_hours_17.wav": [],
+    "mls_pt_dev_00.wav": [],
+    "mls_pt_dev_01.wav": [],
+    "mls_pt_dev_02.wav": [],
+    "mls_pt_dev_03.wav": [],
+    "mls_pt_dev_04.wav": [],
+    "mls_pt_dev_05.wav": [],
+    "mls_pt_dev_06.wav": [],
+    "mls_pt_dev_07.wav": [],
+    "mls_pt_test_00.wav": [],
+    "mls_pt_test_01.wav": [],
+    "mls_pt_test_02.wav": [],
+    "mls_pt_test_03.wav": [],
+    "mls_pt_test_04.wav": [],
+    "mls_pt_test_05.wav": [],
+    "mls_pt_test_06.wav": [],
+    "mls_pt_test_07.wav": []
+   },
+   "t4": {
+    "perto": [
+     51.4
+    ],
+    "tv": [],
+    "baixo": [],
+    "confusas": [
+     47.2
+    ]
+   },
+   "clips": {
+    "baixo_000.wav": [],
+    "baixo_002.wav": [],
+    "baixo_004.wav": [
+     3.7
+    ],
+    "baixo_006.wav": [],
+    "baixo_007.wav": [],
+    "baixo_008.wav": [],
+    "baixo_009.wav": [],
+    "baixo_015.wav": [],
+    "baixo_023.wav": [],
+    "baixo_040.wav": [],
+    "baixo_043.wav": [
+     3.1
+    ],
+    "baixo_048.wav": [],
+    "baixo_050.wav": [],
+    "baixo_056.wav": [
+     3.4
+    ],
+    "baixo_060.wav": [],
+    "baixo_061.wav": [],
+    "comando_001.wav": [],
+    "comando_002.wav": [],
+    "comando_003.wav": [],
+    "comando_005.wav": [],
+    "comando_013.wav": [
+     4.0
+    ],
+    "comando_014.wav": [],
+    "comando_017.wav": [],
+    "comando_018.wav": [],
+    "comando_019.wav": [],
+    "comando_020.wav": [],
+    "comando_024.wav": [],
+    "comando_026.wav": [
+     3.4
+    ],
+    "comando_027.wav": [],
+    "comando_029.wav": [],
+    "comando_030.wav": [
+     3.4
+    ],
+    "comando_031.wav": [],
+    "comando_032.wav": [],
+    "comando_033.wav": [],
+    "comando_035.wav": [
+     3.4
+    ],
+    "comando_040.wav": [],
+    "comando_043.wav": [],
+    "comando_045.wav": [],
+    "comando_046.wav": [],
+    "comando_047.wav": [],
+    "comando_053.wav": [
+     4.0
+    ],
+    "comando_058.wav": [],
+    "comando_059.wav": [
+     3.7
+    ],
+    "comando_061.wav": [],
+    "comando_063.wav": [],
+    "comando_065.wav": [],
+    "comando_069.wav": [],
+    "comando_070.wav": [],
+    "comando_071.wav": [],
+    "comando_074.wav": [],
+    "comando_077.wav": [],
+    "comando_078.wav": [],
+    "normal_004.wav": [],
+    "normal_013.wav": [
+     3.4
+    ],
+    "normal_015.wav": [],
+    "normal_016.wav": [],
+    "normal_017.wav": [
+     3.4
+    ],
+    "normal_022.wav": [],
+    "normal_025.wav": [
+     3.1
+    ],
+    "normal_029.wav": [],
+    "normal_031.wav": [],
+    "normal_038.wav": [],
+    "normal_040.wav": [],
+    "normal_041.wav": [],
+    "normal_058.wav": [],
+    "normal_060.wav": [],
+    "normal_071.wav": [],
+    "normal_074.wav": [],
+    "normal_082.wav": [],
+    "normal_087.wav": [],
+    "normal_090.wav": [
+     3.4
+    ],
+    "normal_092.wav": [],
+    "normal_093.wav": [],
+    "normal_097.wav": [],
+    "normal_098.wav": [],
+    "normal_099.wav": [],
+    "ritmo_001.wav": [],
+    "ritmo_003.wav": [],
+    "ritmo_007.wav": [],
+    "ritmo_010.wav": [
+     3.7
+    ],
+    "ritmo_017.wav": [],
+    "ritmo_026.wav": [],
+    "ritmo_027.wav": [],
+    "ritmo_032.wav": [],
+    "ritmo_034.wav": [],
+    "ritmo_042.wav": [
+     4.0
+    ],
+    "ritmo_043.wav": [],
+    "ritmo_044.wav": [],
+    "ritmo_057.wav": [],
+    "ritmo_060.wav": [],
+    "ritmo_065.wav": [],
+    "ritmo_067.wav": [
+     3.4
+    ],
+    "ritmo_070.wav": [],
+    "ritmo_072.wav": [],
+    "ritmo_075.wav": [],
+    "ritmo_079.wav": [],
+    "tv_000.wav": [],
+    "tv_001.wav": [],
+    "tv_004.wav": [],
+    "tv_014.wav": [],
+    "tv_016.wav": [],
+    "tv_020.wav": [],
+    "tv_024.wav": [],
+    "tv_025.wav": [],
+    "tv_027.wav": [],
+    "tv_049.wav": [],
+    "tv_050.wav": [],
+    "tv_051.wav": [
+     3.7
+    ],
+    "tv_056.wav": [],
+    "tv_057.wav": [],
+    "tv_061.wav": [],
+    "tv_062.wav": [],
+    "tv_063.wav": [],
+    "tv_064.wav": [],
+    "tv_066.wav": [],
+    "tv_069.wav": [],
+    "tv_075.wav": [],
+    "tv_077.wav": [],
+    "tv_079.wav": [],
+    "tv_082.wav": [],
+    "tv_097.wav": [],
+    "tv_alta_001.wav": [],
+    "tv_alta_002.wav": [],
+    "tv_alta_003.wav": [],
+    "tv_alta_007.wav": [],
+    "tv_alta_009.wav": [],
+    "tv_alta_012.wav": [],
+    "tv_alta_015.wav": [],
+    "tv_alta_023.wav": [],
+    "tv_alta_031.wav": [],
+    "tv_alta_034.wav": [],
+    "tv_alta_039.wav": [],
+    "tv_alta_057.wav": [],
+    "tv_alta_058.wav": [],
+    "tv_alta_067.wav": [],
+    "tv_alta2_009.wav": [],
+    "tv_alta2_012.wav": [],
+    "tv_alta2_014.wav": [],
+    "tv_alta2_016.wav": [],
+    "tv_alta2_019.wav": [],
+    "tv_alta2_021.wav": [],
+    "tv_alta2_026.wav": [],
+    "tv_alta2_036.wav": [],
+    "tv_alta2_038.wav": [],
+    "tv_alta2_044.wav": [],
+    "tv_alta2_047.wav": [],
+    "tv_alta2_048.wav": [],
+    "tv_alta2_058.wav": [],
+    "variado_008.wav": [],
+    "variado_013.wav": [],
+    "variado_015.wav": [],
+    "variado_017.wav": [],
+    "variado_019.wav": [
+     3.7
+    ],
+    "variado_022.wav": [],
+    "variado_024.wav": [],
+    "variado_027.wav": [],
+    "variado_029.wav": [],
+    "variado_031.wav": [],
+    "variado_032.wav": [],
+    "variado_034.wav": [],
+    "variado_039.wav": [
+     4.0
+    ],
+    "variado_049.wav": [],
+    "variado_056.wav": [],
+    "variado_073.wav": [],
+    "variado_083.wav": [],
+    "variado_092.wav": [
+     3.4
+    ],
+    "variado_095.wav": [],
+    "variado_096.wav": [],
+    "variado_097.wav": [
+     3.7
+    ],
+    "variado_100.wav": [],
+    "variado_101.wav": [],
+    "variado_103.wav": [],
+    "variado_105.wav": [],
+    "variado_114.wav": [],
+    "variado_118.wav": [],
+    "variado_119.wav": [],
+    "variado_126.wav": [],
+    "variado_128.wav": [],
+    "variado_131.wav": [],
+    "variado_141.wav": [
+     3.4
+    ],
+    "variado_145.wav": [
+     3.7
+    ],
+    "variado_148.wav": [],
+    "ambiente1_0111.wav": [],
+    "ambiente1_0112.wav": [],
+    "ambiente1_0113.wav": [],
+    "ambiente1_0114.wav": [],
+    "ambiente1_0115.wav": [],
+    "ambiente1_0116.wav": [],
+    "ambiente1_0117.wav": [],
+    "ambiente1_0118.wav": [],
+    "ambiente1_0119.wav": [],
+    "ambiente1_0120.wav": [],
+    "ambiente1_0121.wav": [],
+    "ambiente1_0122.wav": [],
+    "ambiente1_0123.wav": [],
+    "ambiente1_0124.wav": [],
+    "ambiente1_0125.wav": [],
+    "ambiente1_0126.wav": [],
+    "ambiente1_0127.wav": [],
+    "ambiente1_0128.wav": [],
+    "ambiente1_0129.wav": [],
+    "ambiente1_0130.wav": [],
+    "ambiente1_0131.wav": [],
+    "ambiente1_0132.wav": [],
+    "ambiente1_0133.wav": [],
+    "ambiente1_0134.wav": [],
+    "ambiente1_0135.wav": [],
+    "ambiente1_0136.wav": [],
+    "ambiente1_0137.wav": [],
+    "ambiente1_0138.wav": [],
+    "ambiente1_0139.wav": [],
+    "ambiente1_0140.wav": [],
+    "ambiente1_0141.wav": [],
+    "ambiente1_0142.wav": [],
+    "ambiente1_0143.wav": [],
+    "ambiente1_0144.wav": [],
+    "ambiente1_0145.wav": [],
+    "ambiente1_0146.wav": [],
+    "ambiente1_0147.wav": [],
+    "ambiente1_0148.wav": [],
+    "ambiente2_0111.wav": [],
+    "ambiente2_0112.wav": [],
+    "ambiente2_0113.wav": [],
+    "ambiente2_0114.wav": [],
+    "ambiente2_0115.wav": [],
+    "ambiente2_0116.wav": [],
+    "ambiente2_0117.wav": [],
+    "ambiente2_0118.wav": [],
+    "ambiente2_0119.wav": [],
+    "ambiente2_0120.wav": [],
+    "ambiente2_0121.wav": [],
+    "ambiente2_0122.wav": [],
+    "ambiente2_0123.wav": [],
+    "ambiente2_0124.wav": [],
+    "ambiente2_0125.wav": [],
+    "ambiente2_0126.wav": [],
+    "ambiente2_0127.wav": [],
+    "ambiente2_0128.wav": [],
+    "ambiente2_0129.wav": [],
+    "ambiente2_0130.wav": [],
+    "ambiente2_0131.wav": [],
+    "ambiente2_0132.wav": [],
+    "ambiente2_0133.wav": [],
+    "ambiente2_0134.wav": [],
+    "ambiente2_0135.wav": [],
+    "ambiente2_0136.wav": [],
+    "ambiente2_0137.wav": [],
+    "ambiente2_0138.wav": [],
+    "ambiente2_0139.wav": [],
+    "ambiente2_0140.wav": [],
+    "ambiente2_0141.wav": [],
+    "ambiente2_0142.wav": [],
+    "ambiente2_0143.wav": [],
+    "ambiente2_0144.wav": [],
+    "ambiente2_0145.wav": [],
+    "ambiente2_0146.wav": [],
+    "ambiente2_0147.wav": [],
+    "ambiente2_0148.wav": [],
+    "ambiente3_0111.wav": [],
+    "ambiente3_0112.wav": [],
+    "ambiente3_0113.wav": [],
+    "ambiente3_0114.wav": [],
+    "ambiente3_0115.wav": [],
+    "ambiente3_0116.wav": [],
+    "ambiente3_0117.wav": [],
+    "ambiente3_0118.wav": [],
+    "ambiente3_0119.wav": [],
+    "ambiente3_0120.wav": [],
+    "ambiente3_0121.wav": [],
+    "ambiente3_0122.wav": [],
+    "ambiente3_0123.wav": [],
+    "ambiente3_0124.wav": [],
+    "ambiente3_0125.wav": [],
+    "ambiente3_0126.wav": [],
+    "ambiente3_0127.wav": [],
+    "ambiente3_0128.wav": [],
+    "ambiente3_0129.wav": [],
+    "ambiente3_0130.wav": [],
+    "ambiente3_0131.wav": [],
+    "ambiente3_0132.wav": [],
+    "ambiente3_0133.wav": [],
+    "ambiente3_0134.wav": [],
+    "ambiente3_0135.wav": [],
+    "ambiente3_0136.wav": [],
+    "ambiente3_0137.wav": [],
+    "ambiente3_0138.wav": [],
+    "ambiente3_0139.wav": [],
+    "ambiente3_0140.wav": [],
+    "ambiente3_0141.wav": [],
+    "ambiente3_0142.wav": [],
+    "ambiente3_0143.wav": [],
+    "ambiente3_0144.wav": [],
+    "ambiente3_0145.wav": [],
+    "ambiente3_0146.wav": [],
+    "ambiente3_0147.wav": [],
+    "ambiente3_0148.wav": [],
+    "ambiente_tv_0089.wav": [],
+    "ambiente_tv_0090.wav": [],
+    "ambiente_tv_0091.wav": [],
+    "ambiente_tv_0092.wav": [],
+    "ambiente_tv_0093.wav": [],
+    "ambiente_tv_0094.wav": [],
+    "ambiente_tv_0095.wav": [],
+    "ambiente_tv_0096.wav": [],
+    "ambiente_tv_0097.wav": [],
+    "ambiente_tv_0098.wav": [],
+    "ambiente_tv_0099.wav": [],
+    "ambiente_tv_0100.wav": [],
+    "ambiente_tv_0101.wav": [],
+    "ambiente_tv_0102.wav": [],
+    "ambiente_tv_0103.wav": [],
+    "ambiente_tv_0104.wav": [],
+    "ambiente_tv_0105.wav": [],
+    "ambiente_tv_0106.wav": [],
+    "ambiente_tv_0107.wav": [],
+    "ambiente_tv_0108.wav": [],
+    "ambiente_tv_0109.wav": [],
+    "ambiente_tv_0110.wav": [],
+    "ambiente_tv_0111.wav": [],
+    "ambiente_tv_0112.wav": [],
+    "ambiente_tv_0113.wav": [],
+    "ambiente_tv_0114.wav": [],
+    "ambiente_tv_0115.wav": [],
+    "ambiente_tv_0116.wav": [],
+    "ambiente_tv_0117.wav": [],
+    "ambiente_tv_0118.wav": []
+   }
+  },
+  "0.7": {
+   "t3": {
+    "mls_pt_9_hours_00.wav": [],
+    "mls_pt_9_hours_01.wav": [],
+    "mls_pt_9_hours_02.wav": [],
+    "mls_pt_9_hours_03.wav": [],
+    "mls_pt_9_hours_04.wav": [],
+    "mls_pt_9_hours_05.wav": [],
+    "mls_pt_9_hours_06.wav": [],
+    "mls_pt_9_hours_07.wav": [],
+    "mls_pt_9_hours_08.wav": [],
+    "mls_pt_9_hours_09.wav": [],
+    "mls_pt_9_hours_10.wav": [],
+    "mls_pt_9_hours_11.wav": [],
+    "mls_pt_9_hours_12.wav": [],
+    "mls_pt_9_hours_13.wav": [],
+    "mls_pt_9_hours_14.wav": [],
+    "mls_pt_9_hours_15.wav": [],
+    "mls_pt_9_hours_16.wav": [],
+    "mls_pt_9_hours_17.wav": [],
+    "mls_pt_dev_00.wav": [],
+    "mls_pt_dev_01.wav": [],
+    "mls_pt_dev_02.wav": [],
+    "mls_pt_dev_03.wav": [],
+    "mls_pt_dev_04.wav": [],
+    "mls_pt_dev_05.wav": [],
+    "mls_pt_dev_06.wav": [],
+    "mls_pt_dev_07.wav": [],
+    "mls_pt_test_00.wav": [],
+    "mls_pt_test_01.wav": [],
+    "mls_pt_test_02.wav": [],
+    "mls_pt_test_03.wav": [],
+    "mls_pt_test_04.wav": [],
+    "mls_pt_test_05.wav": [],
+    "mls_pt_test_06.wav": [],
+    "mls_pt_test_07.wav": []
+   },
+   "t4": {
+    "perto": [],
+    "tv": [],
+    "baixo": [],
+    "confusas": []
+   },
+   "clips": {
+    "baixo_000.wav": [],
+    "baixo_002.wav": [],
+    "baixo_004.wav": [],
+    "baixo_006.wav": [],
+    "baixo_007.wav": [],
+    "baixo_008.wav": [],
+    "baixo_009.wav": [],
+    "baixo_015.wav": [],
+    "baixo_023.wav": [],
+    "baixo_040.wav": [],
+    "baixo_043.wav": [],
+    "baixo_048.wav": [],
+    "baixo_050.wav": [],
+    "baixo_056.wav": [],
+    "baixo_060.wav": [],
+    "baixo_061.wav": [],
+    "comando_001.wav": [],
+    "comando_002.wav": [],
+    "comando_003.wav": [],
+    "comando_005.wav": [],
+    "comando_013.wav": [],
+    "comando_014.wav": [],
+    "comando_017.wav": [],
+    "comando_018.wav": [],
+    "comando_019.wav": [],
+    "comando_020.wav": [],
+    "comando_024.wav": [],
+    "comando_026.wav": [],
+    "comando_027.wav": [],
+    "comando_029.wav": [],
+    "comando_030.wav": [
+     3.4
+    ],
+    "comando_031.wav": [],
+    "comando_032.wav": [],
+    "comando_033.wav": [],
+    "comando_035.wav": [
+     3.4
+    ],
+    "comando_040.wav": [],
+    "comando_043.wav": [],
+    "comando_045.wav": [],
+    "comando_046.wav": [],
+    "comando_047.wav": [],
+    "comando_053.wav": [],
+    "comando_058.wav": [],
+    "comando_059.wav": [],
+    "comando_061.wav": [],
+    "comando_063.wav": [],
+    "comando_065.wav": [],
+    "comando_069.wav": [],
+    "comando_070.wav": [],
+    "comando_071.wav": [],
+    "comando_074.wav": [],
+    "comando_077.wav": [],
+    "comando_078.wav": [],
+    "normal_004.wav": [],
+    "normal_013.wav": [],
+    "normal_015.wav": [],
+    "normal_016.wav": [],
+    "normal_017.wav": [],
+    "normal_022.wav": [],
+    "normal_025.wav": [],
+    "normal_029.wav": [],
+    "normal_031.wav": [],
+    "normal_038.wav": [],
+    "normal_040.wav": [],
+    "normal_041.wav": [],
+    "normal_058.wav": [],
+    "normal_060.wav": [],
+    "normal_071.wav": [],
+    "normal_074.wav": [],
+    "normal_082.wav": [],
+    "normal_087.wav": [],
+    "normal_090.wav": [],
+    "normal_092.wav": [],
+    "normal_093.wav": [],
+    "normal_097.wav": [],
+    "normal_098.wav": [],
+    "normal_099.wav": [],
+    "ritmo_001.wav": [],
+    "ritmo_003.wav": [],
+    "ritmo_007.wav": [],
+    "ritmo_010.wav": [],
+    "ritmo_017.wav": [],
+    "ritmo_026.wav": [],
+    "ritmo_027.wav": [],
+    "ritmo_032.wav": [],
+    "ritmo_034.wav": [],
+    "ritmo_042.wav": [
+     4.0
+    ],
+    "ritmo_043.wav": [],
+    "ritmo_044.wav": [],
+    "ritmo_057.wav": [],
+    "ritmo_060.wav": [],
+    "ritmo_065.wav": [],
+    "ritmo_067.wav": [],
+    "ritmo_070.wav": [],
+    "ritmo_072.wav": [],
+    "ritmo_075.wav": [],
+    "ritmo_079.wav": [],
+    "tv_000.wav": [],
+    "tv_001.wav": [],
+    "tv_004.wav": [],
+    "tv_014.wav": [],
+    "tv_016.wav": [],
+    "tv_020.wav": [],
+    "tv_024.wav": [],
+    "tv_025.wav": [],
+    "tv_027.wav": [],
+    "tv_049.wav": [],
+    "tv_050.wav": [],
+    "tv_051.wav": [],
+    "tv_056.wav": [],
+    "tv_057.wav": [],
+    "tv_061.wav": [],
+    "tv_062.wav": [],
+    "tv_063.wav": [],
+    "tv_064.wav": [],
+    "tv_066.wav": [],
+    "tv_069.wav": [],
+    "tv_075.wav": [],
+    "tv_077.wav": [],
+    "tv_079.wav": [],
+    "tv_082.wav": [],
+    "tv_097.wav": [],
+    "tv_alta_001.wav": [],
+    "tv_alta_002.wav": [],
+    "tv_alta_003.wav": [],
+    "tv_alta_007.wav": [],
+    "tv_alta_009.wav": [],
+    "tv_alta_012.wav": [],
+    "tv_alta_015.wav": [],
+    "tv_alta_023.wav": [],
+    "tv_alta_031.wav": [],
+    "tv_alta_034.wav": [],
+    "tv_alta_039.wav": [],
+    "tv_alta_057.wav": [],
+    "tv_alta_058.wav": [],
+    "tv_alta_067.wav": [],
+    "tv_alta2_009.wav": [],
+    "tv_alta2_012.wav": [],
+    "tv_alta2_014.wav": [],
+    "tv_alta2_016.wav": [],
+    "tv_alta2_019.wav": [],
+    "tv_alta2_021.wav": [],
+    "tv_alta2_026.wav": [],
+    "tv_alta2_036.wav": [],
+    "tv_alta2_038.wav": [],
+    "tv_alta2_044.wav": [],
+    "tv_alta2_047.wav": [],
+    "tv_alta2_048.wav": [],
+    "tv_alta2_058.wav": [],
+    "variado_008.wav": [],
+    "variado_013.wav": [],
+    "variado_015.wav": [],
+    "variado_017.wav": [],
+    "variado_019.wav": [
+     3.7
+    ],
+    "variado_022.wav": [],
+    "variado_024.wav": [],
+    "variado_027.wav": [],
+    "variado_029.wav": [],
+    "variado_031.wav": [],
+    "variado_032.wav": [],
+    "variado_034.wav": [],
+    "variado_039.wav": [],
+    "variado_049.wav": [],
+    "variado_056.wav": [],
+    "variado_073.wav": [],
+    "variado_083.wav": [],
+    "variado_092.wav": [
+     3.4
+    ],
+    "variado_095.wav": [],
+    "variado_096.wav": [],
+    "variado_097.wav": [
+     3.7
+    ],
+    "variado_100.wav": [],
+    "variado_101.wav": [],
+    "variado_103.wav": [],
+    "variado_105.wav": [],
+    "variado_114.wav": [],
+    "variado_118.wav": [],
+    "variado_119.wav": [],
+    "variado_126.wav": [],
+    "variado_128.wav": [],
+    "variado_131.wav": [],
+    "variado_141.wav": [],
+    "variado_145.wav": [],
+    "variado_148.wav": [],
+    "ambiente1_0111.wav": [],
+    "ambiente1_0112.wav": [],
+    "ambiente1_0113.wav": [],
+    "ambiente1_0114.wav": [],
+    "ambiente1_0115.wav": [],
+    "ambiente1_0116.wav": [],
+    "ambiente1_0117.wav": [],
+    "ambiente1_0118.wav": [],
+    "ambiente1_0119.wav": [],
+    "ambiente1_0120.wav": [],
+    "ambiente1_0121.wav": [],
+    "ambiente1_0122.wav": [],
+    "ambiente1_0123.wav": [],
+    "ambiente1_0124.wav": [],
+    "ambiente1_0125.wav": [],
+    "ambiente1_0126.wav": [],
+    "ambiente1_0127.wav": [],
+    "ambiente1_0128.wav": [],
+    "ambiente1_0129.wav": [],
+    "ambiente1_0130.wav": [],
+    "ambiente1_0131.wav": [],
+    "ambiente1_0132.wav": [],
+    "ambiente1_0133.wav": [],
+    "ambiente1_0134.wav": [],
+    "ambiente1_0135.wav": [],
+    "ambiente1_0136.wav": [],
+    "ambiente1_0137.wav": [],
+    "ambiente1_0138.wav": [],
+    "ambiente1_0139.wav": [],
+    "ambiente1_0140.wav": [],
+    "ambiente1_0141.wav": [],
+    "ambiente1_0142.wav": [],
+    "ambiente1_0143.wav": [],
+    "ambiente1_0144.wav": [],
+    "ambiente1_0145.wav": [],
+    "ambiente1_0146.wav": [],
+    "ambiente1_0147.wav": [],
+    "ambiente1_0148.wav": [],
+    "ambiente2_0111.wav": [],
+    "ambiente2_0112.wav": [],
+    "ambiente2_0113.wav": [],
+    "ambiente2_0114.wav": [],
+    "ambiente2_0115.wav": [],
+    "ambiente2_0116.wav": [],
+    "ambiente2_0117.wav": [],
+    "ambiente2_0118.wav": [],
+    "ambiente2_0119.wav": [],
+    "ambiente2_0120.wav": [],
+    "ambiente2_0121.wav": [],
+    "ambiente2_0122.wav": [],
+    "ambiente2_0123.wav": [],
+    "ambiente2_0124.wav": [],
+    "ambiente2_0125.wav": [],
+    "ambiente2_0126.wav": [],
+    "ambiente2_0127.wav": [],
+    "ambiente2_0128.wav": [],
+    "ambiente2_0129.wav": [],
+    "ambiente2_0130.wav": [],
+    "ambiente2_0131.wav": [],
+    "ambiente2_0132.wav": [],
+    "ambiente2_0133.wav": [],
+    "ambiente2_0134.wav": [],
+    "ambiente2_0135.wav": [],
+    "ambiente2_0136.wav": [],
+    "ambiente2_0137.wav": [],
+    "ambiente2_0138.wav": [],
+    "ambiente2_0139.wav": [],
+    "ambiente2_0140.wav": [],
+    "ambiente2_0141.wav": [],
+    "ambiente2_0142.wav": [],
+    "ambiente2_0143.wav": [],
+    "ambiente2_0144.wav": [],
+    "ambiente2_0145.wav": [],
+    "ambiente2_0146.wav": [],
+    "ambiente2_0147.wav": [],
+    "ambiente2_0148.wav": [],
+    "ambiente3_0111.wav": [],
+    "ambiente3_0112.wav": [],
+    "ambiente3_0113.wav": [],
+    "ambiente3_0114.wav": [],
+    "ambiente3_0115.wav": [],
+    "ambiente3_0116.wav": [],
+    "ambiente3_0117.wav": [],
+    "ambiente3_0118.wav": [],
+    "ambiente3_0119.wav": [],
+    "ambiente3_0120.wav": [],
+    "ambiente3_0121.wav": [],
+    "ambiente3_0122.wav": [],
+    "ambiente3_0123.wav": [],
+    "ambiente3_0124.wav": [],
+    "ambiente3_0125.wav": [],
+    "ambiente3_0126.wav": [],
+    "ambiente3_0127.wav": [],
+    "ambiente3_0128.wav": [],
+    "ambiente3_0129.wav": [],
+    "ambiente3_0130.wav": [],
+    "ambiente3_0131.wav": [],
+    "ambiente3_0132.wav": [],
+    "ambiente3_0133.wav": [],
+    "ambiente3_0134.wav": [],
+    "ambiente3_0135.wav": [],
+    "ambiente3_0136.wav": [],
+    "ambiente3_0137.wav": [],
+    "ambiente3_0138.wav": [],
+    "ambiente3_0139.wav": [],
+    "ambiente3_0140.wav": [],
+    "ambiente3_0141.wav": [],
+    "ambiente3_0142.wav": [],
+    "ambiente3_0143.wav": [],
+    "ambiente3_0144.wav": [],
+    "ambiente3_0145.wav": [],
+    "ambiente3_0146.wav": [],
+    "ambiente3_0147.wav": [],
+    "ambiente3_0148.wav": [],
+    "ambiente_tv_0089.wav": [],
+    "ambiente_tv_0090.wav": [],
+    "ambiente_tv_0091.wav": [],
+    "ambiente_tv_0092.wav": [],
+    "ambiente_tv_0093.wav": [],
+    "ambiente_tv_0094.wav": [],
+    "ambiente_tv_0095.wav": [],
+    "ambiente_tv_0096.wav": [],
+    "ambiente_tv_0097.wav": [],
+    "ambiente_tv_0098.wav": [],
+    "ambiente_tv_0099.wav": [],
+    "ambiente_tv_0100.wav": [],
+    "ambiente_tv_0101.wav": [],
+    "ambiente_tv_0102.wav": [],
+    "ambiente_tv_0103.wav": [],
+    "ambiente_tv_0104.wav": [],
+    "ambiente_tv_0105.wav": [],
+    "ambiente_tv_0106.wav": [],
+    "ambiente_tv_0107.wav": [],
+    "ambiente_tv_0108.wav": [],
+    "ambiente_tv_0109.wav": [],
+    "ambiente_tv_0110.wav": [],
+    "ambiente_tv_0111.wav": [],
+    "ambiente_tv_0112.wav": [],
+    "ambiente_tv_0113.wav": [],
+    "ambiente_tv_0114.wav": [],
+    "ambiente_tv_0115.wav": [],
+    "ambiente_tv_0116.wav": [],
+    "ambiente_tv_0117.wav": [],
+    "ambiente_tv_0118.wav": []
+   }
+  }
+ }
+}

@@ -1,0 +1,36 @@
+# Audio and data derived from the owner's voice never go into this repository.
+*.wav
+*.flac
+*.mp3
+*.npy
+*.parquet
+
+# Recordings, clips and Parquet built from them
+collect/recordings/
+collect/clips*/
+collect/parquet*/
+# Mining captures (phase C)
+mining/captures/
+mining/firings/
+# Local TTS output (generated speech and listening samples)
+tts/samples/
+tts/output*/
+# Verifier: events/enrollment built from the owner's voice, and third-party models
+verifier/data/
+verifier/models/
+
+# Training run folders: checkpoints/exports stay local
+train/*/*.onnx
+
+# Models: only the published ones
+models/*
+!models/ei_luna_r2.onnx
+!models/ei_luna_r2_micro.onnx
+!models/ei_luna_r2_micro_audio.onnx
+
+# Credentials, environments, build output
+.env*
+.venv/
+__pycache__/
+*.pyc
+engine/target/
