@@ -48,7 +48,7 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 - Long speech comes in pieces (`"final": false`), and the last line has all of it in `texto_completo`. In that line
   `texto` and `confianca` are of the last piece alone, `duvidoso` means that no piece was clear, and
   `partes_com_erro` says how many are missing.
-- **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line. Git ignores the file.
+- **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line, saved as UTF-8. Git ignores the file.
 - The 50 newest commands (500 MB at most) are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav`
   keeps none. Files with other names in that folder are never deleted.
 - `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.

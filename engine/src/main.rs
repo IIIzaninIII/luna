@@ -136,8 +136,8 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
                     (\"duvidoso\": probably noise; in the last line of a long speech, \"texto_completo\" has all its
                     pieces and \"partes_com_erro\" how many are missing)
     --stt-model M        folder of the model, or its name in models\\ (default cohere-2b-int8; cohere-nano-int8 is lighter)
-    --names FILE         names the text may have, one per line (default: nomes.txt next to the exe or in this
-                         repository, if there is one)
+    --names FILE         names the text may have, one per line, in UTF-8 (default: nomes.txt next to the exe or in
+                         this repository, if there is one)
   --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
                     speech (1 s replayed on waking); cannot be used with --micro";
 
@@ -319,8 +319,7 @@ fn stt_folder(model: &Path) -> PathBuf {
 fn read_names(o: &Options) -> Result<Vec<String>, String> {
     let default = || Some(default_file("nomes.txt")).filter(|p| p.exists());
     let Some(file) = o.names.clone().or_else(default) else { return Ok(Vec::new()) };
-    let list = std::fs::read_to_string(&file).map_err(|e| format!("read {}: {e}", file.display()))?;
-    Ok(luna_stt::names::read_list(&list))
+    luna_stt::names::read_file(&file)
 }
 
 fn ort_path(o: &Options) -> PathBuf {

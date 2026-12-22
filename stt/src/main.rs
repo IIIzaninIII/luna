@@ -23,8 +23,8 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
                     piece was clear, and \"partes_com_erro\" how many are missing
   --model DIR       folder of the model, or its name in models/ (default cohere-2b-int8; cohere-nano-int8
                     is three times faster, with twice the errors)
-  --names FILE      names the text may have, one per line (default nomes.txt next to the exe or in this
-                    repository, if there is one)
+  --names FILE      names the text may have, one per line, in UTF-8 (default nomes.txt next to the exe or in
+                    this repository, if there is one)
   --name-margin N   how much less likely than the original the text with the name may be (default 6)
   --threads N       default 4
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)";
@@ -93,7 +93,7 @@ fn arguments() -> Result<Arguments, String> {
         return Err(HELP.into());
     }
     if let Some(file) = names_file {
-        o.options.names = names::read_list(&std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?);
+        o.options.names = names::read_file(&file)?;
     }
     Ok(o)
 }

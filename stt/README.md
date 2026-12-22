@@ -30,7 +30,8 @@ each one that has a `wav`:
 of a long speech also brings `texto_completo`, with all of them. There, `texto` and `confianca` are of the last piece
 alone, `duvidoso` means that no piece was clear, and `partes_com_erro` says how many are missing.
 
-Names go in `nomes.txt`, one per line, in the root of the repository (git ignores it) or wherever `--names` says.
+Names go in `nomes.txt`, one per line, saved as UTF-8, in the root of the repository (git ignores it) or wherever
+`--names` says.
 `--model cohere-nano-int8` is the light option. Every option: `luna_stt --help`.
 
 As a library: `Stt::open(&environment, folder, Options::default())`, then `transcribe(&samples)`. It uses the same
