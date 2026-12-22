@@ -1,0 +1,25 @@
+[project]
+name = "stt-bench"
+version = "0.1.0"
+description = "Reproducible speech-to-text comparison for the Luna assistant (short pt-BR commands)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "huggingface-hub>=1.0",
+    "num2words>=0.5.14",
+    "numpy>=2.0",
+    "onnxruntime==1.31.1",
+    "psutil>=7.0",
+    "pyarrow>=18",
+    "scipy>=1.14",
+    "soundfile>=0.13",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

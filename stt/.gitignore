@@ -1,0 +1,15 @@
+target/
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Never in this repository: model weights, the owner's voice, and what was transcribed from it
+/stt_bench/models/
+/stt_bench/data/
+/stt_bench/out/
+*.wav
+*.flac
+*.onnx
+*.onnx.data
+*.onnx_data
+/stt_bench/paths.toml

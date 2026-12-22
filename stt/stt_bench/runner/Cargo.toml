@@ -1,0 +1,19 @@
+[package]
+name = "stt_runner"
+version = "0.1.0"
+edition = "2024"
+description = "Transcribes a list of 16 kHz WAVs with one candidate model and prints JSON lines (text and time)"
+publish = false
+
+[dependencies]
+hound = "3.5"
+# The same ort as luna-vad (=2.0.0-rc.15, load-dynamic): what is measured here is what luna_engine can load.
+parakeet-rs = { version = "=0.5.0", default-features = false, features = ["load-dynamic", "api-31", "cohere"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[workspace]
