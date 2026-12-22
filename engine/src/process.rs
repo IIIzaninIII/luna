@@ -23,20 +23,24 @@ pub fn economize() -> Result<(), String> {
 
 /// EcoQoS for the whole process, on or off (off: high QoS, for short work someone is waiting for).
 pub fn set_eco(on: bool) -> bool {
-    unsafe {
-        let mask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    throttle(on, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION)
+}
+
+/// EcoQoS and an `extra` that Windows may not know (Windows 10 has no IGNORE_TIMER_RESOLUTION). It then refuses the
+/// whole request, so EcoQoS is asked for again, alone. A refusal takes about 1 µs: no need to remember it.
+fn throttle(on: bool, extra: u32) -> bool {
+    let speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    [speed | extra, speed].into_iter().any(|mask| {
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
             ControlMask: mask,
-            StateMask: if on { mask } else { PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION },
+            StateMask: if on { mask } else { mask & !speed },
         };
-        SetProcessInformation(
-            GetCurrentProcess(),
-            ProcessPowerThrottling,
-            &state as *const _ as *const _,
-            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
-        ) != 0
-    }
+        let size = std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32;
+        unsafe {
+            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state as *const _ as *const _, size) != 0
+        }
+    })
 }
 
 /// Takes the current thread out of EcoQoS (the process stays in it). Used on the cpal capture
@@ -127,5 +131,8 @@ mod tests {
         }
         assert!(set_eco(false) && !eco());
         assert!(set_eco(true) && eco());
+        // no Windows knows this bit: refused, as Windows 10 does with IGNORE_TIMER_RESOLUTION
+        assert!(throttle(false, 1 << 31) && !eco());
+        assert!(throttle(true, 1 << 31) && eco());
     }
 }

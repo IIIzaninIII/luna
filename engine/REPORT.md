@@ -187,6 +187,8 @@ whole process tree summed; `results\side_by_side.py`):
   need our own WASAPI in polling mode (no event), reading every 80 ms: a possible improvement, outside cpal.
 - **Process:** normal priority + EcoQoS (`SetProcessInformation(ProcessPowerThrottling)`
   with `EXECUTION_SPEED` and `IGNORE_TIMER_RESOLUTION`); no `timeBeginPeriod`. `--no-eco` turns it off.
+  Windows 10 has no `IGNORE_TIMER_RESOLUTION` and refuses the whole request because of it: the engine then asks for
+  `EXECUTION_SPEED` alone, and a failure is only a warning (simulated, not tested on a real Windows 10).
   The priority was `BELOW_NORMAL`, and other programs using every core left the engine deaf: tied to 1, 2 and 4 cores
   that other processes kept at 100%, it got less than 0.1 s of CPU in half a minute and heard 0 of 8 "ei luna".
   At normal priority it heard all 8, and the commands came out 0.1 to 1.3 s after they were decided. It asks for the

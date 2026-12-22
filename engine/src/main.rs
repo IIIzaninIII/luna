@@ -754,7 +754,9 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
 fn protocol_mode(o: &Options) -> Result<(), String> {
     const BLOCK: usize = 320; // 20 ms, like the harness's workers
     if o.eco {
-        process::economize()?;
+        if let Err(e) = process::economize() {
+            eprintln!("warning: {e}");
+        }
     }
     let env = ort_environment(o)?;
     let mut trigger = new_trigger(o, &env, true)?;
