@@ -1,0 +1,45 @@
+//! Minimal reader for mono int16 PCM WAV (the same as luna-vad's).
+
+use std::path::Path;
+
+/// Returns (samples, rate).
+pub fn read(path: &Path) -> Result<(Vec<i16>, u32), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bad = |m: &str| format!("{}: {m}", path.display());
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(bad("not a WAV (RIFF/WAVE)"));
+    }
+    let mut pos = 12;
+    let mut format: Option<(u16, u16, u32, u16)> = None;
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let body = pos + 8;
+        let end = (body + size).min(bytes.len());
+        match id {
+            b"fmt " if size >= 16 => {
+                let c = &bytes[body..end];
+                let u16_ = |i: usize| u16::from_le_bytes([c[i], c[i + 1]]);
+                let u32_ = |i: usize| u32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
+                format = Some((u16_(0), u16_(2), u32_(4), u16_(14)));
+            }
+            b"data" => {
+                let (tag, channels, rate, bits) = format.ok_or_else(|| bad("data chunk before fmt"))?;
+                // 1 = PCM; 0xFFFE = WAVE_FORMAT_EXTENSIBLE (accepted if the rest matches)
+                if !(tag == 1 || tag == 0xFFFE) || channels != 1 || rate == 0 || bits != 16 {
+                    return Err(bad(&format!(
+                        "use mono int16 WAV, preferably 16 kHz (found format {tag}, {channels} channel(s), {rate} Hz, {bits} bits)"
+                    )));
+                }
+                let samples = bytes[body..end]
+                    .chunks_exact(2)
+                    .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                    .collect();
+                return Ok((samples, rate));
+            }
+            _ => {}
+        }
+        pos = body + size + (size & 1);
+    }
+    Err(bad("no data chunk"))
+}

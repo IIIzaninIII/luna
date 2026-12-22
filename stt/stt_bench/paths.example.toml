@@ -1,0 +1,25 @@
+# Copy to paths.toml (git-ignored) and fill in. Everything here is only read.
+
+# Folders with NN.wav (16 kHz mono int16) and manifesto.json ({"NN": {"texto": "liga a luz da … sala", ...}})
+recordings = ["C:/path/to/round1", "C:/path/to/round2"]
+
+# Noise folders (any .flac/.wav below them). The four names are the noise conditions.
+[noise]
+home = ["C:/path/to/demand/DKITCHEN_16k", "C:/path/to/demand/DLIVING_16k", "C:/path/to/demand/DWASHING_16k"]
+music = ["C:/path/to/musan_music"]
+noise = ["C:/path/to/musan_noise"]
+voices = ["C:/path/to/wham"]
+
+# luna-vad release build: its cut of the clean recording is what the STT receives
+[tools]
+luna_vad = "../../luna-vad/target/release/luna_vad.exe"
+
+# Optional public sets (parquet). Several candidates were trained on both: a sanity check, not the exam.
+[public]
+common_voice = "C:/path/to/common_voice_17_0/pt/validation-00000-of-00008.parquet"
+mls = "C:/path/to/mls_pt_test.parquet"
+
+# What was really said, where it differs from the text on the screen: accepted besides that text.
+# Keys are r<round>_<NN>; {} marks a hesitation.
+[spoken]
+r1_01 = ["liga a luz ali da sala"]
