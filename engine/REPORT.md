@@ -90,8 +90,9 @@ format; a new format would need the engine updated.
 
 `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
 `Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
-(priority/EcoQoS), `src\wav.rs`, `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper log-mel, Smart Turn and
-the command state machine are the `luna_vad` crate ([`vad/`](../vad)). Scripts: `parity.py`, `measure.py`.
+(priority/EcoQoS), `src\text.rs` (`--texto`), `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper
+log-mel, Smart Turn, the command state machine and the WAV files are the `luna_vad` crate ([`vad/`](../vad)).
+Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)
 
@@ -382,7 +383,9 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
 - **Output.** JSON lines `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s",
   "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte", "inicio_s", "fim_s", "dur_s", "decisao_s",
   "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default
-  `comandos`), which keeps the newest 50.
+  `comandos`), which keeps the newest 50 commands, up to 500 MB. A command is kept or deleted whole: its later pieces
+  have the name of the first one and `_2`, `_3`... Files with any other kind of name are never deleted. If a WAV cannot
+  be written, the line has `"wav": null` and `erro`, and the engine goes on.
 - **Log-mel.** This is `WhisperFeatureExtractor(chunk_length=8, do_normalize=True)` in f64, with
   `rustfft`. The `ort` session settings are the same economical ones as the wake-word model.
 

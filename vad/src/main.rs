@@ -45,7 +45,7 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
     --continuo      starts listening again after every command (otherwise stops after the first)
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --out DIR         folder for the command WAVs (default: comandos); --no-wav writes none
-  --keep N          keeps the N newest WAVs in --out (default 50)
+  --keep N          keeps the N newest commands in --out (default 50), up to 500 MB; other WAVs there are not touched
   --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
   --pause-ms MS        silence that asks Smart Turn (default 250)
   --reask-ms A,B       further asks in the same pause (default 500; \"none\" for none)
@@ -250,11 +250,11 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
     audio.truncate(audio.len() - trim);
     audio.extend(std::iter::repeat_n(0i16, (o.tail_s.max(0.0) * RATE as f32) as usize));
     let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let out = CommandOut::new(o, stem)?;
+    let mut out = CommandOut::new(o, stem)?;
     let mut spent = Duration::ZERO;
     let mut done = false;
     for ev in cmd.trigger(0)? {
-        println!("{}", out.line(ev)?);
+        println!("{}", out.line(ev));
     }
     for block in audio.chunks_exact(BLOCK) {
         let t0 = Instant::now();
@@ -262,7 +262,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
         spent += t0.elapsed();
         for ev in evs {
             done |= matches!(ev, Event::Command { .. });
-            println!("{}", out.line(ev)?);
+            println!("{}", out.line(ev));
         }
         if done {
             break;
@@ -282,7 +282,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
 
 fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let out = CommandOut::new(o, format!("stdin_{start}"))?;
+    let mut out = CommandOut::new(o, format!("stdin_{start}"))?;
     let stdout = std::io::stdout();
     let mut stdout = stdout.lock();
     let mut send = |line: String| -> Result<(), String> {
@@ -291,7 +291,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     };
     send("{\"pronto\": true}".into())?;
     for ev in cmd.trigger(0)? {
-        send(out.line(ev)?)?;
+        send(out.line(ev))?;
     }
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
@@ -309,7 +309,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
         let mut done = false;
         for ev in cmd.feed(&block)? {
             done |= matches!(ev, Event::Command { .. });
-            send(out.line(ev)?)?;
+            send(out.line(ev))?;
         }
         if done {
             if !o.continuo {
@@ -317,7 +317,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
             }
             let pos = cmd.pos;
             for ev in cmd.trigger(pos)? {
-                send(out.line(ev)?)?;
+                send(out.line(ev))?;
             }
         }
     }
@@ -325,24 +325,23 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
 
 // ---------------------------------------------------------------- output
 
-/// Turns events into JSON lines and writes the command WAVs (keeping the newest --keep).
+/// Turns events into JSON lines and writes the command WAVs.
 struct CommandOut {
-    dir: Option<PathBuf>,
-    keep: usize,
+    folder: Option<wav::Folder>,
+    /// The last WAV could not be written, and stderr already says so.
+    failing: bool,
     stem: String,
 }
 
 impl CommandOut {
     fn new(o: &Options, stem: String) -> Result<Self, String> {
-        if let Some(d) = &o.out_dir {
-            std::fs::create_dir_all(d).map_err(|e| format!("create {}: {e}", d.display()))?;
-        }
-        Ok(CommandOut { dir: o.out_dir.clone(), keep: o.keep, stem })
+        let folder = o.out_dir.as_ref().map(|d| wav::Folder::open(d, o.keep)).transpose()?;
+        Ok(CommandOut { folder, failing: false, stem })
     }
 
-    fn line(&self, ev: Event) -> Result<String, String> {
+    fn line(&mut self, ev: Event) -> String {
         let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
-        Ok(match ev {
+        match ev {
             Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
             Event::Dropped { start, end } => {
                 format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
@@ -351,9 +350,9 @@ impl CommandOut {
                 format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
             }
             Event::Partial { trigger, cut: c } => {
-                let wav = self.save(&c)?;
+                let wav = self.save(&c);
                 format!(
-                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -362,10 +361,10 @@ impl CommandOut {
                 )
             }
             Event::Command { reason, trigger, cut: Some(c) } => {
-                let wav = self.save(&c)?;
+                let wav = self.save(&c);
                 let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
                 format!(
-                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -375,32 +374,25 @@ impl CommandOut {
                     s(trigger)
                 )
             }
-        })
-    }
-
-    /// Writes the piece's WAV (when there is an --out folder) and returns its path as JSON.
-    fn save(&self, c: &Cut) -> Result<String, String> {
-        let Some(d) = &self.dir else { return Ok("null".into()) };
-        let path = d.join(format!("{}_{:07}ms.wav", self.stem, c.start * 1000 / RATE as u64));
-        wav::Recorder::create(&path)?.write(&c.audio)?;
-        self.prune(d);
-        Ok(json_text(&path.to_string_lossy()))
-    }
-
-    /// Deletes the oldest WAVs beyond --keep.
-    fn prune(&self, dir: &Path) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut wavs: Vec<(std::time::SystemTime, PathBuf)> = rd
-            .filter_map(|e| e.ok())
-            .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
-            .filter(|(_, p)| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
-            .collect();
-        if wavs.len() <= self.keep {
-            return;
         }
-        wavs.sort();
-        for (_, p) in &wavs[..wavs.len() - self.keep] {
-            let _ = std::fs::remove_file(p);
+    }
+
+    /// Writes the piece's WAV (when there is an --out folder) and returns what the line says about it. A WAV that
+    /// cannot be written must not stop the listening.
+    fn save(&mut self, c: &Cut) -> String {
+        let Some(folder) = &mut self.folder else { return "\"wav\": null".into() };
+        match folder.save(&format!("{}_{:07}ms", self.stem, c.start * 1000 / RATE as u64), c.part, &c.audio) {
+            Ok(path) => {
+                self.failing = false;
+                format!("\"wav\": {}", json_text(&path.to_string_lossy()))
+            }
+            Err(e) => {
+                if !self.failing {
+                    eprintln!("warning: the command WAVs cannot be written: {e}");
+                    self.failing = true;
+                }
+                format!("\"wav\": null, \"erro\": {}", json_text(&e))
+            }
         }
     }
 }

@@ -47,7 +47,8 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 - `"duvidoso": true` marks what is probably noise. The text still comes, and who receives it decides.
 - Long speech comes in pieces (`"final": false`), and the last line has all of it in `texto_completo`.
 - **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line. Git ignores the file.
-- The 50 newest commands are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav` keeps none.
+- The 50 newest commands (500 MB at most) are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav`
+  keeps none. Files with other names in that folder are never deleted.
 - `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.
   `--help` shows everything.
 

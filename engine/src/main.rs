@@ -21,7 +21,6 @@ mod mining;
 mod process;
 mod resample;
 mod text;
-mod wav;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +31,7 @@ use ort::session::Session;
 
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
 /// Silero VAD + Smart Turn and the command state machine live in ../vad.
-use luna_vad as turno;
+use luna_vad::{self as turno, wav};
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
 /// and loud TV (see wakeword/train/ei_luna_r2/RESULTS.md).
@@ -108,7 +107,7 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
                     JSON lines {\"fala_inicio\"...} and {\"comando\": true, \"motivo\": ..., \"wav\": ...}
                     (--protocol, --mic, --wav)
     --out DIR       folder for the command WAVs (default: comandos); --no-wav writes none
-    --keep N        keeps the N newest WAVs in --out (default 50)
+    --keep N        keeps the N newest commands in --out (default 50), up to 500 MB; other WAVs there are not touched
     --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
     --pause-ms MS        silence that asks Smart Turn (default 250)
     --reask-ms A,B       further asks in the same pause (default 500; \"none\" for none)
@@ -426,10 +425,11 @@ fn send(line: &str) -> Result<(), String> {
     writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
 }
 
-/// Turns --comando events into JSON lines and writes the command WAVs (keeping the newest --keep).
+/// Turns --comando events into JSON lines and writes the command WAVs.
 struct CommandOut {
-    dir: Option<PathBuf>,
-    keep: usize,
+    folder: Option<wav::Folder>,
+    /// The last WAV could not be written, and stderr already says so.
+    failing: bool,
     /// --wav: names the WAVs after the input file and the position (reproducible); otherwise the time
     stem: Option<String>,
     /// --texto
@@ -438,27 +438,25 @@ struct CommandOut {
 
 impl CommandOut {
     fn new(o: &Options, env: &ort::environment::Environment, stem: Option<String>) -> Result<Self, String> {
-        if let Some(d) = &o.out_dir {
-            std::fs::create_dir_all(d).map_err(|e| format!("create {}: {e}", d.display()))?;
-        }
+        let folder = o.out_dir.as_ref().map(|d| wav::Folder::open(d, o.keep)).transpose()?;
         let text = if o.texto {
             let options = luna_stt::Options { names: read_names(o)?, ..Default::default() };
             let eco = o.eco && stem.is_none(); // --wav never calls economize()
-            let folder = stt_folder(&o.stt_model);
-            if !folder.is_dir() {
+            let model = stt_folder(&o.stt_model);
+            if !model.is_dir() {
                 let name = o.stt_model.display();
                 return Err(format!("speech model not found: {name} (install.ps1 -Model {name} downloads it)"));
             }
-            Some(text::Writer::start(env, &folder, options, eco)?)
+            Some(text::Writer::start(env, &model, options, eco)?)
         } else {
             None
         };
-        Ok(CommandOut { dir: o.out_dir.clone(), keep: o.keep, stem, text })
+        Ok(CommandOut { folder, failing: false, stem, text })
     }
 
     /// The event's line, and then its audio to the text thread.
-    fn emit(&self, ev: turno::Event) -> Result<(), String> {
-        send(&self.line(&ev)?)?;
+    fn emit(&mut self, ev: turno::Event) -> Result<(), String> {
+        send(&self.line(&ev))?;
         if let Some(t) = &self.text {
             t.event(ev);
         }
@@ -472,9 +470,9 @@ impl CommandOut {
         }
     }
 
-    fn line(&self, ev: &turno::Event) -> Result<String, String> {
+    fn line(&mut self, ev: &turno::Event) -> String {
         let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
-        Ok(match *ev {
+        match *ev {
             turno::Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
             turno::Event::Dropped { start, end } => {
                 format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
@@ -483,9 +481,9 @@ impl CommandOut {
                 format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
             }
             turno::Event::Partial { trigger, cut: ref c } => {
-                let wav = self.save(c)?;
+                let wav = self.save(c);
                 format!(
-                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -494,10 +492,10 @@ impl CommandOut {
                 )
             }
             turno::Event::Command { reason, trigger, cut: Some(ref c) } => {
-                let wav = self.save(c)?;
+                let wav = self.save(c);
                 let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
                 format!(
-                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -507,35 +505,29 @@ impl CommandOut {
                     s(trigger)
                 )
             }
-        })
-    }
-
-    /// Writes the piece's WAV (when there is an --out folder) and returns its path as JSON.
-    fn save(&self, c: &turno::Cut) -> Result<String, String> {
-        let Some(d) = &self.dir else { return Ok("null".into()) };
-        let name = match &self.stem {
-            Some(st) => format!("{st}_{:07}ms.wav", c.start * 1000 / RATE as u64),
-            None => format!("{}.wav", process::stamp()),
-        };
-        let path = d.join(name);
-        wav::Recorder::create(&path)?.write(&c.audio)?;
-        self.prune(d);
-        Ok(json_text(&path.to_string_lossy()))
-    }
-
-    /// Deletes the oldest WAVs beyond --keep (names sort by time).
-    fn prune(&self, dir: &Path) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut wavs: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
-            .collect();
-        if wavs.len() <= self.keep {
-            return;
         }
-        wavs.sort();
-        for p in &wavs[..wavs.len() - self.keep] {
-            let _ = std::fs::remove_file(p);
+    }
+
+    /// Writes the piece's WAV (when there is an --out folder) and returns what the line says about it. A WAV that
+    /// cannot be written must not stop the assistant: --texto does not even need it.
+    fn save(&mut self, c: &turno::Cut) -> String {
+        let Some(folder) = &mut self.folder else { return "\"wav\": null".into() };
+        let name = match &self.stem {
+            Some(st) => format!("{st}_{:07}ms", c.start * 1000 / RATE as u64),
+            None => process::stamp(),
+        };
+        match folder.save(&name, c.part, &c.audio) {
+            Ok(path) => {
+                self.failing = false;
+                format!("\"wav\": {}", json_text(&path.to_string_lossy()))
+            }
+            Err(e) => {
+                if !self.failing {
+                    eprintln!("{} the command WAVs cannot be written: {e}", process::now());
+                    self.failing = true;
+                }
+                format!("\"wav\": null, \"erro\": {}", json_text(&e))
+            }
         }
     }
 }
@@ -691,7 +683,7 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         cmd.trace_vad();
     }
     let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let out = CommandOut::new(o, env, Some(stem))?;
+    let mut out = CommandOut::new(o, env, Some(stem))?;
     let (mut spent_wake, mut spent_cmd) = (Duration::ZERO, Duration::ZERO);
     if o.no_trigger {
         for ev in cmd.trigger(0)? {
@@ -760,7 +752,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
         process::trim_memory();
     }
     // after the trim: the pages of the speech model must stay in memory
-    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
+    let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
     send("{\"pronto\": true}")?;
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
@@ -778,7 +770,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
         let t0 = Instant::now();
         let (_, det) = trigger.process(&block)?;
         spent += t0.elapsed();
-        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
             let t1 = Instant::now();
             let evs = c.feed(&block)?;
             spent_cmd += t1.elapsed();
@@ -788,7 +780,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
         }
         if let Some(d) = det {
             send(&format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2)))?;
-            if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+            if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                 let t1 = Instant::now();
                 let evs = c.trigger(d.pos)?;
                 spent_cmd += t1.elapsed();
@@ -826,7 +818,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let env = ort_environment(o)?;
     let mut trigger = new_trigger(o, &env, false)?;
     let mut cmd = new_comando(o, &env)?;
-    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
+    let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
     eprintln!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
@@ -894,14 +886,14 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                             process::trim_memory();
                         }
                     }
-                    if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+                    if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                         for ev in c.feed(&block)? {
                             w.emit(ev)?;
                         }
                     }
                     if let Some(d) = det {
                         println!("{} detection score={:.2} (t={:.2} s)", process::now(), d.score, d.pos as f64 / RATE as f64);
-                        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+                        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                             for ev in c.trigger(d.pos)? {
                                 w.emit(ev)?;
                             }
