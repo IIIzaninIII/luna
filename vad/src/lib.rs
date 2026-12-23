@@ -628,18 +628,22 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         Ok(ev)
     }
 
-    pub fn feed(&mut self, block: &[i16]) -> Result<Vec<Event>, String> {
+    /// The next audio, in blocks of any length: the events are the same.
+    pub fn feed(&mut self, audio: &[i16]) -> Result<Vec<Event>, String> {
         let n = self.ring.len();
-        for (k, &s) in block.iter().enumerate() {
-            self.ring[(self.pos as usize + k) % n] = s;
-        }
-        self.pos += block.len() as u64;
         let mut ev = Vec::new();
-        if self.state == State::Listening {
-            self.vad_pos = self.pos;
-            return Ok(ev);
+        // a little at a time: the ring only has the last seconds
+        for block in audio.chunks(VAD_HOP) {
+            for (k, &s) in block.iter().enumerate() {
+                self.ring[(self.pos as usize + k) % n] = s;
+            }
+            self.pos += block.len() as u64;
+            if self.state == State::Listening {
+                self.vad_pos = self.pos;
+            } else {
+                self.run(&mut ev)?;
+            }
         }
-        self.run(&mut ev)?;
         Ok(ev)
     }
 
@@ -898,7 +902,7 @@ impl<V: Probability, T: Probability> Comando<V, T> {
 
     fn deliver(&mut self, speech_end: u64, decision: u64, reason: Reason) -> Event {
         self.state = State::Listening;
-        let end = self.pos.min(speech_end + ms(self.p.pad_ms)).max(self.piece_start);
+        let end = decision.min(speech_end + ms(self.p.pad_ms)).max(self.piece_start);
         let audio = self.audio(self.piece_start, end);
         Event::Command {
             reason,
@@ -1027,6 +1031,41 @@ mod tests {
             assert!((s(cut.start) - 0.7).abs() < 0.04 && (s(cut.end) - end).abs() < 0.04, "{} {}", s(cut.start), s(cut.end));
             assert_eq!(cut.audio.len() as u64, cut.end - cut.start);
             assert!(cmd.end(Reason::End).is_none()); // only once
+        }
+    }
+
+    #[test]
+    fn blocks_of_any_length_give_the_same_events() {
+        // more than the ring holds, with pieces, a short command and an end in the middle of a block of the VAD
+        let sounds = [(0, 1.0), (1000, 0.3), (0, 0.7), (1000, 40.0), (0, 0.5), (1000, 9.01)];
+        let heard = audio(&sounds);
+        let events = |block: usize, max_s: f32| {
+            let mut cmd = Comando::new(Loud, Turn(1.0), Params { max_s, ..Params::default() });
+            let mut events = cmd.trigger(0).unwrap();
+            for b in heard.chunks(block) {
+                events.extend(cmd.feed(b).unwrap());
+            }
+            events.extend(cmd.end(Reason::End));
+            let mut all = Vec::new();
+            for e in events {
+                all.push(match e {
+                    Event::SpeechStart { at } => (0, at, 0, 0),
+                    Event::Dropped { start, end } => (1, start, end, 0),
+                    Event::Partial { cut: c, .. } | Event::Command { cut: Some(c), .. } => {
+                        assert!(c.audio == heard[c.start as usize..c.end as usize], "blocks of {block}");
+                        (2, c.start, c.end, c.decision)
+                    }
+                    Event::Command { .. } => panic!(),
+                });
+            }
+            all
+        };
+        for max_s in [0.0, 8.0, 45.0] {
+            let of_20_ms = events(320, max_s);
+            assert!(of_20_ms.len() >= 4);
+            for block in [1, 100, 512, 1280, 16_000, heard.len()] {
+                assert_eq!(events(block, max_s), of_20_ms, "blocks of {block}");
+            }
         }
     }
 

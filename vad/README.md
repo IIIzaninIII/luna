@@ -44,7 +44,7 @@ what was said until then). Long speech also sends `{"parcial": true, ...}` for e
 WAV cannot be written, the line has `"wav": null` and `erro`.
 
 It needs `onnxruntime.dll` (1.22 or newer): `--ort`, `ORT_DYLIB_PATH`, the exe folder, or the
-livekit-wakeword venv next to this repository. As a library: `luna_vad::Comando` (feed 20 ms blocks
+livekit-wakeword venv next to this repository. As a library: `luna_vad::Comando` (feed blocks of any length
 with `feed`, start with `trigger`).
 
 ## Results
