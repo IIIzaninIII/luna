@@ -10,13 +10,14 @@ training clips (collect/parquet_real), never on the test sets. Then the same tes
 sherpa gives triggers, not scores, so each keyword threshold is a separate run.
 
 usage (sherpa-onnx interpreter, without -I so multiprocessing finds this file):
-  <livekit python> -X utf8 compare_sherpa.py dump                    training clips to a temp folder (needs pyarrow)
+  <livekit python> -X utf8 compare_sherpa.py dump                    training clips to collect/clips_train (needs pyarrow)
   python -X utf8 compare_sherpa.py tune "HEY LUNA" "A LUNA" ...       spelling choice on training clips
   python -X utf8 compare_sherpa.py run "HEY LUNA" --thresholds 0.1,0.2,0.3 [--workers 14]
 Writes train/sherpa_baseline/sherpa_ei_luna.json (run) or prints a table (tune). See train/sherpa_baseline/RESULTS.md.
 """
 import io
 import json
+import os
 import sys
 import tempfile
 import time
@@ -56,10 +57,14 @@ def keywords_file(spellings, threshold):
 
 def spotter(spellings, threshold):
     import sherpa_onnx
-    return sherpa_onnx.KeywordSpotter(
-        tokens=str(KWS / "tokens.txt"), encoder=str(KWS / f"encoder-{SUF}"),
-        decoder=str(KWS / f"decoder-{SUF}"), joiner=str(KWS / f"joiner-{SUF}"),
-        keywords_file=keywords_file(spellings, threshold), num_threads=1, keywords_threshold=threshold)
+    keywords = keywords_file(spellings, threshold)
+    try:
+        return sherpa_onnx.KeywordSpotter(
+            tokens=str(KWS / "tokens.txt"), encoder=str(KWS / f"encoder-{SUF}"),
+            decoder=str(KWS / f"decoder-{SUF}"), joiner=str(KWS / f"joiner-{SUF}"),
+            keywords_file=keywords, num_threads=1, keywords_threshold=threshold)
+    finally:
+        os.unlink(keywords)  # only read while it opens
 
 
 def triggers(kws, audio, tail_s=1.0):
@@ -93,7 +98,7 @@ def job(args):
     return threshold, kind, path, {"det": d, "s": len(audio) / RATE, "cpu_s": time.perf_counter() - t0}
 
 
-CLIPS = Path(tempfile.gettempdir()) / "luna_train_clips"  # outside the repository: it is the owner's voice
+CLIPS = REPO / "collect" / "clips_train"  # git ignores it: it is the owner's voice
 
 
 def dump():
