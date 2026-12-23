@@ -17,6 +17,8 @@ For every prompt, finds the speech by energy in the window [prompt, prompt + per
 25% of the utterances of each session (fixed draw) and the last quarter of each ambient session are held out
 for testing in clips\test\ (WAV + test.json); they never go into the training Parquet.
 Training rows are repeated `--repeat` times (training augments each copy differently).
+Every run starts over: the Parquet files and test clips of the run before it are deleted first, or what is no longer
+cut would stay in the training.
 """
 import json
 import random
@@ -58,6 +60,8 @@ def find_speech(audio, start, end, pause):
         threshold = max(3 * pause, 0.2 * rms.max(), 6.0)
         above = np.flatnonzero(rms > threshold)
         peak = int(rms.argmax())
+        if rms[peak] <= threshold:  # only the background
+            return None
         groups = np.split(above, np.flatnonzero(np.diff(above) > 15) + 1)  # bridges gaps up to 300 ms ("ei" … "luna")
         above = next(g for g in groups if g[0] <= peak <= g[-1])
     else:
@@ -107,6 +111,10 @@ def main():
                      if it["u"]["label"] == 0 and not it["test"]]
 
     # 2nd pass: write
+    if not items and all(meta["utterances"] for meta, _ in sessions):
+        raise SystemExit(f"nothing to cut in {src}; what was cut before stays as it was")
+    for old in [*(out / "parquet_real" / "data").glob("train-*.parquet"), *(out / "clips" / "test").glob("*.wav")]:
+        old.unlink()
     train = ShardWriter(out / "parquet_real", "train", RATE)
     test_dir = out / "clips" / "test"
     test_dir.mkdir(parents=True, exist_ok=True)
