@@ -267,11 +267,13 @@ pub struct Gate {
     pub interval: u64,
     pub strict: bool,
     last: Option<u64>,
+    /// Where the score was high too soon after the last trigger.
+    muted: Vec<u64>,
 }
 
 impl Gate {
     pub fn new(threshold: f32, interval: u64, strict: bool) -> Self {
-        Gate { threshold, interval, strict, last: None }
+        Gate { threshold, interval, strict, last: None, muted: Vec::new() }
     }
 
     pub fn check(&mut self, score: f32, pos: u64) -> bool {
@@ -285,8 +287,19 @@ impl Gate {
         };
         if free {
             self.last = Some(pos);
+        } else {
+            self.muted.push(pos);
         }
         free
+    }
+
+    /// Whether the wake word had just been said before the one that triggers at `pos`, too soon after the trigger at
+    /// `last` for one of its own. The score stays high for up to 0.6 s after a wake word, and this one can start 0.5 s
+    /// before `pos`. Call it once per trigger: it forgets what came before.
+    fn repeated(&mut self, last: Option<u64>, pos: u64) -> bool {
+        const MS: u64 = RATE as u64 / 1000;
+        let last = last.unwrap_or(0);
+        std::mem::take(&mut self.muted).iter().any(|&m| m > last + 600 * MS && m + 500 * MS < pos && m + 1900 * MS > pos)
     }
 }
 
@@ -294,6 +307,8 @@ pub struct Detection {
     /// Position (samples at 16 kHz since the start) of the end of the block that triggered.
     pub pos: u64,
     pub score: f32,
+    /// "ei luna" said again and again: this one is not a part of a sentence.
+    pub repeated: bool,
 }
 
 /// Detector + gate, fed with int16 at 16 kHz.
@@ -316,8 +331,11 @@ impl Trigger {
         self.float.clear();
         self.float.extend(block.iter().map(|&s| s as f32 / 32768.0));
         let score = self.detector.feed(&self.float)?;
-        let fired = self.gate.check(score, self.pos);
-        Ok((score, fired.then_some(Detection { pos: self.pos, score })))
+        let last = self.gate.last;
+        if !self.gate.check(score, self.pos) {
+            return Ok((score, None));
+        }
+        Ok((score, Some(Detection { pos: self.pos, score, repeated: self.gate.repeated(last, self.pos) })))
     }
 
     /// The microphone was opened again, or the computer woke up. Both take 2 s or more, which the audio does not
@@ -325,6 +343,7 @@ impl Trigger {
     pub fn reset(&mut self) {
         self.detector.reset();
         self.gate.last = None;
+        self.gate.muted.clear();
     }
 }
 
@@ -350,5 +369,20 @@ mod tests {
         assert_eq!([(); 6].map(|_| fires(&mut t)), [true, false, false, false, true, false]);
         t.reset();
         assert_eq!([(); 5].map(|_| fires(&mut t)), [true, false, false, false, true]);
+    }
+
+    #[test]
+    fn a_wake_word_said_again_and_again_is_known() {
+        // tenths of a second with a high score
+        let last = |high: &[std::ops::Range<u32>]| {
+            let mut t = Trigger::new(Box::new(Last), Gate::new(0.45, 2 * RATE as u64, false));
+            let block = |i| [if high.iter().any(|r| r.contains(&i)) { i16::MAX } else { 0 }; RATE / 10];
+            let found: Vec<_> = (0..60).filter_map(|i| t.process(&block(i)).unwrap().1).collect();
+            (found.len(), found.last().unwrap().repeated)
+        };
+        assert_eq!(last(&[10..15, 20..25, 30..35]), (2, true));
+        assert_eq!(last(&[10..15, 30..35]), (2, false)); // only the end of the first one before it
+        assert_eq!(last(&[10..15, 26..32]), (2, false)); // the start of this one was too soon
+        assert_eq!(last(&[10..15, 20..25, 50..55]), (2, false)); // long before it
     }
 }

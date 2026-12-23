@@ -406,6 +406,7 @@ impl CommandOut {
             Event::Dropped { start, end } => {
                 format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
             }
+            Event::Joined { at } => format!("{{\"gatilho_no_comando\": true, \"t\": {:?}}}", s(at)),
             Event::Command { reason, trigger, cut: None } => {
                 format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
             }

@@ -516,6 +516,11 @@ fn detection(d: &detector::Detection) -> String {
     format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2))
 }
 
+/// What a detection does to the command in progress, if there is one.
+fn detected(cmd: &mut turno::Comando, d: &detector::Detection) -> Result<Vec<turno::Event>, String> {
+    if d.repeated { cmd.trigger(d.pos) } else { cmd.trigger_or_join(d.pos) }
+}
+
 /// Turns --comando events into JSON lines and writes the command WAVs.
 struct CommandOut {
     folder: Option<wav::Folder>,
@@ -568,6 +573,7 @@ impl CommandOut {
             turno::Event::Dropped { start, end } => {
                 format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
             }
+            turno::Event::Joined { at } => format!("{{\"gatilho_no_comando\": true, \"t\": {:?}}}", s(at)),
             turno::Event::Command { reason, trigger, cut: None } => {
                 format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
             }
@@ -777,7 +783,7 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         // the protocol's order: the events of this block, the detection, then what it started
         let evs = cmd.feed(block)?;
         let started = match &det {
-            Some(d) => cmd.trigger(d.pos)?,
+            Some(d) => detected(&mut cmd, d)?,
             None => Vec::new(),
         };
         spent_cmd += t1.elapsed();
@@ -865,7 +871,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
             send(&detection(&d))?;
             if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                 let t1 = Instant::now();
-                let evs = c.trigger(d.pos)?;
+                let evs = detected(c, &d)?;
                 spent_cmd += t1.elapsed();
                 for ev in evs {
                     w.emit(ev)?;
@@ -1043,7 +1049,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                     if let Some(d) = det {
                         if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                             send(&detection(&d))?; // here stdout is for JSON lines
-                            for ev in c.trigger(d.pos)? {
+                            for ev in detected(c, &d)? {
                                 w.emit(ev)?;
                             }
                         } else {

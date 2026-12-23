@@ -447,6 +447,10 @@ const SHORT_RUN_ON: u64 = ms(200);
 const VOICE_WINDOW: u64 = ms(3000);
 /// What is kept after the last block with that voice, when the background ends the command.
 const FAR_TAIL: u64 = ms(2000);
+/// "ei luna" is part of a sentence, and not a new start, when the same voice was already speaking this long before the
+/// trigger (the wake word alone takes up to 1.2 s), with no pause of `SENTENCE_GAP`. See `Comando::in_a_sentence`.
+const SENTENCE: u64 = ms(1400);
+const SENTENCE_GAP: u64 = ms(350);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reason {
@@ -506,6 +510,8 @@ pub enum Event {
     SpeechStart { at: u64 },
     /// A command shorter than `min_command_ms`: kept aside, still waiting (see `Pending`).
     Dropped { start: u64, end: u64 },
+    /// "ei luna" in the middle of a sentence: it is part of the command in progress, which goes on.
+    Joined { at: u64 },
     /// `cut` is None for sem_fala / novo_gatilho, and when the audio ends before any speech. With pieces, `cut` is
     /// the last piece.
     Command { reason: Reason, trigger: u64, cut: Option<Cut> },
@@ -630,7 +636,8 @@ impl<V: Probability, T: Probability> Comando<V, T> {
     }
 
     /// "ei luna" detected in the block that ends at `pos`. A trigger in the middle of another one
-    /// starts over: the "command" in progress was the wake word said again.
+    /// starts over: the "command" in progress was the wake word said again, or the user wants another one.
+    /// See also `trigger_or_join`.
     pub fn trigger(&mut self, pos: u64) -> Result<Vec<Event>, String> {
         let mut ev = Vec::new();
         if self.state != State::Listening {
@@ -650,6 +657,40 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         self.pending = None;
         self.run(&mut ev)?;
         Ok(ev)
+    }
+
+    /// `trigger`, but in the middle of a sentence "ei luna" is only a part of the command, which goes on. Not for the wake
+    /// word said again and again, which sounds like a sentence too.
+    pub fn trigger_or_join(&mut self, pos: u64) -> Result<Vec<Event>, String> {
+        if self.state == State::Recording && self.in_a_sentence(pos) {
+            return Ok(vec![Event::Joined { at: pos }]);
+        }
+        self.trigger(pos)
+    }
+
+    /// Whether the "ei luna" that ends at `pos` came with no pause after other words of the command. The wake word itself
+    /// says how loud the user is: a TV may never pause, but little of it is as loud.
+    fn in_a_sentence(&self, pos: u64) -> bool {
+        const BLOCK: u64 = ms(20);
+        const WORD: u64 = ms(900); // the wake word is here
+        let before = SENTENCE + ms(500);
+        if pos < self.trigger + before {
+            return false;
+        }
+        // from the last block to the first
+        let levels: Vec<f32> = self.audio(pos - before, pos).chunks_exact(BLOCK as usize).rev().map(rms).collect();
+        let (word, words) = levels.split_at((WORD / BLOCK) as usize);
+        let loudest = word.iter().copied().fold(0.0, f32::max);
+        let own = words.iter().filter(|&&l| l >= loudest * 0.316).count(); // -10 dB
+        let mut last = None;
+        for i in (0..levels.len()).filter(|&i| levels[i] >= loudest * 0.1) { // -20 dB
+            if last.is_some_and(|l| (i - l - 1) as u64 * BLOCK >= SENTENCE_GAP) {
+                break;
+            }
+            last = Some(i);
+        }
+        let speaking = last.map_or(0, |i| (i as u64 + 1) * BLOCK);
+        loudest > 0.0 && speaking >= SENTENCE && own as u64 * BLOCK >= ms(300)
     }
 
     /// The next audio, in blocks of any length: the events are the same.
@@ -1018,7 +1059,7 @@ mod tests {
 
     /// The same after another command.
     fn hear_next<V: Probability, T: Probability>(cmd: &mut Comando<V, T>, sounds: &[(i16, f32)]) -> Vec<Event> {
-        let mut events = cmd.trigger(cmd.pos).unwrap();
+        let mut events = cmd.trigger_or_join(cmd.pos).unwrap();
         for block in audio(sounds).chunks(320) {
             events.extend(cmd.feed(block).unwrap());
         }
@@ -1091,7 +1132,7 @@ mod tests {
                         assert!(c.audio == heard[c.start as usize..c.end as usize], "blocks of {block}");
                         (2, c.start, c.end, c.decision)
                     }
-                    Event::Command { .. } => panic!(),
+                    Event::Command { .. } | Event::Joined { .. } => panic!(),
                 });
             }
             all
@@ -1159,8 +1200,14 @@ mod tests {
     #[test]
     fn a_new_trigger_starts_over() {
         // in the middle of a command, and with a short one waiting
-        for sounds in [vec![(0, 1.0), (1000, 2.0)], vec![(0, 1.0), (1000, 0.3), (0, 1.0)]] {
-            let (mut cmd, _) = hear(1.0, Params::default(), &sounds);
+        // and with a TV that does not stop
+        for (turn, sounds) in [
+            (0.0, vec![(0, 1.0), (1000, 2.0), (0, 0.4), (1000, 0.8)]),
+            (1.0, vec![(0, 1.0), (1000, 0.3), (0, 1.0)]),
+            (0.0, vec![(0, 1.0), (1000, 1.0), (300, 2.0), (1000, 0.8)]),
+        ] {
+            let (mut cmd, _) = hear(turn, Params::default(), &sounds);
+            cmd.turn.0 = 1.0;
             let from = cmd.pos;
             let events = hear_next(&mut cmd, &[(0, 1.0), (1000, 1.0), (0, 1.0)]);
             let [dropped, Event::SpeechStart { .. }, Event::Command { reason: Reason::Turn, trigger, cut: Some(c) }] = &events[..]
@@ -1171,6 +1218,24 @@ mod tests {
             // that one ended: nothing is dropped now
             assert!(matches!(hear_next(&mut cmd, &[(0, 5.0)])[..], [Event::Command { reason: Reason::NoSpeech, .. }]));
         }
+    }
+
+    #[test]
+    fn a_trigger_in_the_middle_of_a_sentence_does_not_start_over() {
+        // "ei luna" right after other words, or after less than a pause
+        for sounds in [vec![(0, 1.0), (1000, 2.0)], vec![(0, 1.0), (1000, 1.5), (0, 0.3), (1000, 0.8)]] {
+            let (mut cmd, _) = hear(0.0, Params::default(), &sounds);
+            cmd.turn.0 = 1.0;
+            let from = cmd.pos;
+            let joined = cmd.trigger_or_join(from).unwrap();
+            assert!(matches!(joined[..], [Event::Joined { at }] if at == from), "{sounds:?}");
+            let events = cmd.feed(&audio(&[(1000, 1.0), (0, 1.0)])).unwrap();
+            let [Event::Command { reason: Reason::Turn, trigger: 0, cut: Some(c) }] = &events[..] else { panic!("{sounds:?}") };
+            same(&[(s(c.start), s(c.end - from))], &[(0.7, 1.1)]);
+        }
+        // the wake word said again and again is not a sentence
+        let (mut cmd, _) = hear(0.0, Params::default(), &[(0, 1.0), (1000, 2.0)]);
+        assert!(matches!(cmd.trigger(cmd.pos).unwrap()[..], [Event::Command { reason: Reason::NewTrigger, .. }]));
     }
 
     #[test]
@@ -1374,7 +1439,7 @@ mod tests {
         let Some(Event::Command { reason: Reason::Background, cut: Some(c), .. }) = events.last() else { panic!() };
         same(&[(s(c.start), s(c.end)), (0.0, s(c.decision))], &[(0.0, 2.42), (0.0, 5.34)]);
         // a new trigger starts over: the shout before it says nothing about the voice after it
-        let (mut cmd, _) = hear(0.0, Params::default(), &[(20_000, 2.0)]);
+        let (mut cmd, _) = hear(0.0, Params::default(), &[(20_000, 2.0), (0, 0.4), (1000, 0.8)]);
         let events = hear_next(&mut cmd, &[(0, 0.5), (1000, 10.0), (0, 4.0)]);
         assert!(matches!(events.last(), Some(Event::Command { reason: Reason::Silence, cut: Some(_), .. })));
     }

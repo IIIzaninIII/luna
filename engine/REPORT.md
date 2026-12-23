@@ -461,7 +461,15 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
     300 ms there changes its answers.
   - `--min-speech-ms` (100) sets the speech that opens a command. Raising it to 150–200 ms changed nothing.
 - **New trigger.** A detection in the middle of a command starts over (`novo_gatilho`): the "command" was
-  the wake word said again.
+  the wake word said again, or the user wants another one. But an "ei luna" said in the middle of a sentence, with no
+  pause before it, is only a part of the command, which goes on whole (`{"gatilho_no_comando": true, "t"}`). It is so
+  when the user was already speaking 1.4 s before the trigger, with no gap of 350 ms, and at least 300 ms of the words
+  before the wake word are as loud as it (within 10 dB), because a TV may never pause. Measured on 2026-12-23 with "ei
+  luna" put inside 24 recorded commands: with gaps of 0 to 200 ms, 63 of the 70 detected in time went on whole; with 400 ms
+  to 1 s, all 69 started over. With a TV on, it may join after a pause too. A sentence with little before the "ei luna"
+  (under about 0.7 s) starts over. So does "ei luna" said again and again: the detector heard it in the 2 s in which it does
+  not fire again. In 117 recordings of 3 to 5 in a row this told all the 55 that sounded like a sentence, and none of
+  82 real sentences.
 - **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
   (`fim`). The same goes for a microphone that drops or a computer that sleeps (`microfone`), because the audio has a
   gap there. Before any speech, the line has no WAV, like `sem_fala`.
