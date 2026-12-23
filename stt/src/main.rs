@@ -4,7 +4,7 @@
 //!   luna_stt --events              reads the JSON lines of luna_vad / luna_engine --comando on stdin and writes
 //!                                  them again, with the text in each one that has a "wav"
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -22,6 +22,7 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
                     (probably noise, or cut in a loop) and \"nomes\" (what the list of names changed). The last piece
                     of a long speech brings all of them together in \"texto_completo\": there, \"duvidoso\" means
                     that no piece was clear, and \"partes_com_erro\" how many are missing or were cut in a loop
+                    In a pipe or a file, accents come as \\u00e9, the same text to any reader of JSON
   --model DIR       folder of the model, or its name in models/ (default cohere-2b-int8; cohere-nano-int8
                     is three times faster, with twice the errors)
   --names FILE      names the text may have, one per line, in UTF-8 (default nomes.txt next to the exe or in
@@ -186,7 +187,7 @@ fn files(
                 failed += 1;
             }
         }
-        send(&Value::Object(line).to_string())?;
+        send(&written(line))?;
     }
     Ok(failed)
 }
@@ -201,9 +202,10 @@ fn events(
         let line = line.map_err(|e| format!("stdin: {e}"))?;
         // a byte that is not UTF-8 only spoils its own line
         let line = String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(&line));
+        let line = line.trim_start_matches('\u{feff}'); // PowerShell may start the pipe with a BOM
         // what is not an event (a log line) goes through as it came
-        let Ok(Value::Object(mut event)) = serde_json::from_str::<Value>(&line) else {
-            send(&line)?;
+        let Ok(Value::Object(mut event)) = serde_json::from_str::<Value>(line) else {
+            send(line)?;
             continue;
         };
         let part = event.get("parte").and_then(Value::as_u64);
@@ -238,9 +240,29 @@ fn events(
         if last {
             pieces = Pieces::default();
         }
-        send(&Value::Object(event).to_string())?;
+        send(&written(event))?;
     }
     Ok(())
+}
+
+/// The line as text. Windows PowerShell 5.1 reads a pipe in another encoding than UTF-8 and spoils the accents, so only a
+/// console gets them as they are.
+fn written(line: Map<String, Value>) -> String {
+    let line = Value::Object(line).to_string();
+    if std::io::stdout().is_terminal() { line } else { ascii(&line) }
+}
+
+/// The same JSON with `\u00e9` for "é": outside its strings JSON is ASCII already.
+fn ascii(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            out.extend(c.encode_utf16(&mut [0; 2]).iter().map(|unit| format!("\\u{unit:04x}")));
+        }
+    }
+    out
 }
 
 fn send(line: &str) -> Result<(), String> {
@@ -321,7 +343,7 @@ mod tests {
 
     #[test]
     fn a_byte_that_is_not_utf8_does_not_end_the_program() {
-        let out = heard_bytes(&[b"{\"wav\": \"\xe1\"}\r", b"\xff", b"{\"wav\": \"next\"}"]);
+        let out = heard_bytes(&[b"{\"wav\": \"\xe1\"}\r", b"\xff", b"\xef\xbb\xbf{\"wav\": \"next\"}"]);
         assert_eq!((&out[0]["texto"], &out[1], &out[2]["texto"]), (&json!("\u{fffd}"), &json!("\u{fffd}"), &json!("next")));
     }
 
@@ -334,6 +356,14 @@ mod tests {
         };
         assert_eq!(files(&["gone".into(), "once".into()], fake, send), Ok(1));
         assert_eq!((&out[0], &out[1]["texto"]), (&json!({"wav": "gone", "erro": "gone"}), &json!("once")));
+    }
+
+    #[test]
+    fn accents_survive_any_encoding_of_the_pipe() {
+        let line = json!({"wav": "C:\\vídeos\\a.wav", "texto": "são 3 €, \u{1f600}\n"});
+        let out = ascii(&line.to_string());
+        assert!(out.is_ascii() && out.contains(r"v\u00eddeos\\a.wav") && out.contains(r"\ud83d\ude00"), "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), line);
     }
 
     #[test]
