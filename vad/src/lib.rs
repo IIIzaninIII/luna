@@ -689,7 +689,8 @@ impl<V: Probability, T: Probability> Comando<V, T> {
                 self.speech_run = 0;
             }
             let waited = (cur - self.wait_from) as f64 >= p.wait_s as f64 * RATE as f64;
-            if self.speech_run == 0 || waited {
+            // a word that has just started may be the command: it counts before giving up
+            if self.speech_run == 0 {
                 if let Some(pd) = &self.pending {
                     if cur - pd.speech_end >= ms(p.long_silence_ms) || waited {
                         // nothing came after the short piece: it was the command
@@ -699,10 +700,10 @@ impl<V: Probability, T: Probability> Comando<V, T> {
                         return Ok(Some(self.deliver(speech_end, cur, reason)));
                     }
                 }
-            }
-            if waited {
-                self.state = State::Listening;
-                return Ok(Some(Event::Command { reason: Reason::NoSpeech, trigger: self.trigger, cut: None }));
+                if waited {
+                    self.state = State::Listening;
+                    return Ok(Some(Event::Command { reason: Reason::NoSpeech, trigger: self.trigger, cut: None }));
+                }
             }
             return Ok(None);
         }
@@ -974,6 +975,16 @@ mod tests {
             assert_eq!(cut.audio.len() as u64, cut.end - cut.start);
             assert!(cmd.end(Reason::End).is_none()); // only once
         }
+    }
+
+    #[test]
+    fn a_command_that_starts_as_the_wait_ends_is_heard() {
+        let (_, events) = hear(0.0, Params::default(), &[(0, 3.95), (1000, 1.0), (0, 3.0)]);
+        let Some(Event::Command { cut: Some(c), .. }) = events.last() else { panic!() };
+        same(&[(s(c.start), s(c.end))], &[(3.65, 5.05)]);
+        // a click there is not one
+        let (_, events) = hear(0.0, Params::default(), &[(0, 3.95), (1000, 0.03), (0, 0.2)]);
+        assert!(matches!(events[..], [Event::Command { reason: Reason::NoSpeech, cut: None, .. }]));
     }
 
     #[test]
