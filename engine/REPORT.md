@@ -42,6 +42,8 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
   folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
   the program, and so does a `--record` file that is already there: it is never replaced.
 
+- **One assistant at a time.** A second `--mic --comando` (or `--texto`) ends with an error, because both would hear and
+  do every command. `--mic` without them, as in mining, may run next to it, and so may `--protocol` and `--wav`.
 - **Audio that does not get to the engine (`--mic`).** The capture holds 5 s of audio while the engine cannot take it: a
   processor with no time for it, or text selected in the old console window, which stops the program. What comes after
   that is dropped, and stderr says how much.

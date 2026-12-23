@@ -14,6 +14,7 @@ luna_vad = { path = "../vad" }
 luna_stt = { path = "../stt" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_System_Threading",
     "Win32_System_SystemInformation",
 ] }

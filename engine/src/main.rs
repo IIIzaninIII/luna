@@ -106,7 +106,7 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
                     wakes the standard model when it goes above --suspect (default 0.1)
   --comando         after each detection, Silero VAD + Smart Turn v3.2 cut the spoken command out:
                     JSON lines {\"fala_inicio\"...} and {\"comando\": true, \"motivo\": ..., \"wav\": ...}
-                    (--protocol, --mic, --wav)
+                    (--protocol, --mic, --wav); with --mic, only one at a time
     --out DIR       folder for the command WAVs (default: comandos); --no-wav writes none
     --keep N        keeps the N newest commands in --out (default 50), up to 500 MB; other WAVs there are not touched
     --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
@@ -856,6 +856,10 @@ fn lose(cmd: &mut Option<turno::Comando>, out: &mut Option<CommandOut>) -> Resul
 }
 
 fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
+    // without --comando it only shows or collects detections (--mine), and may run next to the assistant
+    if o.comando && !process::take_name("luna_engine_mic_comando") {
+        return Err("luna_engine --mic --comando (or --texto) is already running, and both would do every command".into());
+    }
     if o.eco {
         if let Err(e) = process::economize() {
             eprintln!("warning: {e}");

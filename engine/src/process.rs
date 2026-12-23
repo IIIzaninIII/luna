@@ -65,6 +65,21 @@ pub fn thread_without_eco() {
     }
 }
 
+/// Whether no other process of this user has taken this name, in any session: a task that runs without the user logged
+/// on is in another one. It is free again when the process ends, however it ends.
+pub fn take_name(name: &str) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let user = std::env::var("USERNAME").unwrap_or_default().to_lowercase();
+    let name: Vec<u16> = format!("Global\\{name}_{user}").encode_utf16().chain([0]).collect();
+    unsafe {
+        // never closed: Windows does it at the end
+        CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        // denied: it is there, and belongs to one that runs as administrator
+        !matches!(GetLastError(), ERROR_ALREADY_EXISTS | ERROR_ACCESS_DENIED)
+    }
+}
+
 /// Time since Windows started, with the time it slept. Setting the clock does not change it.
 pub fn uptime_ms() -> u64 {
     unsafe { GetTickCount64() }
