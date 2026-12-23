@@ -1,7 +1,7 @@
 //! A "polite" process for running 24/7: EcoQoS, at normal priority.
 //! It does not call timeBeginPeriod (and also asks Windows to ignore timer resolution requests).
 
-use windows_sys::Win32::System::SystemInformation::{GetLocalTime};
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
@@ -63,6 +63,11 @@ pub fn thread_without_eco() {
             std::mem::size_of::<THREAD_POWER_THROTTLING_STATE>() as u32,
         );
     }
+}
+
+/// Time since Windows started, with the time it slept. Setting the clock does not change it.
+pub fn uptime_ms() -> u64 {
+    unsafe { GetTickCount64() }
 }
 
 /// Local time "YYYY-MM-DD HH:MM:SS".

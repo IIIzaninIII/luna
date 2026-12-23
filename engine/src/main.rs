@@ -835,6 +835,16 @@ fn record(recorder: &mut Option<wav::Recorder>, block: &[i16]) {
     }
 }
 
+/// The audio has a gap here: the command in progress, if there is one, ends with what was already said.
+fn lose(cmd: &mut Option<turno::Comando>, out: &mut Option<CommandOut>) -> Result<(), String> {
+    if let (Some(c), Some(w)) = (cmd, out) {
+        if let Some(ev) = c.end(turno::Reason::Lost) {
+            w.emit(ev)?;
+        }
+    }
+    Ok(())
+}
+
 fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
     if o.eco {
         if let Err(e) = process::economize() {
@@ -938,6 +948,13 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                         last_dropped = Some(Instant::now());
                     }
                 }
+                Ok(capture::Message::Stopped(ms)) => {
+                    let s = ms as f64 / 1000.0;
+                    eprintln!("{} no audio for {s:.0} s (the computer was asleep?); listening again", process::now());
+                    lose(&mut cmd, &mut cmd_out)?;
+                    res = (cap.rate as usize != RATE).then(|| resample::Resampler::new(cap.rate));
+                    trigger.reset();
+                }
                 Ok(capture::Message::Glitch) => {
                     glitches += 1;
                     if last_warning.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(60)) {
@@ -956,12 +973,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
-        // the audio has a gap here: the command in progress ends with what was already said
-        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
-            if let Some(ev) = c.end(turno::Reason::Lost) {
-                w.emit(ev)?;
-            }
-        }
+        lose(&mut cmd, &mut cmd_out)?;
         drop(cap);
         std::thread::sleep(Duration::from_secs(2));
     }

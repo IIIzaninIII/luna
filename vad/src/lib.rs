@@ -412,7 +412,7 @@ pub enum Reason {
     Background,
     /// The audio ended in the middle of the command (see [`Comando::end`]).
     End,
-    /// The microphone dropped in the middle of the command.
+    /// The microphone dropped in the middle of the command, or the computer slept.
     Lost,
 }
 

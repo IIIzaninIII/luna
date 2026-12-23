@@ -14,11 +14,16 @@ pub enum Message {
     Audio(Vec<f32>),
     /// So many samples were dropped here: the main thread was busy, and the channel was full.
     Dropped(usize),
+    /// The capture stopped here for so many ms, as when the computer sleeps, and went on by itself.
+    Stopped(u64),
     /// Discontinuity in the WASAPI buffer (audio glitch): not fatal.
     Glitch,
     /// An error that requires reopening the microphone (disconnected, switched...).
     Error(String),
 }
+
+/// The callback comes every 10 ms. After this long without it, the audio before and after are two different moments.
+const STOPPED_MS: u64 = 2000;
 
 /// Takes the audio from the callback to the main thread, in blocks of 80 ms.
 struct Feeder {
@@ -28,18 +33,28 @@ struct Feeder {
     block: Vec<f32>,
     /// Samples dropped since the last block that got through.
     dropped: usize,
+    /// When the callback last came, by a clock that also counts the time asleep; and a stop still to be told.
+    last_ms: Option<u64>,
+    stopped_ms: u64,
 }
 
 impl Feeder {
     fn new(tx: SyncSender<Message>, channels: u16, rate: u32) -> Self {
         let target = (rate as usize * 80 / 1000).max(1);
-        Feeder { tx, channels: channels as usize, target, block: Vec::with_capacity(target), dropped: 0 }
+        let block = Vec::with_capacity(target);
+        Feeder { tx, channels: channels as usize, target, block, dropped: 0, last_ms: None, stopped_ms: 0 }
     }
 
-    fn feed<T: SizedSample>(&mut self, data: &[T])
+    fn feed<T: SizedSample>(&mut self, data: &[T], now_ms: u64)
     where
         f32: FromSample<T>,
     {
+        let away = now_ms.saturating_sub(self.last_ms.unwrap_or(now_ms));
+        self.last_ms = Some(now_ms);
+        if away >= STOPPED_MS {
+            self.block.clear(); // less than 80 ms from before the stop
+            self.stopped_ms += away;
+        }
         for frame in data.chunks_exact(self.channels) {
             let sum: f32 = frame.iter().map(|&x| x.to_sample::<f32>()).sum();
             self.block.push(sum / self.channels as f32);
@@ -54,8 +69,11 @@ impl Feeder {
         if self.dropped > 0 && self.tx.try_send(Message::Dropped(self.dropped)).is_ok() {
             self.dropped = 0;
         }
+        if self.stopped_ms > 0 && self.tx.try_send(Message::Stopped(self.stopped_ms)).is_ok() {
+            self.stopped_ms = 0;
+        }
         let n = block.len();
-        if self.dropped > 0 || self.tx.try_send(Message::Audio(block)).is_err() {
+        if self.dropped > 0 || self.stopped_ms > 0 || self.tx.try_send(Message::Audio(block)).is_err() {
             self.dropped += n;
         }
     }
@@ -163,7 +181,7 @@ where
                     first = false;
                     crate::process::thread_without_eco();
                 }
-                feeder.feed(data);
+                feeder.feed(data, crate::process::uptime_ms());
             },
             move |e: cpal::Error| {
                 let m = if e.kind() == ErrorKind::Xrun { Message::Glitch } else { Message::Error(e.to_string()) };
@@ -178,11 +196,12 @@ where
 mod tests {
     use super::*;
 
-    /// What is in the channel: the value of each block, or minus the samples that were dropped.
+    /// What is in the channel: the value of each block, or minus the samples dropped or the ms stopped.
     fn received(rx: &Receiver<Message>) -> Vec<f32> {
         let value = |m| match m {
             Message::Audio(x) => x[0],
             Message::Dropped(n) => -(n as f32),
+            Message::Stopped(ms) => -(ms as f32),
             _ => panic!(),
         };
         rx.try_iter().map(value).collect()
@@ -194,7 +213,7 @@ mod tests {
         let mut feeder = Feeder::new(tx, 2, 100); // blocks of 8 samples, of 2 channels each
         let mut say = |blocks: std::ops::Range<u8>| {
             for k in blocks {
-                feeder.feed(&[[f32::from(k) + 0.5, f32::from(k) - 0.5]; 8].concat());
+                feeder.feed(&[[f32::from(k) + 0.5, f32::from(k) - 0.5]; 8].concat(), 0);
             }
         };
         say(1..4);
@@ -210,5 +229,24 @@ mod tests {
         assert_eq!(received(&rx), [13.0, 14.0, -8.0]);
         say(17..18);
         assert_eq!(received(&rx), [-8.0, 17.0]);
+    }
+
+    #[test]
+    fn a_stop_of_the_capture_is_told_before_the_audio_after_it() {
+        let (tx, rx) = sync_channel(4);
+        let mut feeder = Feeder::new(tx, 1, 100);
+        feeder.feed(&[1.0f32; 12], 5000); // the first one is never a stop
+        feeder.feed(&[2.0f32; 4], 6900); // late, but no audio is known to be missing
+        assert_eq!(received(&rx), [1.0, 1.0]);
+        feeder.feed(&[3.0f32; 4], 6910);
+        feeder.feed(&[4.0f32; 8], 60_000); // what was left from before is not mixed with it
+        feeder.feed(&[5.0f32; 8], 60_010);
+        assert_eq!(received(&rx), [-53_090.0, 4.0, 5.0]);
+        // with no room, it waits
+        feeder.feed(&[6.0f32; 40], 60_020);
+        feeder.feed(&[7.0f32; 8], 63_020);
+        assert_eq!(received(&rx), [6.0; 4]);
+        feeder.feed(&[8.0f32; 8], 63_030);
+        assert_eq!(received(&rx), [-16.0, -3000.0, 8.0]);
     }
 }
