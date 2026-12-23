@@ -17,9 +17,12 @@ For every prompt, finds the speech by energy in the window [prompt, prompt + per
 25% of the utterances of each session (fixed draw) and the last quarter of each ambient session are held out
 for testing in clips\test\ (WAV + test.json); they never go into the training Parquet.
 Training rows are repeated `--repeat` times (training augments each copy differently).
+Every run starts over: once everything is cut, the new Parquet files and test clips take the place of those of the run
+before, or what is no longer cut would stay in the training. A run that fails, or cuts nothing, leaves them as they were.
 """
 import json
 import random
+import shutil
 import sys
 import wave
 from pathlib import Path
@@ -58,6 +61,8 @@ def find_speech(audio, start, end, pause):
         threshold = max(3 * pause, 0.2 * rms.max(), 6.0)
         above = np.flatnonzero(rms > threshold)
         peak = int(rms.argmax())
+        if rms[peak] <= threshold:  # only the background
+            return None
         groups = np.split(above, np.flatnonzero(np.diff(above) > 15) + 1)  # bridges gaps up to 300 ms ("ei" … "luna")
         above = next(g for g in groups if g[0] <= peak <= g[-1])
     else:
@@ -107,9 +112,11 @@ def main():
                      if it["u"]["label"] == 0 and not it["test"]]
 
     # 2nd pass: write
-    train = ShardWriter(out / "parquet_real", "train", RATE)
-    test_dir = out / "clips" / "test"
-    test_dir.mkdir(parents=True, exist_ok=True)
+    new = out / "clips_new"  # out of the way until it is whole
+    shutil.rmtree(new, ignore_errors=True)
+    train = ShardWriter(new / "parquet", "train", RATE)
+    test_dir = new / "test"
+    test_dir.mkdir(parents=True)
     test, counts = [], {}
 
     def count(cat):
@@ -174,7 +181,18 @@ def main():
             count("speech")
 
     train.flush()
+    if not counts and not test:
+        shutil.rmtree(new)
+        raise SystemExit(f"nothing to cut in {src}; what was cut before stays as it was")
     (test_dir / "test.json").write_text(json.dumps(test, ensure_ascii=False, indent=1), encoding="utf-8")
+    for made, place, kind in ((new / "parquet" / "data", out / "parquet_real" / "data", "train-*.parquet"),
+                              (test_dir, out / "clips" / "test", "*.wav")):
+        place.mkdir(parents=True, exist_ok=True)
+        for old in place.glob(kind):
+            old.unlink()
+        for f in made.glob("*"):
+            f.replace(place / f.name)
+    shutil.rmtree(new)
     n_test = {}
     for t in test:
         k = t["category"] + (" (run-on)" if t.get("run_on") else "")

@@ -39,6 +39,11 @@ def _number(match: re.Match) -> str:
     return f" {num2words(value, lang='pt_BR')} "
 
 
+def _ordinal(match: re.Match) -> str:
+    words = num2words(int(match["n"] or match["m"]), lang="pt_BR", to="ordinal")
+    return f" {re.sub(r'o\b', 'a', words) if match['n'] else words} "
+
+
 def _hour(match: re.Match) -> str:
     hour, minute = int(match["h"]), int(match["m"] or 0)
     spoken = {1: "uma", 2: "duas", 21: "vinte e uma", 22: "vinte e duas"}
@@ -47,13 +52,16 @@ def _hour(match: re.Match) -> str:
 
 
 def normalize(text: str) -> str:
+    # "1º" is an ordinal, but "23º" is how a temperature is written too: only from 1º to 9º, and any ª
+    text = re.sub(r"\b(?:(?P<n>\d+)ª|(?P<m>[1-9])º(?!\s?[cC]\b))", _ordinal, text)
     text = unicodedata.normalize("NFKC", text.replace("º", "°")).lower()
     text = re.sub(r"<[^>]*>|\[[^\]]*\]", " ", text)
+    text = re.sub(r"\bum-hum\b", " ", text)  # a sound, but its hyphen goes away below
     text = re.sub(r"(?<=\d)\s*[x×*]\s*(?=\d)", " vezes ", text)
-    text = re.sub(r"\b(?P<h>[01]?\d|2[0-4])\s?(?:h|:)\s?(?P<m>[0-5]\d)?(?:min)?\b", _hour, text)
+    text = re.sub(r"\b(?P<h>[01]?\d|2[0-4])\s?(?:h|:)\s?(?P<m>[0-5]\d)?(?:min|h)?\b", _hour, text)
     text = re.sub(r"%", " por cento ", text)
     text = re.sub(r"°\s?c?\b|°", " graus ", text)
-    text = re.sub(r"\d+(?:\.\d{3})+|\d+(?:,\d+)?", _number, text)
+    text = re.sub(r"\d+(?:\.\d{3})+(?!\d)|\d+(?:[.,]\d+)?", _number, text)
     text = re.sub(r"[^\w\s]|_", " ", text)
     text = " ".join(text.split())
     for pattern, word in SAME:

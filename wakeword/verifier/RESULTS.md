@@ -74,5 +74,5 @@ Text does not help:
   - more examples with loud TV in training (r2);
   - measure the real false-alarm rate with the TV on for hours (phase C, mining).
 
-Usage: `..\..\sherpa-onnx\.venv\Scripts\python.exe -X utf8 verify.py enroll`, then `Verifier().confirm(audio, score)`.
+Usage: `..\..\..\sherpa-onnx\.venv\Scripts\python.exe -X utf8 verify.py enroll`, then `Verifier().confirm(audio, score)`.
 It is not in the engine yet. There, CAM++ needs an 80-band fbank before the ONNX: in Rust that is done by hand or through the sherpa-onnx C API.

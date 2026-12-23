@@ -5,7 +5,7 @@ Same as the v2 `livekit-wakeword train --type standard` (same config: <project>/
 locally generated Parquet (Kokoro, Piper, XTTS-v2, F5). Generates no new speech and uses no TTS quota.
 
 Run with the livekit-wakeword interpreter:
-  ..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 train_v2.py
+  ..\\..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 train_v2.py
 """
 from __future__ import annotations
 

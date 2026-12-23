@@ -3,7 +3,8 @@
 //! wake-word runtime and as the Python prototype `ouvido/` (maquina.py, modelos.py), its parity reference.
 //!
 //! - [`SileroVad`]: Silero VAD v6.3 (MIT), 512-sample blocks + 64 samples of context; an all-zero
-//!   block (the A50 headset's noise gate) counts as probability 0 without running the model.
+//!   block (the A50 headset's noise gate) counts as probability 0, and past the first 0.5 s of them
+//!   the model does not run.
 //! - [`WhisperMel`]: the log-mel features of `WhisperFeatureExtractor(chunk_length=8)` with
 //!   `do_normalize=True` (zero mean, unit variance over the 8 s window).
 //! - [`SmartTurn`]: Smart Turn v3.2 CPU (BSD-2): P(turn finished) from the last 8 s.
@@ -11,6 +12,7 @@
 //! - [`VadLight`]: Silero as an always-on light detector (e.g. in front of a wake-word model).
 //! - [`wav`] and [`resample`]: a minimal mono int16 WAV reader/writer and a streaming resampler to 16 kHz.
 
+pub mod json;
 pub mod resample;
 pub mod wav;
 
@@ -48,13 +50,30 @@ pub trait Probability {
 
 pub const VAD_HOP: usize = 512;
 const VAD_CTX: usize = 64;
+/// All-zero blocks in a row that the model still hears (0.5 s): its state forgets the sound before them, which could
+/// hide a word right after them.
+const ZEROS_HEARD: u32 = 16;
+/// All-zero blocks in a row after which [`VadLight`] starts over (1 s).
+const ZEROS_FORGET: u32 = 32;
+
+/// How many all-zero blocks came in a row, up to now.
+#[derive(Default)]
+struct Zeros(u32);
+
+impl Zeros {
+    /// Counts one more block; says whether the model has to hear it.
+    fn heard(&mut self, block: &[i16]) -> bool {
+        self.0 = if block.iter().all(|&s| s == 0) { self.0.saturating_add(1) } else { 0 };
+        self.0 <= ZEROS_HEARD
+    }
+}
 
 pub struct SileroVad {
     session: Session,
     /// [context (64) | block (512)], as float in [-1, 1]
     x: Vec<f32>,
     state: Vec<f32>,
-    skip_zeros: bool,
+    zeros: Zeros,
     pub calls: u64,
     pub skipped: u64,
     /// debugging: every probability, in order (LUNA_DUMP_VAD)
@@ -72,7 +91,7 @@ impl SileroVad {
             session,
             x: vec![0.0; VAD_CTX + VAD_HOP],
             state: vec![0.0; 2 * 128],
-            skip_zeros: true,
+            zeros: Zeros::default(),
             calls: 0,
             skipped: 0,
             trace: None,
@@ -84,12 +103,13 @@ impl Probability for SileroVad {
     fn reset(&mut self) {
         self.x.fill(0.0);
         self.state.fill(0.0);
+        self.zeros = Zeros::default();
     }
 
     /// Speech probability of one 512-sample block.
     fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
         debug_assert_eq!(block.len(), VAD_HOP);
-        if self.skip_zeros && block.iter().all(|&s| s == 0) {
+        if !self.zeros.heard(block) {
             // the next block's context is this one (zeros); the recurrent state stays as it was
             self.x[..VAD_CTX].fill(0.0);
             self.skipped += 1;
@@ -115,7 +135,7 @@ impl Probability for SileroVad {
             let (_, p) = out["output"].try_extract_tensor::<f32>().map_err(err("vad output"))?;
             let (_, st) = out["stateN"].try_extract_tensor::<f32>().map_err(err("vad stateN"))?;
             self.state.copy_from_slice(st);
-            p[0]
+            if self.zeros.0 > 0 { 0.0 } else { p[0] }
         };
         self.x.copy_within(VAD_HOP.., 0); // the last 64 samples become the next context
         self.calls += 1;
@@ -127,7 +147,8 @@ impl Probability for SileroVad {
 }
 
 /// Silero as a light detector for a cascade: [`VadLight::feed`] returns the highest speech probability
-/// among the 512-sample blocks this audio (float in [-1, 1]) completed.
+/// among the 512-sample blocks this audio (float in [-1, 1]) completed. It never gets a trigger to start over from, so
+/// 1 s of all-zero blocks does it: after a steady tone the model could stay deaf for minutes.
 pub struct VadLight {
     vad: SileroVad,
     pending: Vec<i16>,
@@ -148,6 +169,9 @@ impl VadLight {
             audio = &audio[n..];
             if self.pending.len() == VAD_HOP {
                 best = best.max(self.vad.prob(&self.pending)?);
+                if self.vad.zeros.0 == ZEROS_FORGET {
+                    self.vad.state.fill(0.0);
+                }
                 self.pending.clear();
             }
         }
@@ -324,14 +348,14 @@ impl Probability for SmartTurn {
 pub struct Params {
     pub threshold: f32,          // VAD: enters speech
     pub neg_threshold: f32,      // VAD: leaves speech (VADIterator hysteresis)
-    pub min_speech_ms: u32,      // minimum speech to start the command
+    pub min_speech_ms: u32,      // minimum speech to start the command (in blocks of 32 ms: 100 is really 128)
     pub pre_roll_ms: u32,        // from the trigger, how far back the VAD starts (warm-up)
     pub word_end_ms: u32,        // silence that ends the "ei luna" still being said at the trigger
     pub run_on_ms: u32,          // speech going on past this after the trigger = run-on command
     pub pad_ms: u32,             // margin after the speech in the WAV
     pub pre_pad_ms: u32,         // margin before the speech in the WAV (with noise the VAD sees the onset late)
     pub turn_pre_ms: u32,        // audio before the speech that Smart Turn sees
-    pub min_command_ms: u32,     // a "command" with less speech than this is dropped and the wait goes on
+    pub min_command_ms: u32,     // a "command" with less speech than this is kept aside and the wait goes on
                                  // (bursts of music that the VAD and Smart Turn take for a short command)
     pub wait_s: f32,             // no speech after the trigger → give up (sem_fala)
     pub pause_ms: u32,           // silence that asks Smart Turn
@@ -628,18 +652,22 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         Ok(ev)
     }
 
-    pub fn feed(&mut self, block: &[i16]) -> Result<Vec<Event>, String> {
+    /// The next audio, in blocks of any length: the events are the same.
+    pub fn feed(&mut self, audio: &[i16]) -> Result<Vec<Event>, String> {
         let n = self.ring.len();
-        for (k, &s) in block.iter().enumerate() {
-            self.ring[(self.pos as usize + k) % n] = s;
-        }
-        self.pos += block.len() as u64;
         let mut ev = Vec::new();
-        if self.state == State::Listening {
-            self.vad_pos = self.pos;
-            return Ok(ev);
+        // a little at a time: the ring only has the last seconds
+        for block in audio.chunks(VAD_HOP) {
+            for (k, &s) in block.iter().enumerate() {
+                self.ring[(self.pos as usize + k) % n] = s;
+            }
+            self.pos += block.len() as u64;
+            if self.state == State::Listening {
+                self.vad_pos = self.pos;
+            } else {
+                self.run(&mut ev)?;
+            }
         }
-        self.run(&mut ev)?;
         Ok(ev)
     }
 
@@ -898,7 +926,7 @@ impl<V: Probability, T: Probability> Comando<V, T> {
 
     fn deliver(&mut self, speech_end: u64, decision: u64, reason: Reason) -> Event {
         self.state = State::Listening;
-        let end = self.pos.min(speech_end + ms(self.p.pad_ms)).max(self.piece_start);
+        let end = decision.min(speech_end + ms(self.p.pad_ms)).max(self.piece_start);
         let audio = self.audio(self.piece_start, end);
         Event::Command {
             reason,
@@ -942,6 +970,18 @@ mod tests {
         assert!((lo - (-10.0 + 4.0) / 4.0).abs() < 1e-6);
     }
 
+    #[test]
+    fn the_model_hears_only_the_first_zeros() {
+        let (mut zeros, silence) = (Zeros::default(), [0; VAD_HOP]);
+        let mut click = silence;
+        click[VAD_HOP - 1] = -1;
+        for sound in [silence, click, click] {
+            assert_eq!((zeros.heard(&sound), zeros.0), (true, u32::from(sound == silence)));
+        }
+        let heard = (0..100).filter(|_| zeros.heard(&silence)).count();
+        assert_eq!((heard, zeros.0, zeros.heard(&click)), (ZEROS_HEARD as usize, 100, true));
+    }
+
     /// In place of Silero: anything above a murmur is speech, but for a bang.
     struct Loud;
 
@@ -977,7 +1017,7 @@ mod tests {
     }
 
     /// The same after another command.
-    fn hear_next(cmd: &mut Comando<Loud, Turn>, sounds: &[(i16, f32)]) -> Vec<Event> {
+    fn hear_next<V: Probability, T: Probability>(cmd: &mut Comando<V, T>, sounds: &[(i16, f32)]) -> Vec<Event> {
         let mut events = cmd.trigger(cmd.pos).unwrap();
         for block in audio(sounds).chunks(320) {
             events.extend(cmd.feed(block).unwrap());
@@ -1028,6 +1068,129 @@ mod tests {
             assert_eq!(cut.audio.len() as u64, cut.end - cut.start);
             assert!(cmd.end(Reason::End).is_none()); // only once
         }
+    }
+
+    #[test]
+    fn blocks_of_any_length_give_the_same_events() {
+        // more than the ring holds, with pieces, a short command and an end in the middle of a block of the VAD
+        let sounds = [(0, 1.0), (1000, 0.3), (0, 0.7), (1000, 40.0), (0, 0.5), (1000, 9.01)];
+        let heard = audio(&sounds);
+        let events = |block: usize, max_s: f32| {
+            let mut cmd = Comando::new(Loud, Turn(1.0), Params { max_s, ..Params::default() });
+            let mut events = cmd.trigger(0).unwrap();
+            for b in heard.chunks(block) {
+                events.extend(cmd.feed(b).unwrap());
+            }
+            events.extend(cmd.end(Reason::End));
+            let mut all = Vec::new();
+            for e in events {
+                all.push(match e {
+                    Event::SpeechStart { at } => (0, at, 0, 0),
+                    Event::Dropped { start, end } => (1, start, end, 0),
+                    Event::Partial { cut: c, .. } | Event::Command { cut: Some(c), .. } => {
+                        assert!(c.audio == heard[c.start as usize..c.end as usize], "blocks of {block}");
+                        (2, c.start, c.end, c.decision)
+                    }
+                    Event::Command { .. } => panic!(),
+                });
+            }
+            all
+        };
+        for max_s in [0.0, 8.0, 45.0] {
+            let of_20_ms = events(320, max_s);
+            assert!(of_20_ms.len() >= 4);
+            for block in [1, 100, 512, 1280, 16_000, heard.len()] {
+                assert_eq!(events(block, max_s), of_20_ms, "blocks of {block}");
+            }
+        }
+    }
+
+    /// In place of Smart Turn: these answers, and then 0. Keeps how many seconds of audio it got each time.
+    struct Answers(Vec<f32>, Vec<f32>);
+
+    impl Probability for Answers {
+        fn prob(&mut self, audio: &[i16]) -> Result<f32, String> {
+            self.1.push(s(audio.len() as u64));
+            Ok(self.0.get(self.1.len() - 1).copied().unwrap_or(0.0))
+        }
+    }
+
+    #[test]
+    fn smart_turn_is_asked_in_every_pause() {
+        // (answers, what is heard after 1 s of silence, seconds of audio in each ask, reason, end, decision)
+        for (answers, sounds, asks, reason, end, decision) in [
+            (vec![], vec![(1000, 1.0)], vec![1.38, 1.64], Reason::Silence, 2.1, 4.02),
+            (vec![0.949, 0.95], vec![(1000, 1.0)], vec![1.38, 1.64], Reason::Turn, 2.1, 2.52),
+            (vec![1.0], vec![(1000, 1.0)], vec![1.38], Reason::Turn, 2.1, 2.27),
+            // speech that comes back starts the pause over
+            (vec![], vec![(1000, 1.0), (0, 0.4), (1000, 1.0)], vec![1.38, 2.79, 3.04], Reason::Silence, 3.5, 5.42),
+            // past 6 s of speech it is a story, with longer pauses; Smart Turn gets the last 8 s
+            (vec![], vec![(1000, 7.0)], vec![8.0, 8.0], Reason::Silence, 8.1, 11.02),
+            (vec![1.0], vec![(1000, 7.0)], vec![8.0], Reason::Turn, 8.1, 9.02),
+        ] {
+            let mut cmd = Comando::new(Loud, Answers(answers, Vec::new()), Params::default());
+            let events = hear_next(&mut cmd, &[&[(0, 1.0)], &sounds[..], &[(0, 5.0)]].concat());
+            let [Event::SpeechStart { .. }, Event::Command { reason: r, cut: Some(c), .. }] = &events[..] else { panic!("{sounds:?}") };
+            assert_eq!(*r, reason, "{sounds:?}");
+            same(&[(s(c.start), s(c.end)), (0.0, s(c.decision))], &[(0.7, end), (0.0, decision)]);
+            let pairs = |v: &[f32]| v.iter().map(|&x| (x, 0.0)).collect::<Vec<_>>();
+            same(&pairs(&cmd.turn.1), &pairs(&asks));
+        }
+    }
+
+    #[test]
+    fn a_short_command_waits_for_more_speech() {
+        let last = |sounds: &[(i16, f32)]| {
+            let (_, events) = hear(1.0, Params::default(), sounds);
+            let short = events.iter().filter(|e| matches!(e, Event::Dropped { .. })).count();
+            let Some(Event::Command { reason, cut, .. }) = events.last() else { panic!("{sounds:?}") };
+            (short, *reason, cut.as_ref().map(|c| (s(c.start), s(c.end))))
+        };
+        let (short, reason, cut) = last(&[(0, 1.0), (1000, 0.3), (0, 1.0), (1000, 1.0), (0, 2.0)]);
+        assert_eq!((short, reason), (1, Reason::Turn));
+        same(&[cut.unwrap()], &[(0.7, 3.4)]);
+        let (short, reason, cut) = last(&[(0, 1.0), (1000, 0.3), (0, 3.0)]); // nothing more: it was the command
+        assert_eq!((short, reason), (1, Reason::Turn));
+        same(&[cut.unwrap()], &[(0.7, 1.4)]);
+        // less than min_speech_ms is not even that
+        assert_eq!(last(&[(0, 1.0), (1000, 0.05), (0, 4.0)]), (0, Reason::NoSpeech, None));
+    }
+
+    #[test]
+    fn a_new_trigger_starts_over() {
+        // in the middle of a command, and with a short one waiting
+        for sounds in [vec![(0, 1.0), (1000, 2.0)], vec![(0, 1.0), (1000, 0.3), (0, 1.0)]] {
+            let (mut cmd, _) = hear(1.0, Params::default(), &sounds);
+            let from = cmd.pos;
+            let events = hear_next(&mut cmd, &[(0, 1.0), (1000, 1.0), (0, 1.0)]);
+            let [dropped, Event::SpeechStart { .. }, Event::Command { reason: Reason::Turn, trigger, cut: Some(c) }] = &events[..]
+            else { panic!("{sounds:?}") };
+            assert!(matches!(dropped, Event::Command { reason: Reason::NewTrigger, trigger: 0, cut: None }));
+            assert_eq!(*trigger, from);
+            same(&[(s(c.start - from), s(c.end - from))], &[(0.7, 2.1)]);
+            // that one ended: nothing is dropped now
+            assert!(matches!(hear_next(&mut cmd, &[(0, 5.0)])[..], [Event::Command { reason: Reason::NoSpeech, .. }]));
+        }
+    }
+
+    #[test]
+    fn speech_that_is_going_on_needs_less_to_stay() {
+        /// The level is the probability, in thousandths.
+        struct Level;
+        impl Probability for Level {
+            fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
+                Ok(block[0] as f32 / 1000.0)
+            }
+        }
+        let end = |sounds: &[(i16, f32)]| {
+            let events = hear_next(&mut Comando::new(Level, Turn(1.0), Params::default()), sounds);
+            let Some(Event::Command { reason, cut, .. }) = events.last() else { panic!("{sounds:?}") };
+            (*reason, cut.as_ref().map(|c| s(c.end)))
+        };
+        assert_eq!(end(&[(400, 5.0)]), (Reason::NoSpeech, None));
+        let (reason, Some(at)) = end(&[(900, 1.0), (400, 3.0), (200, 1.0)]) else { panic!() };
+        assert_eq!(reason, Reason::Turn);
+        same(&[(0.0, at)], &[(0.0, 4.1)]);
     }
 
     #[test]

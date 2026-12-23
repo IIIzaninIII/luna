@@ -9,7 +9,7 @@ The log-mel is the training `LogMel` (causal 512-point STFT with a right-aligned
 result matches livekit's `MicroRuntime` (checked at the end on a real clip).
 
 usage (livekit-wakeword interpreter):
-  ..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -X utf8 export_micro_audio.py [teacher]
+  ..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -X utf8 export_micro_audio.py [teacher]
 Reads ~/.cache/livekit-wakeword/runs/<teacher>/micro.pt (already calibrated) and writes
 models/<teacher>_micro_audio.onnx.
 """

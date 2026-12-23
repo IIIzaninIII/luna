@@ -21,6 +21,8 @@ target\release\luna_stt.exe --wav command.wav
 luna_vad --stdin --continuo | target\release\luna_stt.exe --events
 ```
 
+A file that fails gets a line with `erro`; the others go on, and the exit code is 1.
+
 `--events` reads the JSON lines of `luna_vad` (or `luna_engine --comando`) and writes them again, with the text in
 each one that has a `wav`:
 ```
@@ -32,8 +34,11 @@ no text. The last piece of a long speech also brings `texto_completo`, with all 
 `confianca` are of the last piece alone, `duvidoso` means that no piece was clear, and `partes_com_erro` says how
 many are missing or were cut in a loop.
 
-Names go in `nomes.txt`, one per line, saved as UTF-8, in the root of the repository (git ignores it) or wherever
-`--names` says.
+Windows PowerShell 5.1 changes the encoding of what goes from one program to another. So in a pipe or a file the three
+programs write accents as `\u00e9`, which is the same text to any reader of JSON.
+
+Names go in `nomes.txt`, one per line, saved as UTF-8, next to the exe or in the root of the repository (git ignores it),
+or wherever `--names` says.
 `--model cohere-nano-int8` is the light option. Every option: `luna_stt --help`.
 
 As a library: `Stt::open(&environment, folder, Options::default())`, then `transcribe(&samples)`. It uses the same

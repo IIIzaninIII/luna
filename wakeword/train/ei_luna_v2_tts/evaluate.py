@@ -1,6 +1,6 @@
 """Compares v1, v2 (reduced) and v2_tts on the v1 bench test set and on the test set of new local TTS voices.
 
-  ..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 evaluate.py
+  ..\\..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 evaluate.py
 Writes evaluation.json here. Only reads the datasets (load_bench, without the cache that deletes Parquet on Windows).
 """
 from __future__ import annotations

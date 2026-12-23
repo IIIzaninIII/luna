@@ -110,7 +110,7 @@ Everything in `tts\`, venvs in `.venv\{light,xtts,f5}` (ignored by git), models 
 .venv\xtts\Scripts\python.exe -X utf8 gen_xtts.py refs        # references for F5
 .venv\f5\Scripts\python.exe -X utf8 gen_f5.py                 # F5-TTS pt-BR
 .venv\xtts\Scripts\python.exe -X utf8 check_asr.py            # Whisper (QA)
-..\..\livekit-wakeword\.venv\Scripts\python.exe -I -X utf8 build_parquet.py
+..\..\..\livekit-wakeword\.venv\Scripts\python.exe -I -X utf8 build_parquet.py
 ```
 
 All generators and the ASR can be resumed (they skip what is already in the `output_wav\*.jsonl` manifest). The utterance plan (`texts.py`) uses a fixed seed. Intermediate WAVs and transcripts stay in `output_wav\`; counts and drop reasons in `output_wav\summary.json`.

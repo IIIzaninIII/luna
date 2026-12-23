@@ -3,7 +3,8 @@
 //! Whenever the score goes above `collect` (default 0.3, below the trigger threshold), it writes 3 s
 //! before and 1 s after to `<dir>\<date_time>_<n>.wav` and appends a line to `<dir>\events.jsonl`:
 //!   {"file": ..., "time": ..., "session": ..., "audio_s": ..., "max_score": ..., "fired": true|false}
-//! `fired` = the event's max score went above the engine's threshold. Every 5 min a line
+//! `fired` = the event's max score went above the engine's threshold. After an event the next one waits 2 s, but
+//! an event that did not fire never hides a trigger. Every 5 min a line
 //! {"status": true, "time": ..., "session": ..., "audio_s": ...} is added with the total audio heard, so
 //! false alarms per hour can be computed even if the process is closed without warning. The audio stays on
 //! the local disk only.
@@ -43,7 +44,8 @@ pub struct Miner {
     threshold: f32,
     ring: VecDeque<i16>,
     event: Option<Event>,
-    last: Option<u64>,
+    /// Where the last event began, and whether it fired.
+    last: Option<(u64, bool)>,
     total: u64,
     /// `total` when the session began.
     begin: u64,
@@ -114,20 +116,22 @@ impl Miner {
     pub fn feed(&mut self, block: &[i16], score: f32) -> Result<(), String> {
         self.total += block.len() as u64;
         let mut saved = Ok(());
+        let (free, fired) = self.last.map_or((true, false), |(u, fired)| (self.total - u >= INTERVAL, fired));
         if let Some(ev) = self.event.as_mut() {
             let k = block.len().min(ev.missing);
             ev.audio.extend_from_slice(&block[..k]);
             ev.missing -= k;
             ev.max_score = ev.max_score.max(score);
+            self.last = Some((ev.start, ev.max_score >= self.threshold));
             if ev.missing == 0 {
                 let ev = self.event.take().unwrap();
                 saved = self.save(ev);
             }
-        } else if score >= self.collect && self.last.is_none_or(|u| self.total - u >= INTERVAL) {
+        } else if score >= self.collect && (free || score >= self.threshold && !fired) {
             let mut audio: Vec<i16> = self.ring.iter().copied().collect();
             audio.extend_from_slice(block);
             self.event = Some(Event { audio, missing: AFTER, max_score: score, time: process::now(), start: self.total });
-            self.last = Some(self.total);
+            self.last = Some((self.total, score >= self.threshold));
         }
         self.ring.extend(block.iter().copied());
         while self.ring.len() > BEFORE {
@@ -140,8 +144,14 @@ impl Miner {
         saved
     }
 
-    /// Status line (also called on a normal exit).
-    pub fn status(&mut self) -> Result<(), String> {
+    /// The end of the audio: saves the clip still open, with less than 1 s after the trigger, and the status.
+    pub fn finish(&mut self) -> Result<(), String> {
+        let saved = self.event.take().map_or(Ok(()), |ev| self.save(ev));
+        saved.and(self.status())
+    }
+
+    /// Status line, with the audio heard so far.
+    fn status(&mut self) -> Result<(), String> {
         self.check()?;
         line(
             &self.dir,
@@ -253,6 +263,35 @@ mod tests {
         let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
         assert!(log.starts_with("{\"start\": true"));
         assert!(log.ends_with("\"audio_s\": 1.0}\n"), "only what was heard since the folder came back: {log}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_end_of_the_audio_keeps_the_open_clip() {
+        let dir = folder("end");
+        let mut m = miner(&dir);
+        m.feed(&[1; RATE], 0.0).unwrap();
+        m.feed(&[2; RATE / 2], 0.9).unwrap();
+        m.finish().unwrap();
+        let files = values(&dir, "file");
+        assert_eq!(files.len(), 1);
+        assert_eq!(wav::read(&dir.join(&files[0])).unwrap().0, [vec![1; RATE], vec![2; RATE / 2]].concat());
+        let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        assert!(log.ends_with("\"audio_s\": 1.5}\n"), "{log}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_weak_event_does_not_hide_the_trigger_after_it() {
+        let dir = folder("weak");
+        let mut m = miner(&dir);
+        // in half seconds: a weak event, its trigger 1.5 s later, and a score that the engine does not fire on so soon
+        for score in [0.35, 0.0, 0.0, 0.9, 0.0, 0.0, 0.9, 0.0, 0.0] {
+            m.feed(&[1; RATE / 2], score).unwrap();
+        }
+        let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        let fired = |l: &str| l.split_once("\"fired\": ").map(|(_, f)| f == "true}");
+        assert_eq!(log.lines().filter_map(fired).collect::<Vec<_>>(), [false, true], "{log}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

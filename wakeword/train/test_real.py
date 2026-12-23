@@ -18,7 +18,7 @@ from livekit.wakeword import WakeWordModel
 
 HERE = Path(__file__).resolve().parent
 TEST = HERE.parent / "collect" / "clips" / "test"
-THRESHOLDS = (0.3, 0.4, 0.5, 0.6)
+THRESHOLDS = (0.3, 0.4, 0.45, 0.5, 0.6)  # 0.45 is the one in use
 BLOCK = 1280
 
 

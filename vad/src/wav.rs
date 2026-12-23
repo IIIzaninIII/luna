@@ -48,26 +48,51 @@ pub fn read(path: &Path) -> Result<(Vec<i16>, u32), String> {
 }
 
 /// Writes a 16 kHz mono int16 WAV incrementally. The header is updated after every block, so the
-/// file stays valid even if the process is interrupted with Ctrl+C.
+/// file stays valid even if the process is interrupted with Ctrl+C. The sizes in it only go up to 4 GB (37 h): before
+/// that, the recording goes on in `<name>_2.wav`, `<name>_3.wav`...
 pub struct Recorder {
     file: std::fs::File,
+    /// The file it started in, if it may go on in others.
+    path: Option<PathBuf>,
     bytes: u32,
+    most_bytes: u32,
 }
+
+/// The most audio in one file of a recording (about 35 h).
+const MOST_RECORDED: u32 = 4_000_000_000;
 
 impl Recorder {
     /// Never over another recording: a file with this name is an error.
     pub fn create(path: &Path) -> Result<Self, String> {
-        std::fs::File::create_new(path).and_then(Self::on).map_err(|e| match e.kind() {
+        let recorder = std::fs::File::create_new(path).and_then(Self::on).map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists => format!("{} is already there, and would be lost", path.display()),
             _ => format!("{}: {e}", path.display()),
-        })
+        })?;
+        Ok(Recorder { path: Some(path.to_path_buf()), ..recorder })
     }
 
     /// In a file that was just created.
     fn on(file: std::fs::File) -> std::io::Result<Self> {
-        let mut g = Recorder { file, bytes: 0 };
+        let mut g = Recorder { file, path: None, bytes: 0, most_bytes: MOST_RECORDED };
         g.header()?;
         Ok(g)
+    }
+
+    /// Goes on in the next file, with the first number that no other recording has.
+    fn next_file(&mut self) -> Result<(), String> {
+        let Some(path) = &self.path else { return Err("too long for a WAV".into()) };
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        for n in 2.. {
+            let next = path.with_file_name(format!("{stem}_{n}.wav"));
+            match std::fs::File::create_new(&next) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                file => {
+                    (self.file, self.bytes) = (file.map_err(|e| format!("{}: {e}", next.display()))?, 0);
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn header(&mut self) -> std::io::Result<()> {
@@ -95,6 +120,10 @@ impl Recorder {
     pub fn write(&mut self, samples: &[i16]) -> Result<(), String> {
         use std::io::Write;
         let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        if self.bytes as usize + data.len() > self.most_bytes as usize {
+            self.next_file()?;
+            self.header().map_err(|e| format!("write wav: {e}"))?;
+        }
         self.file.write_all(&data).map_err(|e| format!("write wav: {e}"))?;
         self.bytes += data.len() as u32;
         self.header().map_err(|e| format!("write wav: {e}"))
@@ -350,6 +379,24 @@ mod tests {
         std::fs::write(dir.join(both[0]), b"mine").unwrap();
         assert_eq!(save(1, &[2; 160]), [both[0], "luna-3_0000724ms.wav", both[2]]);
         assert_eq!(command_of("luna-2_0000724ms_2.wav").as_deref(), Some("luna-2_0000724ms"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_long_recording_goes_on_in_other_files() {
+        let dir = empty("long");
+        std::fs::write(dir.join("a_3.wav"), b"mine").unwrap();
+        let mut recorder = Recorder { most_bytes: 1000, ..Recorder::create(&dir.join("a.wav")).unwrap() };
+        let heard: Vec<i16> = (0..1600).collect();
+        for block in heard.chunks(160) {
+            recorder.write(block).unwrap();
+        }
+        assert_eq!(names(&dir), ["a.wav", "a_2.wav", "a_3.wav", "a_4.wav", "a_5.wav"]);
+        assert_eq!(std::fs::read(dir.join("a_3.wav")).unwrap(), b"mine");
+        // blocks stay whole, and nothing is lost between two files
+        let files = ["a.wav", "a_2.wav", "a_4.wav", "a_5.wav"].map(|name| read(&dir.join(name)).unwrap().0);
+        assert_eq!(files.each_ref().map(Vec::len), [480, 480, 480, 160]);
+        assert_eq!(files.concat(), heard);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use luna_vad::json::text as json_text;
 use luna_vad::{Comando, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
 use ort::session::Session;
 
@@ -62,7 +63,7 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
   --story-pause-ms MS  first Smart Turn ask in a story (default 1000)
   --story-reask-ms A,B further asks in a story (default 1500; \"none\" for none)
   --story-silence-ms MS ends a story without Smart Turn after this silence (default 3000)
-  --min-speech-ms MS   speech that opens the command (default 100)
+  --min-speech-ms MS   speech that opens the command (default 100, which is 128 in the VAD's 32 ms blocks)
   --min-command-ms MS  a command with less speech than this waits: more speech joins it, else it is
                        delivered after --long-silence-ms (default 450; 0 turns it off). A piece of a long
                        speech also waits for this much speech after it
@@ -80,7 +81,8 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
   --vad-model X / --turn-model X   (default models/silero_vad_16k_op15.onnx,
                     models/smart-turn-v3.2-cpu.onnx)
   --tail-s S        (--wav) silence added after the file (default 3)
-  --trim-end-ms MS  (--wav) drops the end of the file (e.g. the click of the key that stopped it)";
+  --trim-end-ms MS  (--wav) drops the end of the file (e.g. the click of the key that stopped it)
+  --version         prints the version";
 
 fn main() {
     if let Err(e) = run() {
@@ -90,7 +92,7 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    let o = read_options()?;
+    let o = read_options(std::env::args().skip(1).collect())?;
     let env = ort_environment(&o)?;
     let vad = SileroVad::open(open_session(&env, &o.vad_model)?)?;
     let turn = SmartTurn::open(open_session(&env, &o.turn_model)?)?;
@@ -101,9 +103,10 @@ fn run() -> Result<(), String> {
     }
 }
 
-fn read_options() -> Result<Options, String> {
-    let mut a = std::env::args().skip(1);
+fn read_options(args: Vec<String>) -> Result<Options, String> {
+    let mut a = args.into_iter();
     let mut mode = None;
+    let mut used: Vec<String> = Vec::new();
     let mut o = Options {
         mode: Mode::Stdin,
         ort: None,
@@ -116,7 +119,7 @@ fn read_options() -> Result<Options, String> {
         trim_end_ms: 0,
         continuo: false,
     };
-    let value = |a: &mut std::iter::Skip<std::env::Args>, op: &str| a.next().ok_or_else(|| format!("{op} needs a value"));
+    let value = |a: &mut std::vec::IntoIter<String>, op: &str| a.next().ok_or_else(|| format!("{op} needs a value"));
     let number = |s: String, op: &str| {
         let n = s.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
         n.ok_or_else(|| format!("{op} must be a number, 0 or more"))
@@ -135,6 +138,7 @@ fn read_options() -> Result<Options, String> {
     };
     while let Some(arg) = a.next() {
         let p = &mut o.params;
+        used.push(arg.clone());
         match arg.as_str() {
             "--wav" => mode = Some(Mode::Wav(value(&mut a, "--wav")?.into())),
             "--stdin" => mode = Some(Mode::Stdin),
@@ -175,12 +179,43 @@ fn read_options() -> Result<Options, String> {
                 send(HELP)?;
                 std::process::exit(0);
             }
+            "--version" => {
+                send(concat!("luna_vad ", env!("CARGO_PKG_VERSION")))?;
+                std::process::exit(0);
+            }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
         }
     }
     o.mode = mode.ok_or_else(|| HELP.to_string())?;
     o.params.check()?;
+    for ignored in unused(&o.mode, &used)? {
+        note!("warning: {ignored}");
+    }
     Ok(o)
+}
+
+/// What to say about the options that do nothing here; an error if work would be lost.
+fn unused(mode: &Mode, used: &[String]) -> Result<Vec<String>, String> {
+    let has = |op: &str| used.iter().any(|u| u == op);
+    if used.iter().filter(|u| ["--wav", "--stdin"].contains(&u.as_str())).count() > 1 {
+        return Err("one --wav or --stdin at a time".into());
+    }
+    if has("--out") && has("--no-wav") {
+        return Err("--out writes the WAVs and --no-wav does not: choose one".into());
+    }
+    if has("--continuo") && matches!(mode, Mode::Wav(_)) {
+        return Err("--continuo needs --stdin: --wav stops after the first command".into());
+    }
+    let mut ignored = Vec::new();
+    for op in ["--tail-s", "--trim-end-ms"] {
+        if has(op) && matches!(mode, Mode::Stdin) {
+            ignored.push(format!("{op} does nothing without --wav"));
+        }
+    }
+    if has("--keep") && has("--no-wav") {
+        ignored.push("--keep does nothing with --no-wav".into());
+    }
+    Ok(ignored)
 }
 
 // ---------------------------------------------------------------- files and ONNX Runtime
@@ -205,26 +240,25 @@ fn default_file(rel: &str) -> PathBuf {
     PathBuf::from(rel)
 }
 
-fn ort_path(o: &Options) -> PathBuf {
-    if let Some(p) = &o.ort {
-        return p.clone();
+/// The full path of a DLL that exists: by its name alone, Windows would load its own old one, in System32.
+/// `given`: the option or variable that says where it is, and what it says.
+fn ort_path(given: Option<(&str, PathBuf)>) -> Result<PathBuf, String> {
+    let beside = |p: &Path| exe_dir().map(|d| d.join(p)).filter(|p| p.is_file());
+    if let Some((option, p)) = given {
+        let found = beside(&p).or_else(|| std::path::absolute(&p).ok().filter(|p| p.is_file()));
+        return found.ok_or_else(|| format!("onnxruntime.dll not found: {option} says {}", p.display()));
     }
-    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
-        return p.into();
-    }
-    if let Some(p) = exe_dir().map(|d| d.join("onnxruntime.dll")) {
-        if p.exists() {
-            return p;
-        }
-    }
-    match repo_dir().and_then(|r| r.parent().map(|b| b.join("onnxruntime.dll"))) {
-        Some(p) => p,
-        None => PathBuf::from("onnxruntime.dll"),
-    }
+    let name = Path::new("onnxruntime.dll");
+    let in_repo = || repo_dir().and_then(|r| r.parent().map(|b| b.join(name))).filter(|p| p.is_file());
+    beside(name).or_else(in_repo).ok_or_else(|| {
+        let dir = exe_dir().unwrap_or_default();
+        format!("onnxruntime.dll not found in {}: run install.ps1, or say where it is with --ort", dir.display())
+    })
 }
 
 fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String> {
-    let dll = ort_path(o);
+    let variable = || std::env::var_os("ORT_DYLIB_PATH").filter(|p| !p.is_empty()).map(|p| ("ORT_DYLIB_PATH", p.into()));
+    let dll = ort_path(o.ort.clone().map(|p| ("--ort", p)).or_else(variable))?;
     ort::init_from(&dll)
         .map_err(|e| format!("load {}: {e}", dll.display()))?
         .with_name("luna_vad")
@@ -429,17 +463,31 @@ fn round_to(x: f64, places: i32) -> f64 {
     (x * m).round() / m
 }
 
-fn json_text(s: &str) -> String {
-    let mut r = String::with_capacity(s.len() + 2);
-    r.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => r.push_str("\\\""),
-            '\\' => r.push_str("\\\\"),
-            c if (c as u32) < 0x20 => r.push_str(&format!("\\u{:04x}", c as u32)),
-            c => r.push(c),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_option_that_does_nothing_is_not_silent() {
+        let read = |line: &str| read_options(line.split(' ').map(String::from).collect());
+        for lost in ["--wav a.wav --continuo", "--wav a.wav --wav b.wav", "--stdin --wav a.wav", "--stdin --no-wav --out x"] {
+            assert!(read(lost).is_err(), "{lost}");
         }
+        for fine in ["--wav a.wav --tail-s 1 --out --continuo", "--stdin --continuo --no-wav --keep 9 --tail-s 1"] {
+            assert!(read(fine).is_ok(), "{fine}");
+        }
+        let ignored = |mode, used: &[&str]| unused(&mode, &used.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+        assert_eq!(ignored(Mode::Stdin, &["--stdin", "--tail-s"]), ["--tail-s does nothing without --wav"]);
+        assert_eq!(ignored(Mode::Stdin, &["--stdin", "--no-wav", "--keep"]), ["--keep does nothing with --no-wav"]);
+        assert!(ignored(Mode::Wav("a".into()), &["--wav", "--tail-s", "--trim-end-ms", "--keep"]).is_empty());
     }
-    r.push('"');
-    r
+
+    #[test]
+    fn the_dll_of_windows_is_never_used() {
+        // the tests run in a folder without the DLL, but Windows has one that LoadLibrary would find
+        let e = ort_path(Some(("--ort", "onnxruntime.dll".into()))).unwrap_err();
+        assert_eq!(e, "onnxruntime.dll not found: --ort says onnxruntime.dll");
+        let found = ort_path(Some(("--ort", "Cargo.toml".into()))).unwrap();
+        assert!(found.is_absolute() && found.ends_with("Cargo.toml"));
+    }
 }

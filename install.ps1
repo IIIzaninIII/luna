@@ -28,6 +28,13 @@ if ($build -and -not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw "Rust is missing. Install it from https://rustup.rs (with the Visual C++ build tools it asks for) and run this again."
 }
 
+# Runs a program that writes its progress to stderr. With the output redirected (*> log.txt), Windows PowerShell 5.1
+# makes an error of that, and "Stop" would end the script. Who calls this looks at $LASTEXITCODE.
+function Invoke-Native($command) {
+    $ErrorActionPreference = "Continue"
+    & $command
+}
+
 # True when the file is here and is the right one.
 function Test-Hash($path, $hash) {
     (Test-Path -LiteralPath $path) -and (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -eq $hash
@@ -49,7 +56,7 @@ function Get-Checked($path, $url, $hash) {
     Write-Host "download  $($path.Substring($here.Length + 1))"
     [IO.Directory]::CreateDirectory((Split-Path $path)) | Out-Null
     $resumed = Test-Path -LiteralPath $part
-    curl.exe --location --fail --retry 3 --continue-at - --progress-bar --output $part $url
+    Invoke-Native { curl.exe --location --fail --retry 3 --continue-at - --progress-bar --output $part $url }
     if ($LASTEXITCODE -ne 0) { throw "download failed ($LASTEXITCODE): $url" }
     if (Test-Hash $part $hash) { return }
     Remove-Item -LiteralPath $part
@@ -126,10 +133,21 @@ foreach ($file in $new) {
 $exe = "luna_engine.exe"
 if ($build) {
     Push-Location -LiteralPath "$here\engine"
-    try { cargo build --release --locked } finally { Pop-Location }
+    try { Invoke-Native { cargo build --release --locked } } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "the build failed ($LASTEXITCODE)" }
     $exe = "engine\target\release\luna_engine.exe"
 }
+
+# Both the engine and ONNX Runtime 1.31.1 (built with 14.44) need it, and without it the engine may end saying nothing
+$old = "msvcp140", "msvcp140_1", "vcruntime140", "vcruntime140_1" | Where-Object {
+    $file = Get-Item -LiteralPath "$env:windir\System32\$_.dll" -ErrorAction SilentlyContinue
+    -not $file -or $file.VersionInfo.FileVersionRaw -lt [version]"14.44"
+}
+if ($old) {
+    Write-Warning ("The Visual C++ Redistributable (x64) is missing or older than 14.44 ($($old -join ', ')), and " +
+        "luna_engine may not open. Get it at https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist")
+}
+
 $options = switch ($Model) {
     "cohere-2b-int8" { "--texto" }
     "none" { "--comando" }

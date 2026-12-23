@@ -9,6 +9,7 @@ here as "private"). CPU: CPU time / wall time, in % of ONE core.
 import json
 import subprocess
 import sys
+import tempfile
 import time
 
 import psutil
@@ -20,14 +21,34 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     seconds, out = float(sys.argv[1]), sys.argv[2]
     cmd = sys.argv[sys.argv.index("--") + 1:]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    samples = []
+    # a file, not a pipe: nobody reads the output while it runs, and a full pipe would stop the engine
+    with tempfile.TemporaryFile() as output:
+        proc = subprocess.Popen(cmd, stdout=output, stderr=subprocess.STDOUT)
+        try:
+            measure(proc, seconds, samples)
+        except psutil.NoSuchProcess:
+            pass  # it ended meanwhile: its output says why
+        finally:
+            alive = proc.poll() is None
+            if alive:
+                proc.terminate()
+            proc.wait(timeout=10)
+        output.seek(0)
+        log = output.read().decode("utf-8", "replace")
+    if not samples:
+        raise SystemExit(f"the process ended early:\n{log}")
+    write_summary(cmd, alive, log, samples, out)
+
+
+def measure(proc, seconds, samples):
+    """Adds a sample every INTERVAL to `samples`, until the time or the process ends."""
     p = psutil.Process(proc.pid)
     time.sleep(INTERVAL)  # load the model and open the microphone
     t0 = time.perf_counter()
     c0 = p.cpu_times()
     # psutil only sums the live threads: if a thread exits the sum drops; accumulate positive deltas only
     x_prev, ctx = sum(p.num_ctx_switches()), 0
-    samples = []
     while time.perf_counter() - t0 < seconds:
         time.sleep(INTERVAL)
         if proc.poll() is not None:
@@ -45,17 +66,13 @@ def main():
             "ctx": ctx,
             "threads": p.num_threads(),
         })
-    wall = time.perf_counter() - t0
-    alive = proc.poll() is None
-    if alive:
-        proc.terminate()
-    log = proc.communicate(timeout=10)[0].decode("utf-8", "replace")
-    if not samples:
-        raise SystemExit(f"the process ended early:\n{log}")
+
+
+def write_summary(cmd, alive, log, samples, out):
     u = samples[-1]
     summary = {
         "command": cmd,
-        "duration_s": round(wall, 1),
+        "duration_s": u["t"],
         "alive_at_end": alive,
         "ws_mb_mean": round(sum(a["ws_mb"] for a in samples) / len(samples), 1),
         "ws_mb_max": round(max(a["ws_mb"] for a in samples), 1),

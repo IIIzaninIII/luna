@@ -12,10 +12,11 @@ It is the `luna_vad` library, with a small program around it. [`engine/`](../eng
 ## How it decides
 
 After the trigger it waits up to 4 s for speech (else `sem_fala`). Once speech starts:
-- VAD with hysteresis (enters at 0.5, leaves at 0.35); 100 ms of speech opens the command;
+- VAD with hysteresis (enters at 0.5, leaves at 0.35); 128 ms of speech opens the command (the VAD hears blocks
+  of 32 ms, so `--min-speech-ms 100` takes four; the pauses below round up to a block too);
 - at 250 ms and 500 ms of silence it asks Smart Turn; ≥ 0.95 ends the command (`turno`);
 - with no confirmation, 2 s of silence ends it (`silencio`);
-- a command under 450 ms of speech waits: more speech joins it;
+- a command under 450 ms of speech waits (`curto_em_espera`): more speech joins it, or it comes out 2 s later;
 - past 6 s of speech (a story) the pauses are longer: Smart Turn at 1 s and 1.5 s, the end at 3 s;
 - there is no length limit: long speech comes in contiguous pieces (`parcial`). After 15 s, a pause of 250 ms
   or more ends the piece in its middle, once 450 ms of speech have followed it. With no such pause by 25 s, the
@@ -40,12 +41,14 @@ Output, one JSON line per event:
 {"comando": true, "parte": 1, "inicio_s": 0.724, "fim_s": 3.3, "dur_s": 2.576, "decisao_s": 3.55, "motivo": "turno", "smart_turn": 0.97, "gatilho_s": 0.0, "wav": "comandos\\command_0000724ms.wav"}
 ```
 `motivo` is `turno`, `silencio`, `fundo`, `max`, `sem_fala`, `novo_gatilho` or `fim` (the audio ended, and this is
-what was said until then). Long speech also sends `{"parcial": true, ...}` for each piece before the last one. If a
-WAV cannot be written, the line has `"wav": null` and `erro`.
+what was said until then). Long speech also sends `{"parcial": true, ...}` for each piece before the last one, and a
+short command that waits sends `{"curto_em_espera": true, "inicio_s": ..., "fim_s": ...}` (a `comando` still comes
+after it). If a WAV cannot be written, the line has `"wav": null` and `erro`. In a pipe or a file, accents come as
+`\u00e9`, the same text to any reader of JSON.
 
-It needs `onnxruntime.dll` (1.22 or newer): `--ort`, `ORT_DYLIB_PATH`, the exe folder, or the
-livekit-wakeword venv next to this repository. As a library: `luna_vad::Comando` (feed 20 ms blocks
-with `feed`, start with `trigger`).
+It needs `onnxruntime.dll` (1.31 or newer), which it looks for in `--ort`, `ORT_DYLIB_PATH`, the exe folder and the
+folder of this repository, and never in the folders of Windows. As a library: `luna_vad::Comando`
+(feed blocks of any length with `feed`, start with `trigger`).
 
 ## Results
 
@@ -65,8 +68,8 @@ other voices and music at 10 and 5 dB (300 noisy runs). A cut is a decision befo
 With a real recording of a TV under 24 real commands, 18 closed within a minute, and all 24 within 5 s with the TV
 10 dB lower (6 and 12 without the rule for it). A TV as loud as the voice still holds the command.
 
-A Smart Turn ask takes ~44 ms. The Silero VAD skips all-zero blocks (a headset's noise gate) without
-running the model. It costs nothing at rest: it only runs after the trigger.
+A Smart Turn ask takes ~44 ms. After 0.5 s of all-zero blocks (a headset's noise gate) the Silero VAD stops
+running, until there is sound. It costs nothing at rest: it only runs after the trigger.
 
 ## Models
 

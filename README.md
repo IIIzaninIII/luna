@@ -19,7 +19,9 @@ One program, `luna_engine` (Rust), listens 24 hours a day:
 
 ## Install
 
-You need Windows 10 or 11 (x64) and [Rust](https://rustup.rs).
+You need Windows 10 or 11 (x64), [Rust](https://rustup.rs) with the Visual C++ build tools it asks for, and the
+[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64, 14.44 or newer).
+Most computers already have the last one; the script below looks for it, and warns if it is missing or old.
 
 ```powershell
 git clone https://github.com/IIIzaninIII/luna
@@ -35,7 +37,8 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 
 ```powershell
 .\engine\target\release\luna_engine.exe --list              # the microphones
-.\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic A50 picks by name
+.\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic "A50 Mic" picks by name
+.\engine\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
 ```
 
 Say "ei luna" and a command. The text is in the `transcricao` line:
@@ -56,6 +59,37 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 - `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.
   `--help` shows everything.
 
+### Keep it running
+
+Nothing here starts Luna with Windows. For that, run this once, in PowerShell, in this folder. It creates a task in
+Task Scheduler, without the defaults that do not suit a program for 24 hours a day (closed after 72 h, low priority,
+off on battery):
+
+```powershell
+$exe = ".\engine\target\release\luna_engine.exe"     # in the release package: .\luna_engine.exe
+New-Item -ItemType Directory -Force comandos | Out-Null
+$task = @{
+    TaskName  = "Luna"
+    Action    = New-ScheduledTaskAction -Execute cmd.exe -WorkingDirectory "$PWD" -Argument (
+        # with only the light model installed: --texto --stt-model cohere-nano-int8
+        "/c $exe --mic --texto >> comandos\luna.jsonl 2>> comandos\luna.log")
+    # every minute: if it is already open nothing happens, and if it ended, for whatever reason, it opens again
+    Trigger   = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
+    Settings  = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit 0 -Priority 5 `
+        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    # only while you are logged on: without that there is no microphone
+    Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
+}
+Register-ScheduledTask @task
+```
+
+Run the same command by hand first, and see that it writes your commands: a task that fails opens again every minute, and
+the reason is only in `comandos\luna.log`. It opens within a minute, in a window that stays empty. The text goes to `comandos\luna.jsonl`, which keeps **everything
+that was said to Luna** and grows until you delete it, and the messages go to `comandos\luna.log`. In a file, accents come as `\u00e9`; to read it:
+`Get-Content comandos\luna.jsonl | ConvertFrom-Json | Where-Object transcricao | ForEach-Object texto`. To stop it, run
+`Disable-ScheduledTask Luna` and close the window (`Enable-ScheduledTask Luna` brings it back); to remove the task,
+`Unregister-ScheduledTask Luna`. Do that before `install.ps1` too: it cannot replace a program that is open.
+
 ## Results
 
 On a Ryzen 7 7800X3D with a headset (Astro A50), one speaker. How each was measured, and its limits, is in the
@@ -63,10 +97,10 @@ folder of each step and in [`engine/REPORT.md`](engine/REPORT.md).
 
 | | |
 |---|---|
-| "ei luna" detected, near the microphone / with the TV on | 20 of 20 / 17 of 20 |
+| "ei luna" detected, near the microphone / with the TV on | 20 of 20 / 15 to 17 of 20 (it changes when the same audio starts up to 70 ms later) |
 | false alarms in 16.4 h of Portuguese speech | 0.06 per hour |
-| commands with hesitations cut in the middle | 0 of 60 |
-| end of speech → command closed | median 0.26 s, mean 0.87 s |
+| commands with hesitations cut in the middle | 0 of 60; 5 of 480 (1%) with the same 60 started at 8 different points |
+| end of speech → command closed | median 0.26 s, mean 0.91 s |
 | command closed within a minute with a TV talking, as loud as it was / 10 dB lower (some of the TV may come along) | 18 of 24 / 24 of 24 |
 | command closed → text | 0.4 to 0.7 s |
 | words wrong, over 540 clips clean and with noise | 2.2% |
@@ -85,6 +119,7 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 | `vad/` | where the command starts and ends: library, small program and the two models |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
+| `scripts/` | what the release package needs: the license notices of the crates and its README |
 
 Until 2026-12-22 the last three were repositories of their own (luna-wakeword, luna-vad and luna-stt); their history
 came along.

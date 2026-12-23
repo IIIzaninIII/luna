@@ -1,8 +1,8 @@
 r"""Phase C: listen to and label the clips saved by the engine's mining mode (luna_engine --mine).
 
 Run (in PowerShell, from the mining folder):
-    ..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 label.py             (labels what is left)
-    ..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 label.py --summary   (summary only)
+    ..\..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 label.py             (labels what is left)
+    ..\..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 label.py --summary   (summary only)
 Options: --dir D (default: captures, next to this file), --all (also the clips that did not fire;
 by default only the firings, which are what matters for false alarms).
 The summary also gives the false alarms per hour at other thresholds. There is no number for a threshold with

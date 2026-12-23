@@ -1,4 +1,5 @@
-"""Downloads the candidate weights into models/, at the root of the repository (about 12.6 GB; the CPU candidates alone, 4.7 GB), each one pinned to a revision.
+"""Downloads the candidate weights into models/, at the root of the repository, each one pinned to a revision: about
+12.6 GB, or 7.8 GB for the CPU candidates alone. What is already there (install.ps1 puts Cohere there) stays.
 
 Usage: uv run python download.py [candidate ...]
 """
@@ -26,7 +27,6 @@ CANDIDATES = {
             "decoder_model_merged_quantized.onnx",
             "decoder_model_merged_quantized.onnx.data",
             "tokenizer.json",
-            "README.md",
         ],
     ),
     "parakeet-v3-int8": (
@@ -55,7 +55,6 @@ CANDIDATES = {
             "decoder_model_merged_quantized.onnx",
             "decoder_model_merged_quantized.onnx.data",
             "tokenizer.json",
-            "README.md",
         ],
     ),
     "whisper-turbo": (

@@ -2,8 +2,9 @@
 //! it (--comando) and what it says (--texto).
 //!
 //! Modes:
+//!   luna_engine --version
 //!   luna_engine --list
-//!   luna_engine --mic [N | name]       live; prints the detections (e.g. --mic A50)
+//!   luna_engine --mic [N | name]       live; prints the detections (e.g. --mic "A50 Mic")
 //!   luna_engine --wav file.wav         offline; detections and max score (--json writes the scores)
 //!   luna_engine --protocol             raw int16 on stdin, JSON lines on stdout
 //!                                      (the protocol of the comparison harness's Python workers)
@@ -26,7 +27,6 @@ mod capture;
 mod detector;
 mod mining;
 mod process;
-mod resample;
 mod text;
 
 use std::io::{Read, Write};
@@ -38,7 +38,8 @@ use ort::session::Session;
 
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
 /// Silero VAD + Smart Turn and the command state machine live in ../vad.
-use luna_vad::{self as turno, wav};
+use luna_vad::json::text as json_text;
+use luna_vad::{self as turno, resample, wav};
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
 /// and loud TV (see wakeword/train/ei_luna_r2/RESULTS.md).
@@ -97,13 +98,15 @@ struct Options {
 
 const HELP: &str = "\
 usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --protocol) [options]
+An option that does nothing with the others given only gets a warning, but --record, --mine and --json, which should
+leave a file, are then an error (not in --protocol). So are two of --list, --mic and --wav, and --out with --no-wav.
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
                     exe, or in wakeword/ in this repository)
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav); a file
-                    that is already there is an error
+                    that is already there is an error, and after some 35 h it goes on in FILE_2.wav
   --no-eco          no EcoQoS and no memory trimming; keeps the priority it was started with
   --verbose         (--mic) prints the max score every 10 s
   --mine DIR        (--mic, --wav) saves 3 s before + 1 s after every score >= --collect
@@ -153,10 +156,63 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
     --names FILE         names the text may have, one per line, in UTF-8 (default: nomes.txt next to the exe or in
                          this repository, if there is one)
   --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
-                    speech (1 s replayed on waking); cannot be used with --micro";
+                    speech (1 s replayed on waking); cannot be used with --micro
+  --version         prints the version";
 
-fn read_options() -> Result<Options, String> {
-    let mut a = std::env::args().skip(1).peekable();
+/// Where the option works, if it does nothing with the others given.
+fn needs(o: &Options, option: &str) -> Option<&'static str> {
+    let (mic, wav) = (matches!(o.mode, Mode::Mic(_)), matches!(o.mode, Mode::Wav(_)));
+    let only = match option {
+        "--record" | "--verbose" if !mic => "with --mic",
+        "--no-eco" if !mic && !matches!(o.mode, Mode::Protocol) => "with --mic or --protocol",
+        "--json" if !wav || o.comando => "with --wav, without --comando",
+        "--mine" | "--collect" if !mic && (!wav || o.comando) => "with --mic, or with --wav without --comando",
+        "--collect" if o.mine.is_none() => "with --mine",
+        "--suspect" if o.micro.is_none() => "with --micro",
+        "--model" | "--threshold" | "--micro" | "--cascata" if o.no_trigger => "without --no-trigger",
+        "--stt-model" | "--names" if !o.texto => "with --texto",
+        "--vad-model" if !o.comando && !o.cascata => "with --comando or --cascata",
+        "--out" | "--no-wav" | "--keep" | "--turn-threshold" | "--pause-ms" | "--reask-ms" | "--long-silence-ms"
+        | "--story-after-s" | "--story-pause-ms" | "--story-reask-ms" | "--story-silence-ms" | "--min-speech-ms"
+        | "--min-command-ms" | "--pre-pad-ms" | "--turn-pre-ms" | "--wait-s" | "--max-s" | "--piece-s"
+        | "--piece-max-s" | "--far-db" | "--far-s" | "--vad-threshold" | "--turn-model"
+            if !o.comando =>
+        {
+            "with --comando"
+        }
+        "--keep" if o.out_dir.is_none() => "without --no-wav",
+        "--tail-s" | "--trim-end-ms" if !wav || !o.comando => "with --wav --comando",
+        _ => return None,
+    };
+    Some(only)
+}
+
+/// Warns of the options that do nothing. One that should leave a file is an error, except in --protocol: the program on
+/// the other side may have always sent it.
+fn check_options(o: &Options, given: &[String]) -> Result<(), String> {
+    let has = |op: &&str| given.iter().any(|g| g == op);
+    if !has(&"--protocol") {
+        if given.iter().filter(|g| ["--list", "--mic", "--wav"].contains(&g.as_str())).count() > 1 {
+            return Err("only one of --list, --mic and --wav at a time, and only once".into());
+        }
+        if has(&"--out") && has(&"--no-wav") {
+            return Err("--out does nothing with --no-wav: use one".into());
+        }
+    }
+    for op in given {
+        let Some(only) = needs(o, op) else { continue };
+        let text = format!("{op} only works {only}");
+        if ["--record", "--mine", "--json"].contains(&op.as_str()) && !matches!(o.mode, Mode::Protocol) {
+            return Err(text);
+        }
+        note!("warning: {text}; ignored");
+    }
+    Ok(())
+}
+
+fn read_options(args: Vec<String>) -> Result<Options, String> {
+    let mut a = args.into_iter().peekable();
+    let mut given = Vec::new();
     let mut mode = None;
     let mut o = Options {
         mode: Mode::List,
@@ -185,7 +241,7 @@ fn read_options() -> Result<Options, String> {
         tail_s: 3.0,
         trim_end_ms: 0,
     };
-    let value = |a: &mut std::iter::Peekable<std::iter::Skip<std::env::Args>>, op: &str| {
+    let value = |a: &mut std::iter::Peekable<std::vec::IntoIter<String>>, op: &str| {
         a.next().ok_or_else(|| format!("{op} needs a value"))
     };
     let number = |s: String, op: &str| {
@@ -197,6 +253,7 @@ fn read_options() -> Result<Options, String> {
         n.ok_or("--keep must be a whole number, 1 or more (--no-wav keeps none)")
     };
     while let Some(arg) = a.next() {
+        given.push(arg.clone());
         match arg.as_str() {
             "--list" => mode = Some(Mode::List),
             "--mic" => {
@@ -292,6 +349,10 @@ fn read_options() -> Result<Options, String> {
                 send(HELP)?;
                 std::process::exit(0);
             }
+            "--version" => {
+                send(concat!("luna_engine ", env!("CARGO_PKG_VERSION")))?;
+                std::process::exit(0);
+            }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
         }
     }
@@ -303,6 +364,7 @@ fn read_options() -> Result<Options, String> {
     if o.no_trigger && !(o.comando && matches!(o.mode, Mode::Wav(_))) {
         return Err("--no-trigger only works with --wav --comando".into());
     }
+    check_options(&o, &given)?;
     Ok(o)
 }
 
@@ -316,16 +378,13 @@ fn repo_dir() -> Option<PathBuf> {
     exe_dir().and_then(|d| d.ancestors().nth(3).map(Path::to_path_buf))
 }
 
-/// A file next to the exe if it is there, otherwise in the repository.
+/// A file next to the exe or in the repository, if it exists.
+fn near(rel: &str) -> Option<PathBuf> {
+    [exe_dir(), repo_dir()].into_iter().flatten().map(|d| d.join(rel)).find(|p| p.exists())
+}
+
 fn default_file(rel: &str) -> PathBuf {
-    let candidates = [exe_dir(), repo_dir()];
-    for dir in candidates.iter().flatten() {
-        let p = dir.join(rel);
-        if p.exists() {
-            return p;
-        }
-    }
-    PathBuf::from(rel)
+    near(rel).unwrap_or(rel.into())
 }
 
 /// A model that comes with a part of this repository: next to the exe (the release package) or in the part's folder.
@@ -341,25 +400,28 @@ fn stt_folder(model: &Path) -> PathBuf {
 
 /// The list of names for --texto: --names, or a nomes.txt if there is one.
 fn read_names(o: &Options) -> Result<Vec<String>, String> {
-    let default = || Some(default_file("nomes.txt")).filter(|p| p.exists());
-    let Some(file) = o.names.clone().or_else(default) else { return Ok(Vec::new()) };
+    let Some(file) = o.names.clone().or_else(|| near("nomes.txt")) else { return Ok(Vec::new()) };
     luna_stt::names::read_file(&file)
 }
 
-fn ort_path(o: &Options) -> PathBuf {
-    if let Some(p) = &o.ort {
-        return p.clone();
-    }
-    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
-        return p.into();
-    }
-    default_file("onnxruntime.dll")
+/// Always the path of a file that exists: with a bare name Windows would look for it by itself, and find the old one
+/// in System32.
+fn ort_path(o: &Options) -> Result<PathBuf, String> {
+    let given = o.ort.clone().or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from));
+    let Some(p) = given else {
+        let missing = "onnxruntime.dll is not next to luna_engine.exe nor in this repository: run install.ps1, or use --ort";
+        return near("onnxruntime.dll").ok_or(missing.into());
+    };
+    // a relative path may start at the exe folder too, as in ort
+    let found = exe_dir().map(|d| d.join(&p)).filter(|f| f.is_file()).or_else(|| std::path::absolute(&p).ok());
+    let missing = || format!("ONNX Runtime not found: {} (from --ort or ORT_DYLIB_PATH)", p.display());
+    found.filter(|f| f.is_file()).ok_or_else(missing)
 }
 
 /// ONNX Runtime with 1 thread and no busy spinning (same as the comparison harness's
 /// economical ONNX settings).
 fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String> {
-    let dll = ort_path(o);
+    let dll = ort_path(o)?;
     ort::init_from(&dll)
         .map_err(|e| format!("load {}: {e}", dll.display()))?
         .with_name("luna_engine")
@@ -418,7 +480,6 @@ fn new_detector(o: &Options, env: &ort::environment::Environment) -> Result<Casc
 }
 
 fn new_trigger(o: &Options, env: &ort::environment::Environment, strict: bool) -> Result<Trigger, String> {
-    // Extension point: Trigger::with_verifier(...) (a verifier in Rust, not planned).
     Ok(Trigger::new(Box::new(new_detector(o, env)?), Gate::new(o.threshold, INTERVAL, strict)))
 }
 
@@ -568,21 +629,6 @@ fn round_to(x: f64, places: i32) -> f64 {
     (x * m).round() / m
 }
 
-fn json_text(s: &str) -> String {
-    let mut r = String::with_capacity(s.len() + 2);
-    r.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => r.push_str("\\\""),
-            '\\' => r.push_str("\\\\"),
-            c if (c as u32) < 0x20 => r.push_str(&format!("\\u{:04x}", c as u32)),
-            c => r.push(c),
-        }
-    }
-    r.push('"');
-    r
-}
-
 // ---------------------------------------------------------------- --wav
 
 /// Detections: score >= threshold and >= 2 s since the last one.
@@ -649,7 +695,7 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
         return Err("audio shorter than 80 ms".into());
     }
     if let Some(m) = miner.as_mut() {
-        m.status()?;
+        m.finish()?;
     }
     let dur = audio.len() as f64 / RATE as f64;
     let ms_per_s = round_to(1000.0 * spent.as_secs_f64() / dur, 2);
@@ -867,6 +913,29 @@ fn lose(cmd: &mut Option<turno::Comando>, out: &mut Option<CommandOut>) -> Resul
     Ok(())
 }
 
+/// Notices a microphone that gives nothing but zeros: on mute, or a headset that cuts the noise while nobody speaks.
+#[derive(Default)]
+struct Mute {
+    seconds: f64,
+    told: bool,
+}
+
+impl Mute {
+    const MINUTES: u32 = 10;
+
+    /// True once, after 10 min of zeros, and again only after sound came back.
+    fn heard(&mut self, x: &[f32], rate: u32) -> bool {
+        if x.iter().any(|&s| s != 0.0) {
+            *self = Mute::default();
+            return false;
+        }
+        self.seconds += x.len() as f64 / rate as f64;
+        let tell = !self.told && self.seconds >= 60.0 * Mute::MINUTES as f64;
+        self.told |= tell;
+        tell
+    }
+}
+
 fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
     // without --comando it only shows or collects detections (--mine), and may run next to the assistant
     if o.comando && !process::take_name("luna_engine_mic_comando") {
@@ -887,6 +956,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let (mut glitches, mut last_warning) = (0u64, None);
     let (mut dropped, mut told, mut last_dropped) = (0f64, 0f64, None);
     let mut selector = selector.unwrap_or(capture::Selector::Default);
+    let (mut mute, mut heard_last) = (Mute::default(), None);
     let (mut to_record, mut recorder) = (o.record.as_ref(), None);
     let mut miner = match &o.mine {
         Some(p) => {
@@ -896,10 +966,9 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         None => None,
     };
     loop {
-        let cap = match capture::open(&selector) {
+        let mut cap = match capture::open(&selector) {
             Ok(c) => c,
-            // an index that does not exist at startup: probably a typo
-            Err(e) if matches!(selector, capture::Selector::Index(_)) => return Err(e),
+            Err(e) if capture::no_such_index(&selector) => return Err(e),
             Err(e) => {
                 note!("{} microphone unavailable: {e}; retrying in 5 s", process::now());
                 std::thread::sleep(Duration::from_secs(5));
@@ -907,8 +976,14 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
             }
         };
         note!("{} listening: {} ({} Hz, {} channel(s))", process::now(), cap.name, cap.rate, cap.channels);
-        if let (capture::Selector::Index(_) | capture::Selector::Name(_), Some(id)) = (&selector, &cap.id) {
+        if let Some(doubt) = &cap.doubt {
+            note!("{} warning: {doubt}", process::now());
+        }
+        if let (false, Some(id)) = (matches!(selector, capture::Selector::Default), &cap.id) {
             selector = capture::Selector::Id(id.clone(), cap.name.clone());
+        }
+        if heard_last.replace(cap.name.clone()).is_some_and(|last| last != cap.name) {
+            mute = Mute::default(); // another microphone, with minutes of its own
         }
         // only now: a microphone that does not open must not leave an empty file, in the way of the next try
         if let Some(file) = to_record.take() {
@@ -928,8 +1003,17 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                 );
                 (told, last_dropped) = (dropped, Some(Instant::now()));
             }
-            match cap.rx.recv_timeout(Duration::from_secs(5)) {
+            match cap.inbox.next(Duration::from_secs(5)) {
                 Ok(capture::Message::Audio(x)) => {
+                    if mute.heard(&x, cap.rate) {
+                        note!(
+                            "{} only digital silence from {} for {} min: normal in a headset that cuts the noise while \
+                             nobody speaks; if somebody spoke, see if the microphone is on mute",
+                            process::now(),
+                            cap.name,
+                            Mute::MINUTES
+                        );
+                    }
                     audio16.clear();
                     match res.as_mut() {
                         Some(r) => r.process(&x, &mut audio16),
@@ -1009,7 +1093,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
 }
 
 fn main() {
-    let r = read_options().and_then(|mut o| match std::mem::replace(&mut o.mode, Mode::List) {
+    let r = read_options(std::env::args().skip(1).collect()).and_then(|mut o| match std::mem::replace(&mut o.mode, Mode::List) {
         Mode::List => capture::list(),
         Mode::Mic(sel) => mic_mode(&o, sel),
         Mode::Wav(file) => wav_mode(&o, &file),
@@ -1024,6 +1108,60 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_microphone_is_told_once_until_sound_comes_back() {
+        let mut mute = Mute::default();
+        let mut minutes = |n, value: f32| (0..n).filter(|_| mute.heard(&[value; 6000], 100)).count();
+        assert_eq!(minutes(9, 0.0), 0);
+        assert_eq!(minutes(1, 0.0), 1);
+        assert_eq!(minutes(100, 0.0), 0);
+        assert_eq!(minutes(1, 1e-6), 0);
+        assert_eq!(minutes(9, 0.0), 0);
+        assert_eq!(minutes(20, 0.0), 1);
+    }
+
+    fn options(line: &str) -> Result<Options, String> {
+        read_options(line.split(' ').map(String::from).collect())
+    }
+
+    #[test]
+    fn what_would_leave_no_file_is_refused() {
+        for line in [
+            "--wav a.wav --record r.wav",
+            "--wav a.wav --comando --mine d",
+            "--wav a.wav --texto --json j",
+            "--wav a.wav --wav b.wav",
+            "--mic A50 --wav a.wav",
+            "--mic --comando --out d --no-wav",
+        ] {
+            assert!(options(line).is_err(), "{line}");
+        }
+        for line in ["--mic --record r.wav --texto --mine d", "--wav a.wav --mine d --json j", "--mic A50 --no-wav"] {
+            assert!(options(line).is_ok(), "{line}");
+        }
+        assert!(options("--protocol --record r.wav --mine d --json j --verbose --tail-s 1 --out d --no-wav").is_ok());
+    }
+
+    /// The options in the --help below the line of this one, further to the right.
+    fn below(option: &str) -> Vec<&'static str> {
+        let after = HELP.split_once(&format!("\n  {option} ")).unwrap().1;
+        let lines = after.lines().skip(1).take_while(|l| !l.starts_with("  --"));
+        lines.filter_map(|l| l.trim_start().split(' ').next().filter(|w| w.starts_with("--"))).collect()
+    }
+
+    #[test]
+    fn the_options_of_comando_and_texto_say_that_they_need_it() {
+        let (alone, comando) = (options("--wav a.wav").unwrap(), options("--wav a.wav --comando").unwrap());
+        assert!(below("--comando").len() > 20 && below("--texto").len() == 2);
+        for op in below("--comando").into_iter().filter(|&op| op != "--no-trigger") {
+            assert!(needs(&alone, op).is_some(), "{op}");
+            assert_eq!(needs(&comando, op), None, "{op}");
+        }
+        for op in below("--texto") {
+            assert!(needs(&comando, op).is_some(), "{op}");
+        }
+    }
 
     #[test]
     fn a_failure_ends_only_the_recording() {

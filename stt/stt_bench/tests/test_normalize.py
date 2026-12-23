@@ -18,6 +18,15 @@ from normalize import mark, normalize, references, strip_accents
         ("custa 1.500 reais", "custa mil e quinhentos reais"),
         ("Hã, procura uma receita", "procura uma receita"),
         ("pra sala", "para sala"),
+        ("alarme às 12:30h", "alarme às doze e trinta"),
+        ("toca a 3ª música", "toca a terceira música"),
+        ("a 21ª faixa", "a vigésima primeira faixa"),
+        ("no dia 1º", "no dia primeiro"),
+        ("ar em 23º na sala", "ar em vinte e três graus na sala"),
+        ("ar em 23 ºC", "ar em vinte e três graus"),
+        ("cerveja a 5ºC", "cerveja a cinco graus"),
+        ("quanto é 10.5 mais 1", "quanto é 10,5 mais um"),
+        ("Um-hum, liga a luz", "liga a luz"),
     ],
 )
 def test_same_command(written, spoken):

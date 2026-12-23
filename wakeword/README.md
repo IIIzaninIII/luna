@@ -7,7 +7,8 @@ and was trained on three sources:
 - local pt-BR TTS;
 - real recordings of the author.
 
-It runs on a custom Rust engine ([`luna_engine`](../engine)), which uses about 13 MB of RAM and less than 0.1% of the CPU.
+It runs on a custom Rust engine ([`luna_engine`](../engine)), which uses about 13 MB of RAM and 0.12% of the CPU
+(2% of one core of a Ryzen 7 7800X3D).
 
 ## Results of the model in use (`models/ei_luna_r2.onnx`, threshold 0.45)
 

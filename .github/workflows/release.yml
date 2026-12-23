@@ -1,28 +1,29 @@
 name: Release
 
 # A tag v* builds the Windows package and publishes it as a GitHub release.
-# Run it by hand (workflow_dispatch) to build the same package as an artifact, without publishing.
+# Run it by hand (workflow_dispatch) to build the same package as an artifact, without publishing, on a tag too.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
+# only the last job may write, and it runs nothing that was built or downloaded here
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   package:
+    needs: ci
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install (everything but the speech model, which install.ps1 downloads on the user's side) and test
+      - name: Install (everything but the speech model, which install.ps1 downloads on the user's side)
         shell: powershell
-        run: |
-          .\install.ps1 -Model none
-          Set-Location engine
-          cargo test --release --locked
-          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+        run: .\install.ps1 -Model none
 
       - name: Assemble the package
         shell: pwsh
@@ -30,9 +31,15 @@ jobs:
           $name = if ($env:GITHUB_REF_TYPE -eq "tag") { "luna-$env:GITHUB_REF_NAME-windows-x64" } else { "luna-dev-windows-x64" }
           $d = "dist\$name"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item engine\target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE, README.md $d
+          Copy-Item engine\target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE $d
+          Copy-Item scripts\package-README.md $d\README.md
           Copy-Item -Recurse licenses $d
           Copy-Item vad\LICENSES\* $d\licenses
+          foreach ($part in "wakeword", "vad", "stt") { Copy-Item $part\NOTICE $d\licenses\$part-NOTICE.txt }
+          # what is linked into the exe: the crates and the standard library of Rust
+          python scripts\crate_licenses.py $d\licenses\rust-crates.txt
+          if ($LASTEXITCODE -ne 0) { throw "crate_licenses.py failed ($LASTEXITCODE)" }
+          Copy-Item "$(rustc --print sysroot)\share\doc\rust\COPYRIGHT-library.html" $d\licenses\rust-std.html
           New-Item -ItemType Directory $d\models | Out-Null
           Copy-Item wakeword\models\ei_luna_r2.onnx, vad\models\*.onnx $d\models
           "NAME=$name" | Out-File -Append $env:GITHUB_ENV
@@ -42,6 +49,13 @@ jobs:
         working-directory: dist/${{ env.NAME }}
         run: |
           python -c "import wave; w = wave.open('silence.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(320000)); w.close()"
+          $version = .\luna_engine.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine --version failed ($LASTEXITCODE)" }
+          $version
+          # tag v1.2.3: the program is to say 1.2.3 (engine/Cargo.toml)
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and ("$version" -split "\s+") -notcontains $env:GITHUB_REF_NAME.Substring(1)) {
+            throw "the tag is $env:GITHUB_REF_NAME, and the program says '$version'"
+          }
           .\luna_engine.exe --wav silence.wav --comando --no-wav
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
           Remove-Item silence.wav
@@ -64,13 +78,23 @@ jobs:
           name: ${{ env.NAME }}
           path: dist/${{ env.NAME }}.zip
 
+  publish:
+    needs: package
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # the artifact of this run
+      contents: write # the release
+    steps:
       - name: Publish the release
-        if: github.ref_type == 'tag'
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          $notes = @"
-          Windows x64 package: unzip, run ``powershell -ExecutionPolicy Bypass -File install.ps1`` to download the speech model (3.1 GB; ``-Model cohere-nano-int8`` for the light one), and then ``luna_engine.exe --mic --texto``.
-          "@
-          gh release create $env:GITHUB_REF_NAME "dist\$env:NAME.zip" --title "Luna $env:GITHUB_REF_NAME" --notes $notes
+          name="luna-$GITHUB_REF_NAME-windows-x64"
+          gh run download "$GITHUB_RUN_ID" --name "$name" --dir dist
+          cat > notes.md <<'END'
+          Windows x64 package: unzip it and, in PowerShell, in its folder, run `powershell -ExecutionPolicy Bypass -File install.ps1` to download the speech model (3.1 GB; `-Model cohere-nano-int8` for the light one), and then `.\luna_engine.exe --mic --texto`. It needs the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64). The README.md inside has the rest.
+          END
+          gh release create "$GITHUB_REF_NAME" "dist/$name.zip" --verify-tag --title "Luna $GITHUB_REF_NAME" --notes-file notes.md

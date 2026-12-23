@@ -64,19 +64,27 @@ fn words(text: &str) -> Vec<Range<usize>> {
 
 /// Where each name could be: as many words, up to a third of the letters away; or the same letters split in one
 /// word more or less ("you tube"). Names of fewer than 4 letters need the same letters: too many words look
-/// like them.
+/// like them. A hyphen or an apostrophe ends a word on both sides, but where that leaves a short piece in the name, the
+/// text needs one too: "e mais" is not "E-mail", nor "da vida" "D'Ávila".
 pub fn candidates(text: &str, names: &[String]) -> Vec<Candidate> {
     let words = words(text);
     let mut found = Vec::new();
     for name in names {
         let letters = fold(name);
         let size = name.split_whitespace().count();
+        let pieces: Vec<usize> = self::words(name).into_iter().map(|r| fold(&name[r]).len()).collect();
+        let long = pieces.iter().all(|&letters| letters >= 4);
         let limit = if letters.len() < 4 { 0 } else { letters.len() / 3 };
-        for n in size.saturating_sub(1).max(1)..=size + 1 {
-            for group in words.windows(n) {
+        for n in size.saturating_sub(1).max(1)..=size.max(pieces.len()) + 1 {
+            for (i, group) in words.windows(n).enumerate() {
                 let range = group[0].start..group[n - 1].end;
                 let written = &text[range.clone()];
-                let limit = if n == size { limit } else { 0 };
+                // the "Ávila" of "D'Ávila" is not the whole name
+                let glued = |a: usize, b: usize| b < words.len() && !text[words[a].end..words[b].start].contains(char::is_whitespace);
+                let part = n < pieces.len() && ((i > 0 && glued(i - 1, i)) || glued(i + n - 1, i + n));
+                let joined = || written.split_whitespace().count() == size;
+                let near = (n == size && !part) || (n == pieces.len() && (long || joined()));
+                let limit = if near { limit } else { 0 };
                 if !letters.is_empty() && !names.iter().any(|n| n == written) && distance(&fold(written), &letters) <= limit {
                     let same = written.to_lowercase() == name.to_lowercase();
                     found.push(Candidate { range, name: name.clone(), same });
@@ -174,6 +182,22 @@ mod tests {
     fn short_or_distant_words_are_left_alone() {
         assert_eq!(found("liga a luz da sala", "Lua"), []);
         assert_eq!(found("abre a planilha de gastos", "Djavan"), []);
+    }
+
+    #[test]
+    fn a_hyphen_or_an_apostrophe_keeps_the_tolerance() {
+        let one = |text: &str| vec![(text.to_string(), false)];
+        assert_eq!(found("liga para o Jean-Pol.", "Jean-Paul"), one("Jean-Pol"));
+        assert_eq!(found("liga para o Jean Pol.", "Jean-Paul"), one("Jean Pol"));
+        assert_eq!(found("liga para o Jeanpol.", "Jean-Paul"), one("Jeanpol"));
+        for text in ["D'Ávela", "D’Avela", "Davela"] {
+            assert_eq!(found(&format!("fala com {text} agora"), "D'Ávila"), one(text));
+        }
+        assert_eq!(found("abre o e-meil", "E-mail"), one("e-meil"));
+        assert_eq!(found("liga para o Jean-Paul", "Jean-Paul"), []);
+        assert_eq!(found("fala com D'Ávila agora", "D'Ávila"), []); // not "D'D'Ávila"
+        assert_eq!(found("e mais uma coisa da vida", "E-mail"), []);
+        assert_eq!(found("e mais uma coisa da vida", "D'Ávila"), []);
     }
 
     #[test]

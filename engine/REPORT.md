@@ -21,16 +21,21 @@ Date: 2026-12-19. Machine: Ryzen 7 7800X3D (16 threads), 32 GB, Windows 11. Micr
 ## Usage
 
 ```
-luna_engine --list
-luna_engine --mic [N | part of the name]      live; prints the detections (e.g. --mic A50)
+luna_engine --help | --version | --list
+luna_engine --mic [N | part of the name]      live; prints the detections (e.g. --mic "A50 Mic")
 luna_engine --wav file.wav [--json out.json]  offline: detections and max score (+ per-frame scores)
 luna_engine --protocol                        the comparison harness's worker protocol (stdin int16, JSON)
-options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --verbose
+options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco
+         --verbose  --record FILE.wav   (with --mic: the max score every 10 s; the 16 kHz audio the model hears)
          --mine DIR [--collect 0.3]   (phase C; with --mic or --wav)
          --micro X_micro_audio.onnx [--suspect 0.1]   (phase F cascade)
-         --comando [--out DIR | --no-wav] [--turn-threshold 0.95 ...]   (command cutting; see below)
+         --comando [--out DIR | --no-wav] [--keep 50] [--turn-threshold 0.95 ...]   (command cutting; see below)
+           with --wav: [--no-trigger] [--tail-s 3] [--trim-end-ms MS]
+         --texto [--stt-model M] [--names FILE]   (--comando, and what was said in each command; see ../stt)
          --cascata   (Silero VAD always on in front of the wake-word model; off by default)
 ```
+
+The `--help` has all the options, with the defaults. `--texto` needs a speech model, which `install.ps1` downloads.
 
 - **Mining (phase C, `src\mining.rs`):** with `--mine DIR`, every time the score goes above `--collect` (default 0.3)
   the engine writes 3 s before and 1 s after to `DIR\<date_time>_<n>.wav` and a line to `DIR\events.jsonl` (max score,
@@ -40,13 +45,18 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 - **A file that cannot be written does not stop `--mic`.** The engine says so on stderr and keeps listening: `--record`
   ends there, and `--mine` loses that clip only (its WAV is whole or deleted, and gets a line after that). If the mining
   folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
-  the program, and so does a `--record` file that is already there: it is never replaced.
+  the program, and so does a `--record` file that is already there: it is never replaced. Before 4 GB, after some 35 h,
+  a recording goes on in `<name>_2.wav`, `_3`...
 
+- **Options that do nothing** in the mode chosen get a warning on stderr. `--record`, `--mine` and `--json`, which should
+  leave a file, are an error then, except in `--protocol`, which accepts all that it did.
 - **One assistant at a time.** A second `--mic --comando` (or `--texto`) ends with an error, because both would hear and
   do every command. `--mic` without them, as in mining, may run next to it, and so may `--protocol` and `--wav`.
 - **Audio that does not get to the engine (`--mic`).** The capture holds 5 s of audio while the engine cannot take it: a
   processor with no time for it, or text selected in the old console window, which stops the program. What comes after
   that is dropped, and stderr says how much.
+- **A microphone on mute (`--mic`)** gives zeros instead of an error. After 10 min of nothing but zeros stderr says so,
+  once until sound comes back. It may be nothing: the A50 also gives exact zeros while nobody speaks.
 
 - The model is an argument (`--model`, default `models\ei_luna_r2.onnx` with `--threshold` 0.45
   since the evening of 2026-12-19 (before that r1, at 0.4 and 0.45; see `train\ei_luna_r2\RESULTS.md`); before
@@ -57,12 +67,14 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 - The default model is looked up next to the exe, then in `wakeword\` in the repository
   (`engine\target\release\..\..\..`).
 - ONNX Runtime is loaded dynamically (crate `ort` 2.0.0-rc.15 with `load-dynamic`, no
-  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it)
-  (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
-- `--mic A50` is more robust than `--mic 0`: the A50 is wireless and, if it turns off, the
-  indices change. Either way, after the first opening the engine reopens by device **ID** (not by
-  index). A non-existent index at startup is an error; a missing microphone later (headset off) is
-  waited for in a loop, every 5 s.
+  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it);
+  never the older one that Windows has in System32 (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
+- A name is more robust than a number in `--mic`: the A50 is wireless and, if it turns off, the
+  indices change. Prefer `--mic "A50 Mic"` to `--mic A50`, which is also in the name of its other input, "A50 Stream
+  Out". With several, the engine takes the only one that does not look like an output, or else the first, and
+  lists them on stderr. Either way, after the first opening the engine reopens by device **ID** (not by
+  index), or by the exact full name if no device has that ID anymore, as after a new driver. A non-existent index at startup is an error; any other failure, such as a microphone that is busy
+  or missing (headset off), is tried again every 5 s.
 - `--protocol` accepts `--model` and `--threshold`; it does not take positional `ENGINE THRESHOLD`
   arguments like the harness's `trabalhador.py`. Its JSON keys (`pronto`, `det`, `nota`, `ms_por_s`) are
   the harness's protocol and stay in Portuguese.
@@ -99,10 +111,10 @@ format; a new format would need the engine updated.
 
 ### Files
 
-`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
-`Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
+`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs` (cpal), `src\process.rs`
 (priority/EcoQoS), `src\text.rs` (`--texto`), `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper
-log-mel, Smart Turn, the command state machine and the WAV files are the `luna_vad` crate ([`vad/`](../vad)).
+log-mel, Smart Turn, the command state machine, the resampler and the WAV files are the `luna_vad` crate
+([`vad/`](../vad)).
 Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)
@@ -216,14 +228,11 @@ whole process tree summed; `results\side_by_side.py`):
   10 min). The pages inference uses come back on their own; nothing is lost. `--no-eco` also turns this off.
 - **Resampling:** port of livekit's `_resample.py` (polyphase FIR, Kaiser, ~90 dB). After resampling it
   converts to int16 (as the task asks and as it arrives through the protocol) and back to float.
-- **Extension points (later phases):**
+- **Extension point (later phases):**
   - `Cascade::standard_only(standard).with_light(micro, suspect_threshold)`: the micro model always runs;
     when it suspects, the standard model restarts from the warmed-up state, gets the last 2 s (the context
     of the word) and stays on for 2 more seconds after the last suspicion. With no micro model, everything
     goes to the standard model. (Used in phase F, see below.)
-  - `Trigger::with_verifier(v, seconds)`: after every trigger it calls
-    `Verifier::confirm(&[i16] of the last seconds, score)`; if it refuses, there is no detection.
-    It compiles but has not been exercised (the phase D verifier stayed in Python).
 
 ## Live test with a script (2026-12-19, 12:11)
 
@@ -322,8 +331,8 @@ fastest) and used 13 MB of RAM against 79 MB.
 
 ## Vectorized resampler (2026-12-20)
 
-`src\resample.rs` took 3.6 ms per second of 48 kHz audio, almost half of what r2 costs (7.5 ms/s). Its
-filter is the same, but the dot product now runs over contiguous slices in 8 independent lanes, which the
+The resampler (now `vad\src\resample.rs`) took 3.6 ms per second of 48 kHz audio, almost half of what r2 costs
+(7.5 ms/s). Its filter is the same, but the dot product now runs over contiguous slices in 8 independent lanes, which the
 compiler turns into SIMD (plain SSE2, no `unsafe`). Benchmark of the filter alone, 80 ms blocks:
 
 | resampler | ms per second of 48 kHz audio | filter |
@@ -340,6 +349,26 @@ compiler turns into SIMD (plain SSE2, no `unsafe`). Benchmark of the filter alon
   settings. CPU went from **2.13% to 1.95% of one core**, about −8.5%. The working set stayed the same
   (13.7 against 13.6 MB). The gain is smaller than the benchmark suggests (−1.8 ms/s instead of −3).
   This is one 5-minute run.
+
+## Two copies of the model 40 ms apart (2026-12-23: measured, not added)
+
+The score of a word depends on where it falls in the model's 80 ms frames. With the TV on, that decides some detections:
+the same recording, delayed by 0 to 70 ms, gives from 15 to 17 of its 20 "ei luna". A second copy of the model, 40 ms
+behind the first, with the higher of the two scores, gives 17 or 18. But a lower `--threshold` gives as much, for free:
+
+| r2, mean of the delays | "ei luna" of the old T4 with TV (20) | the same, + 3 sessions with TV (180) | their confusables that fire (80) | false alarms in the 16.4 h of T3 |
+|---|---|---|---|---|
+| one copy at 0.45 (in use) | 15.9 | 159.6 | 1.9 | 1.0 |
+| two copies at 0.45 | 17.8 | 167.8 | 3.2 | 2.0 |
+| one copy at 0.40 | 17.5 | 166.5 | 2.8 | 1.75 |
+| one copy at 0.35 | 18.0 | 170.5 | 4.0 | 2.0 |
+| two copies at 0.50 | 14.0 | 155.5 | 2.0 | 0.5 |
+
+- One copy was delayed by 0 to 70 ms in steps of 10, and two by 0 to 30; in T3, by 0, 20, 40 and 60, and by 0 and 20.
+- Two copies cost 16.0 ms/s against 7.9, and 21 MB of working set against 12. For that they only move along the same
+  trade between hits and false alarms as the threshold, so there is no option for them.
+- r2 was trained with most of the 3 sessions, so their numbers are optimistic; the old T4 is the independent test. The
+  false alarms are few, and 1 against 2 may be chance.
 
 ## Command cutting: VAD + end of turn (`--comando`, 2026-12-21)
 
@@ -436,7 +465,8 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
 - **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
   (`fim`). The same goes for a microphone that drops or a computer that sleeps (`microfone`), because the audio has a
   gap there. Before any speech, the line has no WAV, like `sem_fala`.
-- **Output.** Only JSON lines on stdout, in the three modes; the messages for people go to stderr. After the detection's
+- **Output.** Only JSON lines on stdout, in the three modes; the messages for people go to stderr. In a pipe or a file,
+  accents come as `\u00e9`, the same text to any reader of JSON, because Windows PowerShell 5.1 spoils them. After the detection's
   `{"det": true, "pos", "nota"}` (`--mic` without `--comando` writes that one as text) come
   `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s", "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte",
   "inicio_s", "fim_s", "dur_s", "decisao_s", "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are
