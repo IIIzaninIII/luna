@@ -80,7 +80,8 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
   --vad-model X / --turn-model X   (default models/silero_vad_16k_op15.onnx,
                     models/smart-turn-v3.2-cpu.onnx)
   --tail-s S        (--wav) silence added after the file (default 3)
-  --trim-end-ms MS  (--wav) drops the end of the file (e.g. the click of the key that stopped it)";
+  --trim-end-ms MS  (--wav) drops the end of the file (e.g. the click of the key that stopped it)
+  --version         prints the version";
 
 fn main() {
     if let Err(e) = run() {
@@ -175,6 +176,10 @@ fn read_options(args: Vec<String>) -> Result<Options, String> {
             "--trim-end-ms" => o.trim_end_ms = number(value(&mut a, "--trim-end-ms")?, "--trim-end-ms")? as u32,
             "-h" | "--help" => {
                 send(HELP)?;
+                std::process::exit(0);
+            }
+            "--version" => {
+                send(concat!("luna_vad ", env!("CARGO_PKG_VERSION")))?;
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
