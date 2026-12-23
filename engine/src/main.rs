@@ -2,6 +2,7 @@
 //! it (--comando) and what it says (--texto).
 //!
 //! Modes:
+//!   luna_engine --version
 //!   luna_engine --list
 //!   luna_engine --mic [N | name]       live; prints the detections (e.g. --mic A50)
 //!   luna_engine --wav file.wav         offline; detections and max score (--json writes the scores)
@@ -152,7 +153,8 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
     --names FILE         names the text may have, one per line, in UTF-8 (default: nomes.txt next to the exe or in
                          this repository, if there is one)
   --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
-                    speech (1 s replayed on waking); cannot be used with --micro";
+                    speech (1 s replayed on waking); cannot be used with --micro
+  --version         prints the version";
 
 fn read_options() -> Result<Options, String> {
     let mut a = std::env::args().skip(1).peekable();
@@ -289,6 +291,10 @@ fn read_options() -> Result<Options, String> {
             "--verbose" => o.verbose = true,
             "-h" | "--help" => {
                 send(HELP)?;
+                std::process::exit(0);
+            }
+            "--version" => {
+                send(concat!("luna_engine ", env!("CARGO_PKG_VERSION")))?;
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
