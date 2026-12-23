@@ -65,8 +65,8 @@ other voices and music at 10 and 5 dB (300 noisy runs). A cut is a decision befo
 With a real recording of a TV under 24 real commands, 18 closed within a minute, and all 24 within 5 s with the TV
 10 dB lower (6 and 12 without the rule for it). A TV as loud as the voice still holds the command.
 
-A Smart Turn ask takes ~44 ms. The Silero VAD skips all-zero blocks (a headset's noise gate) without
-running the model. It costs nothing at rest: it only runs after the trigger.
+A Smart Turn ask takes ~44 ms. After 0.5 s of all-zero blocks (a headset's noise gate) the Silero VAD stops
+running, until there is sound. It costs nothing at rest: it only runs after the trigger.
 
 ## Models
 

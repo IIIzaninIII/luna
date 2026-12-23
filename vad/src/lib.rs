@@ -3,7 +3,8 @@
 //! wake-word runtime and as the Python prototype `ouvido/` (maquina.py, modelos.py), its parity reference.
 //!
 //! - [`SileroVad`]: Silero VAD v6.3 (MIT), 512-sample blocks + 64 samples of context; an all-zero
-//!   block (the A50 headset's noise gate) counts as probability 0 without running the model.
+//!   block (the A50 headset's noise gate) counts as probability 0, and past the first 0.5 s of them
+//!   the model does not run.
 //! - [`WhisperMel`]: the log-mel features of `WhisperFeatureExtractor(chunk_length=8)` with
 //!   `do_normalize=True` (zero mean, unit variance over the 8 s window).
 //! - [`SmartTurn`]: Smart Turn v3.2 CPU (BSD-2): P(turn finished) from the last 8 s.
@@ -48,13 +49,28 @@ pub trait Probability {
 
 pub const VAD_HOP: usize = 512;
 const VAD_CTX: usize = 64;
+/// All-zero blocks in a row that the model still hears (0.5 s): its state forgets the sound before them, which could
+/// hide a word right after them.
+const ZEROS_HEARD: u32 = 16;
+
+/// How many all-zero blocks came in a row, up to now.
+#[derive(Default)]
+struct Zeros(u32);
+
+impl Zeros {
+    /// Counts one more block; says whether the model has to hear it.
+    fn heard(&mut self, block: &[i16]) -> bool {
+        self.0 = if block.iter().all(|&s| s == 0) { self.0.saturating_add(1) } else { 0 };
+        self.0 <= ZEROS_HEARD
+    }
+}
 
 pub struct SileroVad {
     session: Session,
     /// [context (64) | block (512)], as float in [-1, 1]
     x: Vec<f32>,
     state: Vec<f32>,
-    skip_zeros: bool,
+    zeros: Zeros,
     pub calls: u64,
     pub skipped: u64,
     /// debugging: every probability, in order (LUNA_DUMP_VAD)
@@ -72,7 +88,7 @@ impl SileroVad {
             session,
             x: vec![0.0; VAD_CTX + VAD_HOP],
             state: vec![0.0; 2 * 128],
-            skip_zeros: true,
+            zeros: Zeros::default(),
             calls: 0,
             skipped: 0,
             trace: None,
@@ -84,12 +100,13 @@ impl Probability for SileroVad {
     fn reset(&mut self) {
         self.x.fill(0.0);
         self.state.fill(0.0);
+        self.zeros = Zeros::default();
     }
 
     /// Speech probability of one 512-sample block.
     fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
         debug_assert_eq!(block.len(), VAD_HOP);
-        if self.skip_zeros && block.iter().all(|&s| s == 0) {
+        if !self.zeros.heard(block) {
             // the next block's context is this one (zeros); the recurrent state stays as it was
             self.x[..VAD_CTX].fill(0.0);
             self.skipped += 1;
@@ -115,7 +132,7 @@ impl Probability for SileroVad {
             let (_, p) = out["output"].try_extract_tensor::<f32>().map_err(err("vad output"))?;
             let (_, st) = out["stateN"].try_extract_tensor::<f32>().map_err(err("vad stateN"))?;
             self.state.copy_from_slice(st);
-            p[0]
+            if self.zeros.0 > 0 { 0.0 } else { p[0] }
         };
         self.x.copy_within(VAD_HOP.., 0); // the last 64 samples become the next context
         self.calls += 1;
@@ -944,6 +961,18 @@ mod tests {
         let (lo, hi) = out.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
         assert!((hi - lo).abs() < 1e-6, "{lo} {hi}");
         assert!((lo - (-10.0 + 4.0) / 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_model_hears_only_the_first_zeros() {
+        let (mut zeros, silence) = (Zeros::default(), [0; VAD_HOP]);
+        let mut click = silence;
+        click[VAD_HOP - 1] = -1;
+        for sound in [silence, click, click] {
+            assert_eq!((zeros.heard(&sound), zeros.0), (true, u32::from(sound == silence)));
+        }
+        let heard = (0..100).filter(|_| zeros.heard(&silence)).count();
+        assert_eq!((heard, zeros.0, zeros.heard(&click)), (ZEROS_HEARD as usize, 100, true));
     }
 
     /// In place of Silero: anything above a murmur is speech, but for a bang.
