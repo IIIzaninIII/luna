@@ -50,6 +50,7 @@ fn run() -> Result<(), String> {
     let env = ort::init_from(&dll)
         .map_err(|e| format!("load {}: {e}", dll.display()))?
         .with_name("luna_stt")
+        .with_telemetry(false) // on by default in the DLL for Windows
         .build()
         .map_err(|e| format!("create ORT environment: {e}"))?;
     let start = Instant::now();

@@ -147,7 +147,7 @@ fn median(times: &mut [f64]) -> f64 {
 
 fn run() -> Result<(), Failure> {
     let o = options()?;
-    let environment = ort::init_from(&o.ort)?.with_name("stt_runner").build()?;
+    let environment = ort::init_from(&o.ort)?.with_name("stt_runner").with_telemetry(false).build()?;
     let mut config = ExecutionConfig::new().with_intra_threads(o.threads).with_environment(environment);
     if o.gpu {
         // parakeet-rs alone would fall back to the CPU in silence. The search of convolution

@@ -213,6 +213,7 @@ fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String>
     ort::init_from(&dll)
         .map_err(|e| format!("load {}: {e}", dll.display()))?
         .with_name("luna_vad")
+        .with_telemetry(false) // on by default in the DLL for Windows
         .build()
         .map_err(|e| format!("create ORT environment: {e}"))
 }
