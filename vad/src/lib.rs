@@ -52,6 +52,8 @@ const VAD_CTX: usize = 64;
 /// All-zero blocks in a row that the model still hears (0.5 s): its state forgets the sound before them, which could
 /// hide a word right after them.
 const ZEROS_HEARD: u32 = 16;
+/// All-zero blocks in a row after which [`VadLight`] starts over (1 s).
+const ZEROS_FORGET: u32 = 32;
 
 /// How many all-zero blocks came in a row, up to now.
 #[derive(Default)]
@@ -144,7 +146,8 @@ impl Probability for SileroVad {
 }
 
 /// Silero as a light detector for a cascade: [`VadLight::feed`] returns the highest speech probability
-/// among the 512-sample blocks this audio (float in [-1, 1]) completed.
+/// among the 512-sample blocks this audio (float in [-1, 1]) completed. It never gets a trigger to start over from, so
+/// 1 s of all-zero blocks does it: after a steady tone the model could stay deaf for minutes.
 pub struct VadLight {
     vad: SileroVad,
     pending: Vec<i16>,
@@ -165,6 +168,9 @@ impl VadLight {
             audio = &audio[n..];
             if self.pending.len() == VAD_HOP {
                 best = best.max(self.vad.prob(&self.pending)?);
+                if self.vad.zeros.0 == ZEROS_FORGET {
+                    self.vad.state.fill(0.0);
+                }
                 self.pending.clear();
             }
         }
