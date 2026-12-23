@@ -94,10 +94,10 @@ folder of each step and in [`engine/REPORT.md`](engine/REPORT.md).
 
 | | |
 |---|---|
-| "ei luna" detected, near the microphone / with the TV on | 20 of 20 / 17 of 20 |
+| "ei luna" detected, near the microphone / with the TV on | 20 of 20 / 15 to 17 of 20 (it changes when the same audio starts up to 70 ms later) |
 | false alarms in 16.4 h of Portuguese speech | 0.06 per hour |
-| commands with hesitations cut in the middle | 0 of 60 |
-| end of speech → command closed | median 0.26 s, mean 0.87 s |
+| commands with hesitations cut in the middle | 0 of 60; 5 of 480 (1%) with the same 60 started at 8 different points |
+| end of speech → command closed | median 0.26 s, mean 0.91 s |
 | command closed within a minute with a TV talking, as loud as it was / 10 dB lower (some of the TV may come along) | 18 of 24 / 24 of 24 |
 | command closed → text | 0.4 to 0.7 s |
 | words wrong, over 540 clips clean and with noise | 2.2% |
@@ -116,6 +116,7 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 | `vad/` | where the command starts and ends: library, small program and the two models |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
+| `scripts/` | what the release package needs: the license notices of the crates and its README |
 
 Until 2026-12-22 the last three were repositories of their own (luna-wakeword, luna-vad and luna-stt); their history
 came along.
