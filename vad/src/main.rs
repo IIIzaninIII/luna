@@ -62,7 +62,7 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
   --story-pause-ms MS  first Smart Turn ask in a story (default 1000)
   --story-reask-ms A,B further asks in a story (default 1500; \"none\" for none)
   --story-silence-ms MS ends a story without Smart Turn after this silence (default 3000)
-  --min-speech-ms MS   speech that opens the command (default 100)
+  --min-speech-ms MS   speech that opens the command (default 100, which is 128 in the VAD's 32 ms blocks)
   --min-command-ms MS  a command with less speech than this waits: more speech joins it, else it is
                        delivered after --long-silence-ms (default 450; 0 turns it off). A piece of a long
                        speech also waits for this much speech after it

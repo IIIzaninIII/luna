@@ -347,14 +347,14 @@ impl Probability for SmartTurn {
 pub struct Params {
     pub threshold: f32,          // VAD: enters speech
     pub neg_threshold: f32,      // VAD: leaves speech (VADIterator hysteresis)
-    pub min_speech_ms: u32,      // minimum speech to start the command
+    pub min_speech_ms: u32,      // minimum speech to start the command (in blocks of 32 ms: 100 is really 128)
     pub pre_roll_ms: u32,        // from the trigger, how far back the VAD starts (warm-up)
     pub word_end_ms: u32,        // silence that ends the "ei luna" still being said at the trigger
     pub run_on_ms: u32,          // speech going on past this after the trigger = run-on command
     pub pad_ms: u32,             // margin after the speech in the WAV
     pub pre_pad_ms: u32,         // margin before the speech in the WAV (with noise the VAD sees the onset late)
     pub turn_pre_ms: u32,        // audio before the speech that Smart Turn sees
-    pub min_command_ms: u32,     // a "command" with less speech than this is dropped and the wait goes on
+    pub min_command_ms: u32,     // a "command" with less speech than this is kept aside and the wait goes on
                                  // (bursts of music that the VAD and Smart Turn take for a short command)
     pub wait_s: f32,             // no speech after the trigger → give up (sem_fala)
     pub pause_ms: u32,           // silence that asks Smart Turn
