@@ -41,8 +41,8 @@ an accent in the folder of the WAVs (`--out`) is lost on the way and the file is
 [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)
 ```
 
-Names go in `nomes.txt`, one per line, saved as UTF-8, in the root of the repository (git ignores it) or wherever
-`--names` says.
+Names go in `nomes.txt`, one per line, saved as UTF-8, next to the exe or in the root of the repository (git ignores it),
+or wherever `--names` says.
 `--model cohere-nano-int8` is the light option. Every option: `luna_stt --help`.
 
 As a library: `Stt::open(&environment, folder, Options::default())`, then `transcribe(&samples)`. It uses the same
