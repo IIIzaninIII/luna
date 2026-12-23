@@ -849,6 +849,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
     let (mut glitches, mut last_warning) = (0u64, None);
+    let (mut dropped, mut last_dropped) = (0f64, None);
     let mut selector = selector.unwrap_or(capture::Selector::Default);
     let mut recorder = match &o.record {
         Some(c) => Some(wav::Recorder::create(c)?),
@@ -924,6 +925,17 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                             eprintln!("{} max score 10 s: {:.3} (glitches: {glitches})", process::now(), window_max);
                             (window_max, window_samples) = (0.0, 0);
                         }
+                    }
+                }
+                Ok(capture::Message::Dropped(n)) => {
+                    dropped += n as f64 / cap.rate as f64;
+                    if last_dropped.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(10)) {
+                        eprintln!(
+                            "{} audio lost: the engine was held up for more than 5 s, by other programs or by text \
+                             selected in its window; total: {dropped:.1} s",
+                            process::now()
+                        );
+                        last_dropped = Some(Instant::now());
                     }
                 }
                 Ok(capture::Message::Glitch) => {

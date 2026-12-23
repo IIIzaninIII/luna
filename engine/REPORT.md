@@ -42,6 +42,10 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
   folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
   the program.
 
+- **Audio that does not get to the engine (`--mic`).** The capture holds 5 s of audio while the engine cannot take it: a
+  processor with no time for it, or text selected in the old console window, which stops the program. What comes after
+  that is dropped, and stderr says how much.
+
 - The model is an argument (`--model`, default `models\ei_luna_r2.onnx` with `--threshold` 0.45
   since the evening of 2026-12-19 (before that r1, at 0.4 and 0.45; see `train\ei_luna_r2\RESULTS.md`); before
   it v2_tts, `models\ei_luna_v2_tts.onnx`, at 0.7, and before that v1, `<project>\treino\ei_luna\ei_luna.onnx`,
