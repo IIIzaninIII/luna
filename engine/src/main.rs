@@ -417,7 +417,6 @@ fn new_detector(o: &Options, env: &ort::environment::Environment) -> Result<Casc
 }
 
 fn new_trigger(o: &Options, env: &ort::environment::Environment, strict: bool) -> Result<Trigger, String> {
-    // Extension point: Trigger::with_verifier(...) (a verifier in Rust, not planned).
     Ok(Trigger::new(Box::new(new_detector(o, env)?), Gate::new(o.threshold, INTERVAL, strict)))
 }
 

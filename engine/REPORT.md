@@ -99,8 +99,7 @@ format; a new format would need the engine updated.
 
 ### Files
 
-`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
-`Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
+`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
 (priority/EcoQoS), `src\text.rs` (`--texto`), `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper
 log-mel, Smart Turn, the command state machine and the WAV files are the `luna_vad` crate ([`vad/`](../vad)).
 Scripts: `parity.py`, `measure.py`.
@@ -216,14 +215,11 @@ whole process tree summed; `results\side_by_side.py`):
   10 min). The pages inference uses come back on their own; nothing is lost. `--no-eco` also turns this off.
 - **Resampling:** port of livekit's `_resample.py` (polyphase FIR, Kaiser, ~90 dB). After resampling it
   converts to int16 (as the task asks and as it arrives through the protocol) and back to float.
-- **Extension points (later phases):**
+- **Extension point (later phases):**
   - `Cascade::standard_only(standard).with_light(micro, suspect_threshold)`: the micro model always runs;
     when it suspects, the standard model restarts from the warmed-up state, gets the last 2 s (the context
     of the word) and stays on for 2 more seconds after the last suspicion. With no micro model, everything
     goes to the standard model. (Used in phase F, see below.)
-  - `Trigger::with_verifier(v, seconds)`: after every trigger it calls
-    `Verifier::confirm(&[i16] of the last seconds, score)`; if it refuses, there is no detection.
-    It compiles but has not been exercised (the phase D verifier stayed in Python).
 
 ## Live test with a script (2026-12-19, 12:11)
 

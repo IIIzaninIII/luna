@@ -3,8 +3,7 @@
 //! - [`Detector`]: any model that gives one score per 80 ms frame.
 //! - [`Livekit`]: port of `livekit-wakeword`'s `_Stream` (stateful streaming ONNX model).
 //! - [`Cascade`]: an always-on micro model that only wakes the standard model when it suspects (phase F).
-//! - [`Verifier`]: extension point called after a trigger (next phase).
-//! - [`Trigger`]: ties together detector, threshold/interval rule and verifier.
+//! - [`Trigger`]: ties together detector and threshold/interval rule.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -261,12 +260,6 @@ impl Detector for Cascade {
     }
 }
 
-/// Confirms (or not) a trigger by looking at the recent audio. Next phase.
-pub trait Verifier {
-    /// `audio`: the last seconds as int16 at 16 kHz, ending at the frame that triggered.
-    fn confirm(&mut self, audio: &[i16], score: f32) -> Result<bool, String>;
-}
-
 /// Trigger rule: score >= threshold and at least `interval` samples since the last trigger.
 /// `strict` reproduces the `pos - last > INTERVAL` of the comparison harness's workers.
 pub struct Gate {
@@ -303,37 +296,17 @@ pub struct Detection {
     pub score: f32,
 }
 
-/// Detector + gate + verifier, fed with int16 at 16 kHz.
+/// Detector + gate, fed with int16 at 16 kHz.
 pub struct Trigger {
     detector: Box<dyn Detector>,
     gate: Gate,
-    verifier: Option<Box<dyn Verifier>>,
-    recent: Vec<i16>,
-    max_recent: usize,
     float: Vec<f32>,
     pos: u64,
 }
 
 impl Trigger {
     pub fn new(detector: Box<dyn Detector>, gate: Gate) -> Self {
-        Trigger {
-            detector,
-            gate,
-            verifier: None,
-            recent: Vec::new(),
-            max_recent: 0,
-            float: Vec::with_capacity(FRAME),
-            pos: 0,
-        }
-    }
-
-    /// Next phase: verifier called after every trigger, with the last `seconds` of audio.
-    #[allow(dead_code)]
-    pub fn with_verifier(mut self, v: Box<dyn Verifier>, seconds: f32) -> Self {
-        self.verifier = Some(v);
-        self.max_recent = (seconds * RATE as f32) as usize;
-        self.recent = Vec::with_capacity(self.max_recent + FRAME);
-        self
+        Trigger { detector, gate, float: Vec::with_capacity(FRAME), pos: 0 }
     }
 
     /// Processes one block; returns the score (highest among the completed frames) and the
@@ -343,26 +316,11 @@ impl Trigger {
         self.float.clear();
         self.float.extend(block.iter().map(|&s| s as f32 / 32768.0));
         let score = self.detector.feed(&self.float)?;
-        if self.verifier.is_some() {
-            self.recent.extend_from_slice(block);
-            if self.recent.len() > self.max_recent {
-                let extra = self.recent.len() - self.max_recent;
-                self.recent.drain(..extra);
-            }
-        }
-        if !self.gate.check(score, self.pos) {
-            return Ok((score, None));
-        }
-        if let Some(v) = self.verifier.as_mut() {
-            if !v.confirm(&self.recent, score)? {
-                return Ok((score, None));
-            }
-        }
-        Ok((score, Some(Detection { pos: self.pos, score })))
+        let fired = self.gate.check(score, self.pos);
+        Ok((score, fired.then_some(Detection { pos: self.pos, score })))
     }
 
     pub fn reset(&mut self) {
         self.detector.reset();
-        self.recent.clear();
     }
 }
