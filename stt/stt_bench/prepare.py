@@ -5,16 +5,21 @@ Usage: uv run python prepare.py        (paths come from paths.toml, see paths.ex
 Commands: luna_vad cuts each clean recording as it does after "ei luna"; the same cut is then mixed with
 noise at 10 and 5 dB. So every candidate hears the audio the assistant would hand over, and a VAD mistake
 in noise never counts as an STT mistake.
+
+The lists (data/*.jsonl) name each clip relative to data/, so the folder can be moved. The new clips are built in
+data.new, which takes the place of data/ only at the end, when it is whole.
 """
 from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import tomllib
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -25,12 +30,13 @@ from scipy.signal import resample_poly
 from normalize import mark
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "data"
+DATA, NEW, OLD, LOCK = ROOT / "data", ROOT / "data.new", ROOT / "data.old", ROOT / "data.lock"
 ORT = ROOT / ".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"
 SR = 16_000
 SEED = 20261221
 SNRS = (10, 5)
 N_SILENCE, N_COMMON_VOICE, N_MLS = 100, 200, 60
+PUBLIC = {"common_voice": "sentence", "mls": "transcript"}  # set -> its column with the text
 
 
 def rng(*key) -> np.random.Generator:
@@ -46,9 +52,12 @@ def read(source) -> np.ndarray:
     return audio
 
 
-def write(path: Path, audio: np.ndarray) -> None:
+def write(name: str, audio: np.ndarray) -> str:
+    """Writes a clip of the new data/ and returns its name there, for the list."""
+    path = NEW / name
     path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(path, np.clip(audio, -1, 32767 / 32768), SR, subtype="PCM_16")
+    return name
 
 
 def speech_rms(audio: np.ndarray) -> float:
@@ -59,10 +68,10 @@ def speech_rms(audio: np.ndarray) -> float:
 
 
 def noise_files(folders: list[str]) -> list[Path]:
-    files = sorted(p for f in folders for p in Path(f).rglob("*") if p.suffix.lower() in {".flac", ".wav"})
-    if not files:
-        raise SystemExit(f"no noise files in {folders}")
-    return files
+    files = {f: [p for p in Path(f).rglob("*") if p.suffix.lower() in {".flac", ".wav"}] for f in folders}
+    if empty := [f for f, found in files.items() if not found]:
+        raise SystemExit(f"no noise files in {', '.join(empty)}")
+    return sorted(p for found in files.values() for p in found)
 
 
 def noise_piece(files: list[Path], n: int, gen: np.random.Generator) -> np.ndarray:
@@ -103,32 +112,35 @@ def vad_cut(tool: Path, wav: Path) -> tuple[float, float, dict]:
     return cuts[0]["inicio_s"], cuts[-1]["fim_s"], cuts[-1]
 
 
-def commands(paths: dict, noises: dict[str, list[Path]]) -> list[dict]:
-    tool = (ROOT / paths["tools"]["luna_vad"]).resolve()
-    spoken = paths.get("spoken", {})
-    items = []
-    for round_, folder in enumerate(paths["recordings"], 1):
-        manifest = json.loads((Path(folder) / "manifesto.json").read_text(encoding="utf-8"))
-        items += [(f"r{round_}_{key}", Path(folder) / f"{key}.wav", key, m) for key, m in sorted(manifest.items())]
+def recordings(paths: dict) -> list[tuple[str, Path, dict]]:
+    """The id and the WAV of each recording, and what is known of it: sentence, kind and reference."""
+    spoken, items = dict(paths.get("spoken", {})), []
+    for round_, folder in enumerate(map(Path, paths["recordings"]), 1):
+        manifest = json.loads((folder / "manifesto.json").read_text(encoding="utf-8"))
+        for key, m in sorted(manifest.items()):
+            id_ = f"r{round_}_{key}"
+            ref = "|".join([mark(m["texto"]), *spoken.pop(id_, [])])
+            items.append((id_, folder / f"{key}.wav", {"sentence": key, "kind": m["tipo"], "ref": ref}))
+    if spoken:
+        raise SystemExit(f"[spoken] has unknown recordings: {', '.join(spoken)}")
+    return items
+
+
+def commands(tool: Path, items: list[tuple[str, Path, dict]], noises: dict[str, list[Path]]) -> list[dict]:
     with ThreadPoolExecutor(6) as pool:
         cuts = list(pool.map(lambda item: vad_cut(tool, item[1]), items))
     rows = []
-    for (id_, wav, sentence, m), (start, end, event) in zip(items, cuts):
+    for (id_, wav, known), (start, end, event) in zip(items, cuts):
         speech = read(wav)[int(start * SR) : int(end * SR)]
-        ref = "|".join([mark(m["texto"]), *spoken.pop(id_, [])])
-        base = {"sentence": sentence, "kind": m["tipo"], "ref": ref, "decided_s": event["decisao_s"],
-                "speech_end_s": end, "reason": event["motivo"]}
+        base = {**known, "decided_s": event["decisao_s"], "speech_end_s": end, "reason": event["motivo"]}
         clips = {"clean": speech}
         for name, files in noises.items():
             for snr in SNRS:
                 piece = noise_piece(files, len(speech), rng("mix", id_, name, snr))
                 clips[f"{name}_{snr}"] = mix(speech, piece, snr)
         for condition, audio in clips.items():
-            path = DATA / "commands" / condition / f"{id_}.wav"
-            write(path, audio)
-            rows.append({"id": f"{condition}/{id_}", "wav": str(path), "condition": condition, **base})
-    if spoken:
-        raise SystemExit(f"[spoken] has unknown recordings: {', '.join(spoken)}")
+            file = write(f"commands/{condition}/{id_}.wav", audio)
+            rows.append({"id": f"{condition}/{id_}", "wav": file, "condition": condition, **base})
     return rows
 
 
@@ -140,23 +152,63 @@ def silence(noises: dict[str, list[Path]]) -> list[dict]:
         audio = noise_piece(noises[name], int(gen.uniform(1, 3) * SR), gen)
         level = 10 ** (gen.uniform(-45, -25) / 20)  # quiet room to loud TV, dBFS
         audio = audio * level / np.sqrt((audio**2).mean())
-        path = DATA / "silence" / f"{i:03d}_{name}.wav"
-        write(path, audio)
-        rows.append({"id": f"silence/{i:03d}", "wav": str(path), "condition": name, "ref": ""})
+        file = write(f"silence/{i:03d}_{name}.wav", audio)
+        rows.append({"id": f"silence/{i:03d}", "wav": file, "condition": name, "ref": ""})
     return rows
 
 
-def public(set_: str, parquet: str, text: str, n: int, keep=lambda row: True) -> list[dict]:
+def public(set_: str, parquet: str, n: int, keep=lambda row: True) -> list[dict]:
     table = pq.read_table(parquet)
     names = [c for c in table.column_names if c != "audio"]
     meta = table.select(names).to_pylist()
     chosen = [i for i in rng(set_).permutation(len(meta)) if keep(meta[i])][:n]
     rows = []
     for k, i in enumerate(sorted(chosen)):
-        path = DATA / set_ / f"{k:03d}.wav"
-        write(path, read(io.BytesIO(table["audio"][int(i)].as_py()["bytes"])))
-        rows.append({"id": f"{set_}/{k:03d}", "wav": str(path), "condition": set_, "ref": meta[i][text]})
+        file = write(f"{set_}/{k:03d}.wav", read(io.BytesIO(table["audio"][int(i)].as_py()["bytes"])))
+        rows.append({"id": f"{set_}/{k:03d}", "wav": file, "condition": set_, "ref": meta[i][PUBLIC[set_]]})
     return rows
+
+
+def build(tool: Path, items: list[tuple[str, Path, dict]], noises: dict[str, list[Path]], extra: dict) -> None:
+    sets = {"commands": commands(tool, items, noises), "silence": silence(noises)}
+    if "common_voice" in extra:
+        sets["common_voice"] = public(
+            "common_voice", extra["common_voice"], N_COMMON_VOICE,
+            keep=lambda r: "portugal" not in f"{r.get('variant')} {r.get('accent')}".lower(),
+        )
+    if "mls" in extra:
+        sets["mls"] = public("mls", extra["mls"], N_MLS)
+    for name, rows in sets.items():
+        with open(NEW / f"{name}.jsonl", "w", encoding="utf-8", newline="\n") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        print(f"{name}: {len(rows)} clips")
+
+
+@contextmanager
+def alone():
+    """Two runs at the same time would delete each other's clips. The lock goes away with the process, even a killed one."""
+    try:
+        lock = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_TEMPORARY)
+    except FileExistsError:
+        raise SystemExit("another prepare.py is at work; if there is none, delete data.lock") from None
+    try:
+        yield
+    finally:
+        os.close(lock)
+
+
+def swap() -> None:
+    """data.new takes the place of data/."""
+    try:
+        if DATA.exists():
+            shutil.rmtree(OLD, ignore_errors=True)
+            DATA.rename(OLD)
+        NEW.rename(DATA)
+    except OSError as e:  # Windows does not rename a folder while a file in it is open
+        if OLD.exists() and not DATA.exists():
+            OLD.rename(DATA)
+        raise SystemExit(f"data/ stays as it was; is a file in it open? {e}")
+    shutil.rmtree(OLD, ignore_errors=True)
 
 
 def main() -> None:
@@ -164,21 +216,23 @@ def main() -> None:
     if not config.exists():
         raise SystemExit("copy paths.example.toml to paths.toml first")
     paths = tomllib.loads(config.read_text(encoding="utf-8"))
+    # Everything it needs is checked here, before the work starts
     noises = {name: noise_files(folders) for name, folders in paths["noise"].items()}
-    shutil.rmtree(DATA, ignore_errors=True)
-    sets = {"commands": commands(paths, noises), "silence": silence(noises)}
-    extra = paths.get("public", {})
-    if "common_voice" in extra:
-        sets["common_voice"] = public(
-            "common_voice", extra["common_voice"], "sentence", N_COMMON_VOICE,
-            keep=lambda r: "portugal" not in f"{r.get('variant')} {r.get('accent')}".lower(),
-        )
-    if "mls" in extra:
-        sets["mls"] = public("mls", extra["mls"], "transcript", N_MLS)
-    for name, rows in sets.items():
-        with open(DATA / f"{name}.jsonl", "w", encoding="utf-8", newline="\n") as f:
-            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
-        print(f"{name}: {len(rows)} clips")
+    tool, items, extra = (ROOT / paths["tools"]["luna_vad"]).resolve(), recordings(paths), paths.get("public", {})
+    needed = [tool, ORT, *(wav for _, wav, _ in items), *map(Path, extra.values())]
+    if missing := [str(p) for p in needed if not p.is_file()]:
+        raise SystemExit(f"missing: {', '.join(missing)}")
+    for set_, text in PUBLIC.items():
+        if set_ in extra and not {"audio", text} <= set(pq.read_schema(extra[set_]).names):
+            raise SystemExit(f"{extra[set_]} should have the columns audio and {text}")
+    with alone():
+        if NEW.exists():  # left by a run that was killed
+            shutil.rmtree(NEW)
+        try:
+            build(tool, items, noises, extra)
+            swap()
+        finally:
+            shutil.rmtree(NEW, ignore_errors=True)
 
 
 if __name__ == "__main__":

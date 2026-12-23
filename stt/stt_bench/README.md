@@ -72,6 +72,11 @@ uv run python score.py               # tables, and RESULTS.md
 uv run pytest
 ```
 
+`prepare.py` checks that it has everything before it starts, and builds the clips in `data.new/`, which takes the
+place of `data/` only when it is whole: if it stops halfway, the old clips are still there. The lists (`data/*.jsonl`)
+name each clip relative to `data/`, so the folder can be moved. The lists made before that have full paths; `run.py`
+looks for their clips in `data/` too.
+
 ## How it measures
 
 - **Commands**: 60 recordings (30 sentences, 2 takes, one speaker, headset). luna-vad cuts the clean
