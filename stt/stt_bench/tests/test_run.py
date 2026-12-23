@@ -68,7 +68,7 @@ for line in sys.stdin:
 @pytest.fixture
 def luna(data, tmp_path, monkeypatch):
     """A luna_stt that takes 0, 1, 2... ms, and three clips of 2 s."""
-    (tmp_path / "luna.py").write_text(LUNA)
+    (tmp_path / "luna.py").write_text(LUNA, encoding="utf-8")
     monkeypatch.setattr(run, "LUNA", [sys.executable, str(tmp_path / "luna.py")])
     monkeypatch.setattr(run, "OUT", tmp_path / "out")
     monkeypatch.setattr(run, "PAUSE_S", 0)
