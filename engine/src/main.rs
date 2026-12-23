@@ -26,7 +26,6 @@ mod capture;
 mod detector;
 mod mining;
 mod process;
-mod resample;
 mod text;
 
 use std::io::{Read, Write};
@@ -38,7 +37,7 @@ use ort::session::Session;
 
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
 /// Silero VAD + Smart Turn and the command state machine live in ../vad.
-use luna_vad::{self as turno, wav};
+use luna_vad::{self as turno, resample, wav};
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
 /// and loud TV (see wakeword/train/ei_luna_r2/RESULTS.md).
