@@ -19,9 +19,12 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use luna_common::json::text as json_text;
+use luna_common::note;
+use luna_vad::wav;
+
 use crate::detector::RATE;
 use crate::process;
-use crate::wav;
 
 const BEFORE: usize = 3 * RATE;
 const AFTER: usize = RATE;
@@ -70,7 +73,7 @@ impl Miner {
     pub fn new(dir: &Path, collect: f32, threshold: f32, model: &Path) -> Result<Self, String> {
         let mut m = Miner {
             dir: dir.to_path_buf(),
-            model: crate::json_text(&model.to_string_lossy()),
+            model: json_text(&model.to_string_lossy()),
             collect,
             threshold,
             ring: VecDeque::with_capacity(BEFORE + 4096),

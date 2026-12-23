@@ -39,7 +39,7 @@ revision of each one.
 | `parakeet-ptbr` | the same, fine-tuned for pt-BR (TAGARELA) | int8, 0.7 GB | CC BY 4.0 |
 | `nemotron-3.5` | NVIDIA Nemotron 3.5 ASR Streaming 0.6B, 560 ms chunks | fp32, 2.6 GB | OpenMDW-1.1 |
 
-`luna-stt` and `luna-stt-nano` use the two Cohere weights above, through `../target/release/luna_stt.exe`.
+`luna-stt` and `luna-stt-nano` use the two Cohere weights above, through `../../target/release/luna_stt.exe`.
 
 ## How luna-stt's limits were chosen
 
@@ -53,7 +53,7 @@ Both on these recordings, so they are optimistic.
 ## Running it
 
 Needs [uv](https://docs.astral.sh/uv/), Rust and release builds of [`vad/`](../../vad), which cuts the clips, and of
-[`stt/`](..), for the `luna-stt` candidates (`cargo build --release` in each folder).
+[`stt/`](..), for the `luna-stt` candidates (`cargo build --release --workspace` in the root).
 
 ```
 cd stt_bench

@@ -135,7 +135,7 @@ if ($build) {
     Push-Location -LiteralPath "$here\engine"
     try { Invoke-Native { cargo build --release --locked } } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "the build failed ($LASTEXITCODE)" }
-    $exe = "engine\target\release\luna_engine.exe"
+    $exe = "target\release\luna_engine.exe"
 }
 
 # Both the engine and ONNX Runtime 1.31.1 (built with 14.44) need it, and without it the engine may end saying nothing

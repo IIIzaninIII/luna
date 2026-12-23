@@ -65,7 +65,7 @@ The `--help` has all the options, with the defaults. `--texto` needs a speech mo
   `train\ei_luna_v2_tts\RESULTS.md`. The parity, protocol and live tests below were done with v1; RAM and CPU
   were measured with both.
 - The default model is looked up next to the exe, then in `wakeword\` in the repository
-  (`engine\target\release\..\..\..`).
+  (`target\release\..\..`).
 - ONNX Runtime is loaded dynamically (crate `ort` 2.0.0-rc.15 with `load-dynamic`, no
   `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it);
   never the older one that Windows has in System32 (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
@@ -111,10 +111,11 @@ format; a new format would need the engine updated.
 
 ### Files
 
-`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs` (cpal), `src\process.rs`
-(priority/EcoQoS), `src\text.rs` (`--texto`), `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper
-log-mel, Smart Turn, the command state machine, the resampler and the WAV files are the `luna_vad` crate
-([`vad/`](../vad)).
+`src\options.rs` (the command line), `src\modes\` (`--mic`, `--wav` and `--protocol`, one file each), `src\models.rs`
+(opens the models), `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs`
+(cpal), `src\output.rs` (lines and WAVs), `src\text.rs` (`--texto`), `src\process.rs` (priority/EcoQoS),
+`src\mining.rs`. Silero VAD, the Whisper log-mel, Smart Turn, the command state machine, the resampler and the WAV files
+are the `luna_vad` crate ([`vad/`](../vad)); what the three programs share is `luna_common` ([`common/`](../common)).
 Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)
@@ -139,7 +140,7 @@ Detections in `perto.wav` @0.5 (s): 6.56 11.36 16.16 21.2 26.56 36.16 41.28 46.1
 Reproduce (in the `engine` folder):
 
 ```
-target\release\luna_engine.exe --wav ..\..\fontes\testes\dados\t4_ei_luna\perto.wav --json rs.json --model ..\..\treino\ei_luna\ei_luna.onnx --threshold 0.5
+..\target\release\luna_engine.exe --wav ..\..\fontes\testes\dados\t4_ei_luna\perto.wav --json rs.json --model ..\..\treino\ei_luna\ei_luna.onnx --threshold 0.5
 ..\..\livekit-wakeword\.venv\Scripts\python.exe -W ignore -I parity.py ..\..\treino\ei_luna\ei_luna.onnx ..\..\fontes\testes\dados\t4_ei_luna\perto.wav rs.json results\score_perto.json
 ```
 

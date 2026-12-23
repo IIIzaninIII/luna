@@ -1,8 +1,8 @@
 [package]
 name = "luna_vad"
 version = "0.1.0"
-edition = "2024"
-license = "Apache-2.0"
+edition.workspace = true
+license.workspace = true
 description = "Voice activity (Silero VAD) + end of turn (Smart Turn v3.2): cuts the spoken command out of 16 kHz audio, after a wake word"
 
 [lib]
@@ -14,13 +14,6 @@ name = "luna_vad"
 path = "src/main.rs"
 
 [dependencies]
-# no download-binaries: loads an onnxruntime.dll that already exists (load-dynamic)
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
-rustfft = "6.4.1"
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
+luna_common = { path = "../common" }
+ort.workspace = true
+rustfft.workspace = true

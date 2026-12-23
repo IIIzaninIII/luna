@@ -26,7 +26,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 BASE = REPO.parents[1]
-EXE = REPO.parent / "engine" / "target" / "release" / "luna_engine.exe"
+EXE = REPO.parent / "target" / "release" / "luna_engine.exe"
 T3 = BASE / "fontes" / "testes" / "dados" / "t3" / "wav"
 T4 = BASE / "fontes" / "testes" / "dados" / "t4_ei_luna"
 T4_CONDITIONS = {"near": "perto", "tv": "tv", "quiet": "baixo", "confusables": "confusas"}  # label: file name

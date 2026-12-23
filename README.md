@@ -36,9 +36,9 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 ## Use
 
 ```powershell
-.\engine\target\release\luna_engine.exe --list              # the microphones
-.\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic "A50 Mic" picks by name
-.\engine\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
+.\target\release\luna_engine.exe --list              # the microphones
+.\target\release\luna_engine.exe --mic --texto       # the default one; --mic "A50 Mic" picks by name
+.\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
 ```
 
 Say "ei luna" and a command. The text is in the `transcricao` line:
@@ -66,7 +66,7 @@ Task Scheduler, without the defaults that do not suit a program for 24 hours a d
 off on battery):
 
 ```powershell
-$exe = ".\engine\target\release\luna_engine.exe"     # in the release package: .\luna_engine.exe
+$exe = ".\target\release\luna_engine.exe"     # in the release package: .\luna_engine.exe
 New-Item -ItemType Directory -Force comandos | Out-Null
 $task = @{
     TaskName  = "Luna"
@@ -117,11 +117,12 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 | `engine/` | the program. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
 | `wakeword/` | the "ei luna" model, how it was trained and tested |
 | `vad/` | where the command starts and ends: library, small program and the two models |
+| `common/` | what the three programs share: finding their files, ONNX Runtime, JSON lines |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
 | `scripts/` | what the release package needs: the license notices of the crates and its README |
 
-Until 2026-12-22 the last three were repositories of their own (luna-wakeword, luna-vad and luna-stt); their history
+Until 2026-12-22 `wakeword/`, `vad/` and `stt/` were repositories of their own (luna-wakeword, luna-vad and luna-stt); their history
 came along.
 
 ## License

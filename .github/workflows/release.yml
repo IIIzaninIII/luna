@@ -31,7 +31,7 @@ jobs:
           $name = if ($env:GITHUB_REF_TYPE -eq "tag") { "luna-$env:GITHUB_REF_NAME-windows-x64" } else { "luna-dev-windows-x64" }
           $d = "dist\$name"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item engine\target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE $d
+          Copy-Item target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE $d
           Copy-Item scripts\package-README.md $d\README.md
           Copy-Item -Recurse licenses $d
           Copy-Item vad\LICENSES\* $d\licenses
