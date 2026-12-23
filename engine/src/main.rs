@@ -865,6 +865,29 @@ fn lose(cmd: &mut Option<turno::Comando>, out: &mut Option<CommandOut>) -> Resul
     Ok(())
 }
 
+/// Notices a microphone that gives nothing but zeros: on mute, or a headset that cuts the noise while nobody speaks.
+#[derive(Default)]
+struct Mute {
+    zeros: usize,
+    told: bool,
+}
+
+impl Mute {
+    const MINUTES: usize = 10;
+
+    /// True once, after 10 min of zeros, and again only after sound came back.
+    fn heard(&mut self, x: &[f32], rate: u32) -> bool {
+        if x.iter().any(|&s| s != 0.0) {
+            *self = Mute::default();
+            return false;
+        }
+        self.zeros += x.len();
+        let tell = !self.told && self.zeros >= Mute::MINUTES * 60 * rate as usize;
+        self.told |= tell;
+        tell
+    }
+}
+
 fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
     // without --comando it only shows or collects detections (--mine), and may run next to the assistant
     if o.comando && !process::take_name("luna_engine_mic_comando") {
@@ -885,6 +908,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let (mut glitches, mut last_warning) = (0u64, None);
     let (mut dropped, mut told, mut last_dropped) = (0f64, 0f64, None);
     let mut selector = selector.unwrap_or(capture::Selector::Default);
+    let mut mute = Mute::default();
     let (mut to_record, mut recorder) = (o.record.as_ref(), None);
     let mut miner = match &o.mine {
         Some(p) => {
@@ -930,6 +954,15 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
             }
             match cap.inbox.next(Duration::from_secs(5)) {
                 Ok(capture::Message::Audio(x)) => {
+                    if mute.heard(&x, cap.rate) {
+                        note!(
+                            "{} only digital silence from {} for {} min: normal in a headset that cuts the noise while \
+                             nobody speaks; if somebody spoke, see if the microphone is on mute",
+                            process::now(),
+                            cap.name,
+                            Mute::MINUTES
+                        );
+                    }
                     audio16.clear();
                     match res.as_mut() {
                         Some(r) => r.process(&x, &mut audio16),
@@ -1024,6 +1057,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_microphone_is_told_once_until_sound_comes_back() {
+        let mut mute = Mute::default();
+        let mut minutes = |n, value: f32| (0..n).filter(|_| mute.heard(&[value; 6000], 100)).count();
+        assert_eq!(minutes(9, 0.0), 0);
+        assert_eq!(minutes(1, 0.0), 1);
+        assert_eq!(minutes(100, 0.0), 0);
+        assert_eq!(minutes(1, 1e-6), 0);
+        assert_eq!(minutes(9, 0.0), 0);
+        assert_eq!(minutes(20, 0.0), 1);
+    }
 
     #[test]
     fn a_failure_ends_only_the_recording() {

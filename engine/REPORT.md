@@ -47,6 +47,8 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 - **Audio that does not get to the engine (`--mic`).** The capture holds 5 s of audio while the engine cannot take it: a
   processor with no time for it, or text selected in the old console window, which stops the program. What comes after
   that is dropped, and stderr says how much.
+- **A microphone on mute (`--mic`)** gives zeros instead of an error. After 10 min of nothing but zeros stderr says so,
+  once until sound comes back. It may be nothing: the A50 also gives exact zeros while nobody speaks.
 
 - The model is an argument (`--model`, default `models\ei_luna_r2.onnx` with `--threshold` 0.45
   since the evening of 2026-12-19 (before that r1, at 0.4 and 0.45; see `train\ei_luna_r2\RESULTS.md`); before
