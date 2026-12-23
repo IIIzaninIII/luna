@@ -52,7 +52,8 @@ Both on these recordings, so they are optimistic.
 
 ## Running it
 
-Needs [uv](https://docs.astral.sh/uv/), Rust and a release build of [`vad/`](../../vad).
+Needs [uv](https://docs.astral.sh/uv/), Rust and release builds of [`vad/`](../../vad), which cuts the clips, and of
+[`stt/`](..), for the `luna-stt` candidates (`cargo build --release` in each folder).
 
 ```
 cd stt_bench
@@ -69,7 +70,7 @@ uv run python run.py accuracy gpu
 uv run python run.py latency gpu
 uv run python run.py llm gpu         # needs Ollama and the model named in run.py
 uv run python score.py               # tables, and RESULTS.md
-uv run pytest
+uv run pytest                        # needs none of the above but uv sync: no recordings, no models
 ```
 
 `prepare.py` checks that it has everything before it starts, and builds the clips in `data.new/`, which takes the
