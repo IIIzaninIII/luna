@@ -30,9 +30,15 @@ jobs:
           $name = if ($env:GITHUB_REF_TYPE -eq "tag") { "luna-$env:GITHUB_REF_NAME-windows-x64" } else { "luna-dev-windows-x64" }
           $d = "dist\$name"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item engine\target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE, README.md $d
+          Copy-Item engine\target\release\luna_engine.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE $d
+          Copy-Item scripts\package-README.md $d\README.md
           Copy-Item -Recurse licenses $d
           Copy-Item vad\LICENSES\* $d\licenses
+          foreach ($part in "wakeword", "vad", "stt") { Copy-Item $part\NOTICE $d\licenses\$part-NOTICE.txt }
+          # what is linked into the exe: the crates and the standard library of Rust
+          python scripts\crate_licenses.py $d\licenses\rust-crates.txt
+          if ($LASTEXITCODE -ne 0) { throw "crate_licenses.py failed ($LASTEXITCODE)" }
+          Copy-Item "$(rustc --print sysroot)\share\doc\rust\COPYRIGHT-library.html" $d\licenses\rust-std.html
           New-Item -ItemType Directory $d\models | Out-Null
           Copy-Item wakeword\models\ei_luna_r2.onnx, vad\models\*.onnx $d\models
           "NAME=$name" | Out-File -Append $env:GITHUB_ENV
