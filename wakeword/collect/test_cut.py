@@ -83,7 +83,18 @@ class Cut(unittest.TestCase):
             (src / "a.json").unlink()
             with self.assertRaises(SystemExit):
                 run()
-            self.assertEqual(len(list(Path(folder, "clips", "test").glob("*.wav"))), 2)
+            # nor does an ambient session shorter than one chunk, or a full disk
+            record(src, "c", 0)
+            (src / "c.json").write_text((src / "c.json").read_text().replace('"ambient_s": 0', '"ambient_s": 1'))
+            with self.assertRaises(SystemExit):
+                run()
+            record(src, "d", 8)
+            with mock.patch.object(cut.json, "dumps", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                run()
+            self.assertEqual({f.name for f in Path(folder, "clips", "test").glob("*.wav")}, clips)
+            self.assertTrue(list(Path(folder).glob("parquet_real/data/*")))
+            run()
+            self.assertFalse(Path(folder, "clips_new").exists())
 
 
 if __name__ == "__main__":
