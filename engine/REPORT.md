@@ -111,10 +111,11 @@ format; a new format would need the engine updated.
 
 ### Files
 
-`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs` (cpal), `src\process.rs`
-(priority/EcoQoS), `src\text.rs` (`--texto`), `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper
-log-mel, Smart Turn, the command state machine, the resampler and the WAV files are the `luna_vad` crate
-([`vad/`](../vad)).
+`src\options.rs` (the command line), `src\modes\` (`--mic`, `--wav` and `--protocol`, one file each), `src\models.rs`
+(opens the models), `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs`
+(cpal), `src\output.rs` (lines and WAVs), `src\text.rs` (`--texto`), `src\process.rs` (priority/EcoQoS),
+`src\mining.rs`. Silero VAD, the Whisper log-mel, Smart Turn, the command state machine, the resampler and the WAV files
+are the `luna_vad` crate ([`vad/`](../vad)); what the three programs share is `luna_common` ([`common/`](../common)).
 Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)

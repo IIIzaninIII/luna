@@ -21,10 +21,10 @@ use std::path::{Path, PathBuf};
 
 use luna_common::json::text as json_text;
 use luna_common::note;
+use luna_vad::wav;
 
 use crate::detector::RATE;
 use crate::process;
-use crate::wav;
 
 const BEFORE: usize = 3 * RATE;
 const AFTER: usize = RATE;
