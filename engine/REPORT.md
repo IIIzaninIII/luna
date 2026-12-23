@@ -21,16 +21,21 @@ Date: 2026-12-19. Machine: Ryzen 7 7800X3D (16 threads), 32 GB, Windows 11. Micr
 ## Usage
 
 ```
-luna_engine --list
+luna_engine --help | --version | --list
 luna_engine --mic [N | part of the name]      live; prints the detections (e.g. --mic A50)
 luna_engine --wav file.wav [--json out.json]  offline: detections and max score (+ per-frame scores)
 luna_engine --protocol                        the comparison harness's worker protocol (stdin int16, JSON)
-options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --verbose
+options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco
+         --verbose  --record FILE.wav   (with --mic: the max score every 10 s; the 16 kHz audio the model hears)
          --mine DIR [--collect 0.3]   (phase C; with --mic or --wav)
          --micro X_micro_audio.onnx [--suspect 0.1]   (phase F cascade)
-         --comando [--out DIR | --no-wav] [--turn-threshold 0.95 ...]   (command cutting; see below)
+         --comando [--out DIR | --no-wav] [--keep 50] [--turn-threshold 0.95 ...]   (command cutting; see below)
+           with --wav: [--no-trigger] [--tail-s 3] [--trim-end-ms MS]
+         --texto [--stt-model M] [--names FILE]   (--comando, and what was said in each command; see ../stt)
          --cascata   (Silero VAD always on in front of the wake-word model; off by default)
 ```
+
+The `--help` has all the options, with the defaults. `--texto` needs a speech model, which `install.ps1` downloads.
 
 - **Mining (phase C, `src\mining.rs`):** with `--mine DIR`, every time the score goes above `--collect` (default 0.3)
   the engine writes 3 s before and 1 s after to `DIR\<date_time>_<n>.wav` and a line to `DIR\events.jsonl` (max score,
