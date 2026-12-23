@@ -58,6 +58,34 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 - `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.
   `--help` shows everything.
 
+### Keep it running
+
+Nothing here starts Luna with Windows. For that, run this once, in PowerShell, in this folder. It creates a task in
+Task Scheduler, without the defaults that do not suit a program for 24 hours a day (closed after 72 h, low priority,
+off on battery):
+
+```powershell
+$exe = ".\engine\target\release\luna_engine.exe"     # in the release package: .\luna_engine.exe
+New-Item -ItemType Directory -Force comandos | Out-Null
+$task = @{
+    TaskName  = "Luna"
+    Action    = New-ScheduledTaskAction -Execute cmd.exe -WorkingDirectory "$PWD" -Argument (
+        "/c $exe --mic --texto >> comandos\luna.jsonl 2>> comandos\luna.log")
+    # every minute: if it is already open nothing happens, and if it ended, for whatever reason, it opens again
+    Trigger   = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
+    Settings  = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit 0 -Priority 5 `
+        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    # only while you are logged on: without that there is no microphone
+    Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
+}
+Register-ScheduledTask @task
+```
+
+It opens within a minute, in a window that stays empty. The text goes to `comandos\luna.jsonl`, which keeps **everything
+that was said to Luna** and grows until you delete it, and the messages go to `comandos\luna.log`. To stop it, run
+`Disable-ScheduledTask Luna` and close the window (`Enable-ScheduledTask Luna` brings it back); to remove the task,
+`Unregister-ScheduledTask Luna`. Do that before `install.ps1` too: it cannot replace a program that is open.
+
 ## Results
 
 On a Ryzen 7 7800X3D with a headset (Astro A50), one speaker. How each was measured, and its limits, is in the
