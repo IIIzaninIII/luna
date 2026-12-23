@@ -31,6 +31,10 @@ pub const RATE: usize = 16_000;
 const PIECE: usize = 35 * RATE;
 const CUT_SEARCH: usize = 5 * RATE;
 const QUIET: usize = RATE / 10;
+/// No word fits in less than this, but the model would write one.
+const SHORTEST: usize = RATE / 5;
+/// What the model hears when it opens. Not zeros, which would not reach it.
+static WARM_UP: [i16; 2 * RATE] = [1; 2 * RATE];
 /// Far above any real speech; only a loop gets there.
 const TOKENS_PER_S: usize = 12;
 /// What a loop repeats has up to `PERIOD` tokens. Fewer than `LOOP` tokens repeated are not a loop.
@@ -163,7 +167,7 @@ impl Stt {
             options,
         };
         // the first run allocates and is several times slower: not on the first command
-        stt.transcribe(&vec![0; 2 * RATE])?;
+        stt.transcribe(&WARM_UP)?;
         Ok(stt)
     }
 
@@ -172,10 +176,10 @@ impl Stt {
         let mut whole = Transcript::default();
         let (mut texts, mut logp, mut count) = (Vec::new(), 0.0, 0);
         for range in pieces(audio) {
-            let mel = self.mel.compute(&audio[range]);
-            if mel.is_empty() {
+            if !audible(&audio[range.clone()]) {
                 continue;
             }
+            let mel = self.mel.compute(&audio[range]);
             let hidden = self.encode(&mel)?;
             let decoded = self.decode(&hidden, mel.len() / mel::N_MELS * mel::HOP)?;
             whole.unfinished |= decoded.unfinished;
@@ -421,6 +425,11 @@ fn without_loop(ids: &[i64]) -> usize {
     ids.len() - copies.unwrap_or(0)
 }
 
+/// Whether it is worth asking the model, which writes a sentence even for digital silence.
+fn audible(audio: &[i16]) -> bool {
+    audio.len() >= SHORTEST && audio.iter().any(|&s| s != 0)
+}
+
 fn pieces(audio: &[i16]) -> Vec<Range<usize>> {
     let mut cuts = Vec::new();
     let mut start = 0;
@@ -451,6 +460,15 @@ mod tests {
         assert!(p.windows(2).all(|w| w[0].end == w[1].start) && p.last().unwrap().end == audio.len());
         assert!(p.iter().all(|r| r.len() <= PIECE));
         assert_eq!(pieces(&[]), [0..0]);
+    }
+
+    #[test]
+    fn only_what_may_have_a_word_goes_to_the_model() {
+        assert!(!audible(&[]) && !audible(&[1000; SHORTEST - 1]) && !audible(&[0; 5 * RATE]));
+        let mut audio = [0; SHORTEST];
+        audio[SHORTEST - 1] = 1;
+        assert!(audible(&audio));
+        assert!(audible(&WARM_UP), "the model would open cold");
     }
 
     const END: i64 = 99;
