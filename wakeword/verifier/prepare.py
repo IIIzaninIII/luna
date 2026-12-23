@@ -17,6 +17,7 @@ T3, T4 and the T3 results are outside this repository; their file names and JSON
 falas = utterances).
 
 usage (livekit-wakeword interpreter): python -I -X utf8 prepare.py [--threshold 0.3]
+(the threshold has to be one of those in the T3 results)
 """
 import io
 import json
@@ -84,6 +85,12 @@ def window(audio, t):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     threshold = float(sys.argv[sys.argv.index("--threshold") + 1]) if "--threshold" in sys.argv else 0.3
+    # T3 has no scores, only the triggers at some thresholds: with another one its false alarms would be missing
+    t3 = [r for part in "ab" for r in
+          json.loads((RES / f"t3_ei_luna_r1_{part}.json").read_text(encoding="utf-8"))["resultados"]]
+    key, known = f"{threshold:g}", sorted({k for r in t3 for k in r["nota"]["deteccoes"]})
+    if key not in known:
+        raise SystemExit(f"--threshold {key}: the T3 results only have {', '.join(known)}")
     events = []
 
     def new(source, name, audio, t, score, expected, **extra):
@@ -137,16 +144,14 @@ def main():
             new("live", g, audio, t, score, exp, text="")
 
     # 5. T3: triggers already computed by the harness's scoring script (threshold grid of 0.1)
-    key = f"{threshold:.1f}".rstrip("0").rstrip(".") if threshold * 10 % 1 == 0 else None
     n_t3 = 0
-    for part in "ab":
-        for r in json.loads((RES / f"t3_ei_luna_r1_{part}.json").read_text(encoding="utf-8"))["resultados"]:
-            ts = r["nota"]["deteccoes"].get(key or "", [])
-            if ts:
-                audio = read_wav(T3 / r["arquivo"])
-                for t in ts:
-                    new("t3", Path(r["arquivo"]).stem, audio, t, 0.0, "reject", text="(MLS)")
-                    n_t3 += 1
+    for r in t3:
+        ts = r["nota"]["deteccoes"].get(key, [])
+        if ts:
+            audio = read_wav(T3 / r["arquivo"])
+            for t in ts:
+                new("t3", Path(r["arquivo"]).stem, audio, t, 0.0, "reject", text="(MLS)")
+                n_t3 += 1
     print(f"t3: {n_t3} triggers at {key}")
 
     # 6. impostors for the voice: random 2.25 s of MLS (one per file, up to 120) and of the ambient with TV
