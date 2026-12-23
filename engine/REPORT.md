@@ -348,6 +348,26 @@ compiler turns into SIMD (plain SSE2, no `unsafe`). Benchmark of the filter alon
   (13.7 against 13.6 MB). The gain is smaller than the benchmark suggests (−1.8 ms/s instead of −3).
   This is one 5-minute run.
 
+## Two copies of the model 40 ms apart (2026-12-23: measured, not added)
+
+The score of a word depends on where it falls in the model's 80 ms frames. With the TV on, that decides some detections:
+the same recording, delayed by 0 to 70 ms, gives from 15 to 17 of its 20 "ei luna". A second copy of the model, 40 ms
+behind the first, with the higher of the two scores, gives 17 or 18. But a lower `--threshold` gives as much, for free:
+
+| r2, mean of the delays | "ei luna" of the old T4 with TV (20) | the same, + 3 sessions with TV (180) | their confusables that fire (80) | false alarms in the 16.4 h of T3 |
+|---|---|---|---|---|
+| one copy at 0.45 (in use) | 15.9 | 159.6 | 1.9 | 1.0 |
+| two copies at 0.45 | 17.8 | 167.8 | 3.2 | 2.0 |
+| one copy at 0.40 | 17.5 | 166.5 | 2.8 | 1.75 |
+| one copy at 0.35 | 18.0 | 170.5 | 4.0 | 2.0 |
+| two copies at 0.50 | 14.0 | 155.5 | 2.0 | 0.5 |
+
+- One copy was delayed by 0 to 70 ms in steps of 10, and two by 0 to 30; in T3, by 0, 20, 40 and 60, and by 0 and 20.
+- Two copies cost 16.0 ms/s against 7.9, and 21 MB of working set against 12. For that they only move along the same
+  trade between hits and false alarms as the threshold, so there is no option for them.
+- r2 was trained with most of the 3 sessions, so their numbers are optimistic; the old T4 is the independent test. The
+  false alarms are few, and 1 against 2 may be chance.
+
 ## Command cutting: VAD + end of turn (`--comando`, 2026-12-21)
 
 After a detection, `--comando` cuts the spoken command out of the stream with two more models. The
