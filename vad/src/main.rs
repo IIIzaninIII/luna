@@ -205,26 +205,25 @@ fn default_file(rel: &str) -> PathBuf {
     PathBuf::from(rel)
 }
 
-fn ort_path(o: &Options) -> PathBuf {
-    if let Some(p) = &o.ort {
-        return p.clone();
+/// The full path of a DLL that exists: by its name alone, Windows would load its own old one, in System32.
+/// `given`: the option or variable that says where it is, and what it says.
+fn ort_path(given: Option<(&str, PathBuf)>) -> Result<PathBuf, String> {
+    let beside = |p: &Path| exe_dir().map(|d| d.join(p)).filter(|p| p.is_file());
+    if let Some((option, p)) = given {
+        let found = beside(&p).or_else(|| std::path::absolute(&p).ok().filter(|p| p.is_file()));
+        return found.ok_or_else(|| format!("onnxruntime.dll not found: {option} says {}", p.display()));
     }
-    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
-        return p.into();
-    }
-    if let Some(p) = exe_dir().map(|d| d.join("onnxruntime.dll")) {
-        if p.exists() {
-            return p;
-        }
-    }
-    match repo_dir().and_then(|r| r.parent().map(|b| b.join("onnxruntime.dll"))) {
-        Some(p) => p,
-        None => PathBuf::from("onnxruntime.dll"),
-    }
+    let name = Path::new("onnxruntime.dll");
+    let in_repo = || repo_dir().and_then(|r| r.parent().map(|b| b.join(name))).filter(|p| p.is_file());
+    beside(name).or_else(in_repo).ok_or_else(|| {
+        let dir = exe_dir().unwrap_or_default();
+        format!("onnxruntime.dll not found in {}: run install.ps1, or say where it is with --ort", dir.display())
+    })
 }
 
 fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String> {
-    let dll = ort_path(o);
+    let variable = || std::env::var_os("ORT_DYLIB_PATH").filter(|p| !p.is_empty()).map(|p| ("ORT_DYLIB_PATH", p.into()));
+    let dll = ort_path(o.ort.clone().map(|p| ("--ort", p)).or_else(variable))?;
     ort::init_from(&dll)
         .map_err(|e| format!("load {}: {e}", dll.display()))?
         .with_name("luna_vad")
@@ -442,4 +441,18 @@ fn json_text(s: &str) -> String {
     }
     r.push('"');
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dll_of_windows_is_never_used() {
+        // the tests run in a folder without the DLL, but Windows has one that LoadLibrary would find
+        let e = ort_path(Some(("--ort", "onnxruntime.dll".into()))).unwrap_err();
+        assert_eq!(e, "onnxruntime.dll not found: --ort says onnxruntime.dll");
+        let found = ort_path(Some(("--ort", "Cargo.toml".into()))).unwrap();
+        assert!(found.is_absolute() && found.ends_with("Cargo.toml"));
+    }
 }
