@@ -320,7 +320,35 @@ impl Trigger {
         Ok((score, fired.then_some(Detection { pos: self.pos, score })))
     }
 
+    /// The microphone was opened again, or the computer woke up. Both take 2 s or more, which the audio does not
+    /// count: the interval since the last trigger is over.
     pub fn reset(&mut self) {
         self.detector.reset();
+        self.gate.last = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The score is the last sample.
+    struct Last;
+
+    impl Detector for Last {
+        fn feed(&mut self, audio: &[f32]) -> Result<f32, String> {
+            Ok(audio.last().copied().unwrap_or(0.0))
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn the_interval_holds_until_the_microphone_is_reopened() {
+        let mut t = Trigger::new(Box::new(Last), Gate::new(0.45, 2 * RATE as u64, false));
+        let fires = |t: &mut Trigger| t.process(&[i16::MAX; RATE / 2]).unwrap().1.is_some();
+        assert_eq!([(); 6].map(|_| fires(&mut t)), [true, false, false, false, true, false]);
+        t.reset();
+        assert_eq!([(); 5].map(|_| fires(&mut t)), [true, false, false, false, true]);
     }
 }
