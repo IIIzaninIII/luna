@@ -40,7 +40,13 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 - **A file that cannot be written does not stop `--mic`.** The engine says so on stderr and keeps listening: `--record`
   ends there, and `--mine` loses that clip only (its WAV is whole or deleted, and gets a line after that). If the mining
   folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
-  the program.
+  the program, and so does a `--record` file that is already there: it is never replaced.
+
+- **One assistant at a time.** A second `--mic --comando` (or `--texto`) ends with an error, because both would hear and
+  do every command. `--mic` without them, as in mining, may run next to it, and so may `--protocol` and `--wav`.
+- **Audio that does not get to the engine (`--mic`).** The capture holds 5 s of audio while the engine cannot take it: a
+  processor with no time for it, or text selected in the old console window, which stops the program. What comes after
+  that is dropped, and stderr says how much.
 
 - The model is an argument (`--model`, default `models\ei_luna_r2.onnx` with `--threshold` 0.45
   since the evening of 2026-12-19 (before that r1, at 0.4 and 0.45; see `train\ei_luna_r2\RESULTS.md`); before
@@ -353,7 +359,8 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
 
 - **Start.** On a detection, Silero runs from 300 ms before it, to warm up. If the "ei luna" is still being
   said, the command starts after 100 ms of silence. If speech goes on for more than 300 ms after the
-  trigger, the sentence is run-on and the command starts at the trigger. Otherwise the command starts at
+  trigger, the sentence is run-on and the command starts at the trigger. If it stops between 200 and 300 ms, it was a
+  word said right after "ei luna", kept aside like any short command (below). Otherwise the command starts at
   the first 100 ms of speech, with 300 ms of margin in the WAV (100 ms in what Smart Turn sees). After 4 s with no speech the engine gives up
   (`sem_fala`).
 - **Speech state.** The VAD enters speech at 0.5 and leaves below 0.35 (VADIterator hysteresis). A
@@ -427,13 +434,16 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
 - **New trigger.** A detection in the middle of a command starts over (`novo_gatilho`): the "command" was
   the wake word said again.
 - **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
-  (`fim`). The same goes for a microphone that drops (`microfone`), because the audio has a gap there. Before any
-  speech, the line has no WAV, like `sem_fala`.
-- **Output.** JSON lines `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s",
-  "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte", "inicio_s", "fim_s", "dur_s", "decisao_s",
-  "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default
-  `comandos`), which keeps the newest 50 commands, up to 500 MB. A command is kept or deleted whole: its later pieces
-  have the name of the first one and `_2`, `_3`... Files with any other kind of name are never deleted. If a WAV cannot
+  (`fim`). The same goes for a microphone that drops or a computer that sleeps (`microfone`), because the audio has a
+  gap there. Before any speech, the line has no WAV, like `sem_fala`.
+- **Output.** Only JSON lines on stdout, in the three modes; the messages for people go to stderr. After the detection's
+  `{"det": true, "pos", "nota"}` (`--mic` without `--comando` writes that one as text) come
+  `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s", "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte",
+  "inicio_s", "fim_s", "dur_s", "decisao_s", "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are
+  those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default `comandos`), which keeps the newest 50 commands,
+  up to 500 MB. A command is kept or deleted whole: its later pieces have the name of the first one and `_2`, `_3`...
+  Files with any other kind of name are never deleted. With `--wav`, the names come from the file: another file with the
+  same name gets `-2`, and the same one again replaces its commands. If a WAV cannot
   be written, the line has `"wav": null` and `erro`, and the engine goes on.
 - **Log-mel.** This is `WhisperFeatureExtractor(chunk_length=8, do_normalize=True)` in f64, with
   `rustfft`. The `ort` session settings are the same economical ones as the wake-word model.

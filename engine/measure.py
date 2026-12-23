@@ -65,7 +65,7 @@ def main():
         "cpu_pct_machine": round(100 * u["cpu_s"] / u["t"] / psutil.cpu_count(), 4),
         "context_switches_per_s": round(u["ctx"] / u["t"], 1),
         "threads": u["threads"],
-        "detections": sum("detection score=" in l for l in log.splitlines()),
+        "detections": sum("detection score=" in l or l.startswith('{"det": true') for l in log.splitlines()),
         "glitch_warnings": sum("audio glitch" in l for l in log.splitlines()),
         "log": [l for l in log.splitlines() if "max score 10 s" not in l] + log.splitlines()[-3:],
         "samples": samples,

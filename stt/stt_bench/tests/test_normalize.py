@@ -47,4 +47,4 @@ def test_references():
     ]
     assert references("agenda uma reunião com o {hã} com o gerente")[-1] == "agenda uma reunião com o gerente"
     assert references("liga a luz da sala") == ["liga a luz da sala"]
-    assert references("em 23 graus|em uns 23 graus") == ["em vinte e três graus", "em uns vinte e três graus"]
+    assert references("em 5 minutos|em uns 5 minutos") == ["em cinco minutos", "em uns cinco minutos"]

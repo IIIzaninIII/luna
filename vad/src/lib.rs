@@ -385,6 +385,29 @@ impl Default for Params {
 }
 
 impl Params {
+    /// Says which value makes no sense, by the name of its option, if there is one.
+    pub fn check(&self) -> Result<(), String> {
+        let most = f32::MAX; // not infinity, and not NaN
+        for (option, value, from, to) in [
+            ("--vad-threshold", self.threshold, 0.01, 1.0),
+            ("--turn-threshold", self.turn_threshold, 0.0, most), // above 1: never
+            ("--wait-s", self.wait_s, 0.0, most),
+            ("--story-after-s", self.story_after_s, 0.0, most),
+            ("--max-s", self.max_s, 0.0, most),
+            ("--piece-s", self.piece_s, 0.0, most),
+            ("--far-db", self.far_db, 0.0, most),
+            // the audio of these two stays in memory
+            ("--piece-max-s", self.piece_max_s, 1.0, 3600.0),
+            ("--far-s", self.far_s, 0.0, 3600.0),
+        ] {
+            if !(from..=to).contains(&value) {
+                let to = if to == most { "up".to_string() } else { format!("to {to}") };
+                return Err(format!("{option} {value}: it goes from {from} {to}"));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the background ends a command.
     fn far(&self) -> bool {
         self.far_db > 0.0 && self.far_s > 0.0
@@ -393,6 +416,9 @@ impl Params {
 
 /// A piece that gets to `piece_max_s` in a silence waits for what comes next, for this long at most.
 const PIECE_GRACE_S: f32 = 5.0;
+/// Speech that goes on for this long after the trigger, but not for `run_on_ms`, is a word said right after "ei luna"
+/// ("ei luna, pausa"). The end of "luna" itself never got to it: 176 ms at most, in 241 real ones.
+const SHORT_RUN_ON: u64 = ms(200);
 /// The first seconds of speech, which say how loud the command's voice is.
 const VOICE_WINDOW: u64 = ms(3000);
 /// What is kept after the last block with that voice, when the background ends the command.
@@ -409,7 +435,7 @@ pub enum Reason {
     Background,
     /// The audio ended in the middle of the command (see [`Comando::end`]).
     End,
-    /// The microphone dropped in the middle of the command.
+    /// The microphone dropped in the middle of the command, or the computer slept.
     Lost,
 }
 
@@ -663,7 +689,11 @@ impl<V: Probability, T: Probability> Comando<V, T> {
                     self.word_silence += h;
                     if self.word_silence >= ms(p.word_end_ms) {
                         self.in_word = false; // the wake word is over; now waits for the command
-                        self.start_limit = cur - self.word_silence;
+                        let end = cur - self.word_silence;
+                        self.start_limit = end;
+                        if end >= self.trigger + SHORT_RUN_ON {
+                            return Ok(Some(self.short_run_on(end)));
+                        }
                     }
                     return Ok(None);
                 }
@@ -689,7 +719,8 @@ impl<V: Probability, T: Probability> Comando<V, T> {
                 self.speech_run = 0;
             }
             let waited = (cur - self.wait_from) as f64 >= p.wait_s as f64 * RATE as f64;
-            if self.speech_run == 0 || waited {
+            // a word that has just started may be the command: it counts before giving up
+            if self.speech_run == 0 {
                 if let Some(pd) = &self.pending {
                     if cur - pd.speech_end >= ms(p.long_silence_ms) || waited {
                         // nothing came after the short piece: it was the command
@@ -699,10 +730,10 @@ impl<V: Probability, T: Probability> Comando<V, T> {
                         return Ok(Some(self.deliver(speech_end, cur, reason)));
                     }
                 }
-            }
-            if waited {
-                self.state = State::Listening;
-                return Ok(Some(Event::Command { reason: Reason::NoSpeech, trigger: self.trigger, cut: None }));
+                if waited {
+                    self.state = State::Listening;
+                    return Ok(Some(Event::Command { reason: Reason::NoSpeech, trigger: self.trigger, cut: None }));
+                }
             }
             return Ok(None);
         }
@@ -807,6 +838,29 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         if level >= self.voice * 10f32.powf(-self.p.far_db / 20.0) {
             self.near = self.vad_pos;
         }
+    }
+
+    /// A word right after "ei luna", up to `end`: a command, kept aside if it is a short one.
+    fn short_run_on(&mut self, end: u64) -> Event {
+        let start = self.trigger;
+        if end - start >= ms(self.p.min_command_ms) {
+            let event = self.begin(start, start);
+            self.temp_end = Some(end);
+            return event;
+        }
+        let voice = self.audio(start, end).chunks(VAD_HOP).map(rms).fold(0.0, f32::max);
+        self.wait_from = self.vad_pos;
+        self.pending = Some(Pending {
+            start,
+            turn_start: start,
+            speech_start: start,
+            speech_end: end,
+            reason: Reason::Silence,
+            smart_turn: None,
+            voice,
+            near: end,
+        });
+        Event::Dropped { start, end }
     }
 
     fn finish(&mut self, speech_end: u64, decision: u64, reason: Reason) -> Event {
@@ -974,6 +1028,63 @@ mod tests {
             assert_eq!(cut.audio.len() as u64, cut.end - cut.start);
             assert!(cmd.end(Reason::End).is_none()); // only once
         }
+    }
+
+    #[test]
+    fn a_value_that_makes_no_sense_is_refused() {
+        let refused = |change: fn(&mut Params)| {
+            let mut p = Params::default();
+            change(&mut p);
+            p.check().err()
+        };
+        assert_eq!(refused(|_| ()), None);
+        assert_eq!(refused(|p| (p.turn_threshold, p.story_after_s, p.far_s) = (1.1, 1e9, 0.0)), None);
+        assert_eq!(refused(|p| p.far_s = f32::INFINITY).unwrap(), "--far-s inf: it goes from 0 to 3600");
+        assert_eq!(refused(|p| p.wait_s = -1.0).unwrap(), "--wait-s -1: it goes from 0 up");
+        assert!(refused(|p| p.piece_max_s = 0.0).is_some() && refused(|p| p.max_s = f32::NAN).is_some());
+        assert!(refused(|p| p.threshold = 0.0).is_some() && refused(|p| p.threshold = 1.5).is_some());
+    }
+
+    #[test]
+    fn a_command_that_starts_as_the_wait_ends_is_heard() {
+        let (_, events) = hear(0.0, Params::default(), &[(0, 3.95), (1000, 1.0), (0, 3.0)]);
+        let Some(Event::Command { cut: Some(c), .. }) = events.last() else { panic!() };
+        same(&[(s(c.start), s(c.end))], &[(3.65, 5.05)]);
+        // a click there is not one
+        let (_, events) = hear(0.0, Params::default(), &[(0, 3.95), (1000, 0.03), (0, 0.2)]);
+        assert!(matches!(events[..], [Event::Command { reason: Reason::NoSpeech, cut: None, .. }]));
+    }
+
+    #[test]
+    fn a_word_right_after_the_wake_word_is_a_command() {
+        // "ei luna" goes on for this long after the trigger (or ends before it), and then what comes next
+        let after = |luna: f32, next: &[(i16, f32)]| {
+            let mut cmd = Comando::new(Loud, Turn(0.0), Params::default());
+            for block in audio(&[(0, 1.0), (1000, 1.0 + luna.min(0.0)), (0, -luna.min(0.0))]).chunks(320) {
+                cmd.feed(block).unwrap();
+            }
+            let from = cmd.pos;
+            let events = hear_next(&mut cmd, &[&[(1000, luna.max(0.0))], next].concat());
+            let Some(Event::Command { reason, cut, .. }) = events.last() else { panic!("{luna} {next:?}") };
+            (*reason, cut.as_ref().map(|c| (s(c.start - from), s(c.end - from))))
+        };
+        let quiet = (0, 5.0);
+        for luna in [-0.02, 0.0, 0.01, 0.15] {
+            assert_eq!(after(luna, &[quiet]), (Reason::NoSpeech, None)); // only the end of "luna"
+        }
+        let more = vec![(0, 0.5), (1000, 1.0), quiet];
+        for (luna, next, end) in [(0.24, vec![quiet], 0.34), (0.24, more, 1.84), (0.5, vec![quiet], 0.6)] {
+            let (reason, Some(cut)) = after(luna, &next) else { panic!("{luna} {next:?}") };
+            assert_eq!(reason, Reason::Silence);
+            same(&[cut], &[(0.0, end)]);
+        }
+        // with nothing to keep aside, Smart Turn is asked at the first pause, as in any command
+        let mut cmd = Comando::new(Loud, Turn(1.0), Params { min_command_ms: 0, ..Params::default() });
+        cmd.feed(&audio(&[(0, 1.0), (1000, 1.0)])).unwrap();
+        let from = cmd.pos;
+        let events = hear_next(&mut cmd, &[(1000, 0.24), quiet]);
+        let [Event::SpeechStart { .. }, Event::Command { reason: Reason::Turn, cut: Some(c), .. }] = &events[..] else { panic!() };
+        same(&[(s(c.start - from), s(c.end - from)), (0.0, s(c.decision - from))], &[(0.0, 0.34), (0.0, 0.5)]);
     }
 
     #[test]

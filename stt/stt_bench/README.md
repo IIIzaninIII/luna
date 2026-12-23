@@ -85,11 +85,11 @@ looks for their clips in `data/` too.
   ignores its pauses. The noise of each clip is fixed by a seed.
 - **WER**: word errors over words, after `normalize.py`: case, punctuation, digits against spelled numbers,
   hours, `%`, a few spelling variants ("TV"/"tevê", "pra"/"para"). Accents count; a column shows WER without
-  them. A hesitation may be written, dropped, or dropped with its restart ("do é do quarto", "do do quarto",
-  "do quarto"): the fairest one counts, for every candidate.
+  them. A hesitation may be written, dropped, or dropped with its restart ("da é da rua", "da da rua",
+  "da rua"): the fairest one counts, for every candidate.
 - **What was said**: people do not read a prompt word for word. Where Cohere, Parakeet v3 and Nemotron all
-  heard the same other wording in the clean recording ("em uns 23 graus"), that wording is accepted too.
-  It touches 10 of the 60 recordings, and not names: "Javan" for "Djavan" stays an error.
+  heard the same other wording in the clean recording ("uns 5 minutos" for
+  "5 minutos", say), that wording is accepted too. It touches 10 of the 60 recordings, and not names: "Javan" for "Djavan" stays an error.
 - **Exact**: commands with no error at all.
 - **95% interval**: bootstrap over the sentences, since takes and noises of one sentence are not independent.
   An interval of the difference that contains 0 means this set cannot tell the two apart.
