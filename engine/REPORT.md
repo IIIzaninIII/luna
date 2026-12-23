@@ -40,7 +40,7 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 - **A file that cannot be written does not stop `--mic`.** The engine says so on stderr and keeps listening: `--record`
   ends there, and `--mine` loses that clip only (its WAV is whole or deleted, and gets a line after that). If the mining
   folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
-  the program.
+  the program, and so does a `--record` file that is already there: it is never replaced.
 
 - **Audio that does not get to the engine (`--mic`).** The capture holds 5 s of audio while the engine cannot take it: a
   processor with no time for it, or text selected in the old console window, which stops the program. What comes after
@@ -439,7 +439,8 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte", "inicio_s", "fim_s", "dur_s", "decisao_s",
   "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default
   `comandos`), which keeps the newest 50 commands, up to 500 MB. A command is kept or deleted whole: its later pieces
-  have the name of the first one and `_2`, `_3`... Files with any other kind of name are never deleted. If a WAV cannot
+  have the name of the first one and `_2`, `_3`... Files with any other kind of name are never deleted. With `--wav`,
+  the names come from the file: another file with the same name gets `-2`, and the same one again takes its place. If a WAV cannot
   be written, the line has `"wav": null` and `erro`, and the engine goes on.
 - **Log-mel.** This is `WhisperFeatureExtractor(chunk_length=8, do_normalize=True)` in f64, with
   `rustfft`. The `ort` session settings are the same economical ones as the wake-word model.

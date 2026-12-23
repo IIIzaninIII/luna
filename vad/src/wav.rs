@@ -55,8 +55,12 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// Never over another recording: a file with this name is an error.
     pub fn create(path: &Path) -> Result<Self, String> {
-        std::fs::File::create(path).and_then(Self::on).map_err(|e| format!("{}: {e}", path.display()))
+        std::fs::File::create_new(path).and_then(Self::on).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{} is already there, and would be lost", path.display()),
+            _ => format!("{}: {e}", path.display()),
+        })
     }
 
     /// In a file that was just created.
@@ -122,13 +126,13 @@ impl Folder {
     }
 
     /// Writes a piece of a command and returns its path. `name` is for the first piece; the others get that same
-    /// name and their number, because a command is kept or deleted whole.
+    /// name and their number, because a command is kept or deleted whole. The name changes if another recording has it.
     pub fn save(&mut self, name: &str, part: u32, audio: &[i16]) -> Result<PathBuf, String> {
         let file = if part > 1 && !self.last.is_empty() {
             format!("{}_{part}.wav", self.last)
         } else {
-            self.last = name.into();
-            format!("{name}.wav")
+            self.last = self.free(name, audio);
+            format!("{}.wav", self.last)
         };
         let path = self.dir.join(file);
         if write(&path, audio).is_err() {
@@ -138,10 +142,23 @@ impl Folder {
         }
         if part <= 1 {
             // a file heard again gives the same names: the other pieces of the last time are not of this command
-            let _ = (2..).try_for_each(|n| std::fs::remove_file(self.dir.join(format!("{name}_{n}.wav"))));
+            let _ = (2..).try_for_each(|n| std::fs::remove_file(self.dir.join(format!("{}_{n}.wav", self.last))));
         }
         self.prune();
         Ok(path)
+    }
+
+    /// `<file>_0000724ms` or, if a command of another file with the same name has it, `<file>-2_0000724ms`, `-3`... The
+    /// same file heard again takes the place of its commands: one has the audio of the other, up to where the shorter one
+    /// ends. If a lower number is free by then, it takes that one.
+    fn free(&self, name: &str, audio: &[i16]) -> String {
+        let Some((file, at)) = name.rsplit_once('_').filter(|(_, at)| at.ends_with("ms")) else { return name.into() };
+        let ours = |name: &String| {
+            let path = self.dir.join(format!("{name}.wav"));
+            !path.exists() || read(&path).is_ok_and(|(other, _)| other.iter().zip(audio).all(|(a, b)| a == b))
+        };
+        let mut names = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{file}-{n}_{at}")));
+        names.find(ours).unwrap()
     }
 
     /// Deletes the oldest commands beyond `keep` and [`MOST_BYTES`], never the last one.
@@ -309,6 +326,40 @@ mod tests {
         }
         assert_eq!(ours(&dir), ["20261222_101531_200.wav", "20261222_101532_300.wav"]);
         assert_eq!(names(&dir).len(), 5);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn another_file_with_the_same_name_does_not_replace_the_first() {
+        let dir = empty("same_name");
+        let mut folder = Folder::open(&dir, 50).unwrap();
+        let mut save = |part, audio: &[i16]| {
+            let path = folder.save("luna_0000724ms", part, audio).unwrap();
+            assert_eq!(read(&path).unwrap().0, audio);
+            names(&dir)
+        };
+        save(1, &[1; 160]);
+        assert_eq!(save(2, &[1; 80]), ["luna_0000724ms.wav", "luna_0000724ms_2.wav"]);
+        save(1, &[2; 160]);
+        let both = ["luna-2_0000724ms.wav", "luna-2_0000724ms_2.wav", "luna_0000724ms.wav", "luna_0000724ms_2.wav"];
+        assert_eq!(save(2, &[2; 80]), both);
+        // each one heard again, now shorter or longer, takes its own place
+        assert_eq!(save(1, &[2; 100]), [both[0], both[2], both[3]]);
+        assert_eq!(save(1, &[1; 200]), [both[0], both[2]]);
+        // what cannot be read is not ours to replace
+        std::fs::write(dir.join(both[0]), b"mine").unwrap();
+        assert_eq!(save(1, &[2; 160]), [both[0], "luna-3_0000724ms.wav", both[2]]);
+        assert_eq!(command_of("luna-2_0000724ms_2.wav").as_deref(), Some("luna-2_0000724ms"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_recording_is_never_replaced() {
+        let dir = empty("recorder");
+        let path = dir.join("a.wav");
+        Recorder::create(&path).unwrap().write(&[7; 160]).unwrap();
+        assert!(Recorder::create(&path).is_err_and(|e| e.contains("already there")));
+        assert_eq!(read(&path).unwrap().0, [7; 160]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

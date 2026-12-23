@@ -294,7 +294,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
 
 fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let mut out = CommandOut::new(o, format!("stdin_{start}"))?;
+    let mut out = CommandOut::new(o, format!("stdin_{start}-{}", std::process::id()))?;
     let stdout = std::io::stdout();
     let mut stdout = stdout.lock();
     let mut send = |line: String| -> Result<(), String> {

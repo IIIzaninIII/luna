@@ -95,7 +95,8 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
-  --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav)
+  --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav); a file
+                    that is already there is an error
   --no-eco          no EcoQoS and no memory trimming; keeps the priority it was started with
   --verbose         (--mic) prints the max score every 10 s
   --mine DIR        (--mic, --wav) saves 3 s before + 1 s after every score >= --collect
@@ -862,10 +863,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let (mut glitches, mut last_warning) = (0u64, None);
     let (mut dropped, mut last_dropped) = (0f64, None);
     let mut selector = selector.unwrap_or(capture::Selector::Default);
-    let mut recorder = match &o.record {
-        Some(c) => Some(wav::Recorder::create(c)?),
-        None => None,
-    };
+    let (mut to_record, mut recorder) = (o.record.as_ref(), None);
     let mut miner = match &o.mine {
         Some(p) => {
             eprintln!("{} mining into {} (saves scores >= {})", process::now(), p.display(), o.collect);
@@ -887,6 +885,10 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         eprintln!("{} listening: {} ({} Hz, {} channel(s))", process::now(), cap.name, cap.rate, cap.channels);
         if let (capture::Selector::Index(_) | capture::Selector::Name(_), Some(id)) = (&selector, &cap.id) {
             selector = capture::Selector::Id(id.clone(), cap.name.clone());
+        }
+        // only now: a microphone that does not open must not leave an empty file, in the way of the next try
+        if let Some(file) = to_record.take() {
+            recorder = Some(wav::Recorder::create(file).map_err(|e| format!("--record: {e}"))?);
         }
         let mut res = (cap.rate as usize != RATE).then(|| resample::Resampler::new(cap.rate));
         trigger.reset();
