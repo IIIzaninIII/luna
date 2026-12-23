@@ -127,6 +127,9 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
     --piece-s S          long speech comes in pieces: from S into a piece, the next pause of --pause-ms cuts it,
                          if speech goes on after it (default 15)
     --piece-max-s S      with no pause, cuts at the quietest moment by S; in a silence, up to 5 s later (default 25)
+    --far-db DB          voices this much weaker than the command's own (its loudest in the first 3 s) are only
+                         background, like a TV: they do not keep it open (default 12; 0 turns this off)
+    --far-s S            nothing but background, or silence, for this long ends the command (default 5; 0 turns this off)
     --vad-threshold P    speech threshold (default 0.5; leaves speech below P - 0.15)
     --vad-model X / --turn-model X   (default models/silero_vad_16k_op15.onnx,
                     models/smart-turn-v3.2-cpu.onnx)
@@ -260,6 +263,8 @@ fn read_options() -> Result<Options, String> {
             "--max-s" => o.params.max_s = number(value(&mut a, "--max-s")?, "--max-s")?,
             "--piece-s" => o.params.piece_s = number(value(&mut a, "--piece-s")?, "--piece-s")?,
             "--piece-max-s" => o.params.piece_max_s = number(value(&mut a, "--piece-max-s")?, "--piece-max-s")?,
+            "--far-db" => o.params.far_db = number(value(&mut a, "--far-db")?, "--far-db")?,
+            "--far-s" => o.params.far_s = number(value(&mut a, "--far-s")?, "--far-s")?,
             "--vad-threshold" => {
                 o.params.threshold = number(value(&mut a, "--vad-threshold")?, "--vad-threshold")?;
                 o.params.neg_threshold = (o.params.threshold - 0.15).max(0.01);

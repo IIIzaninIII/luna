@@ -32,6 +32,10 @@ const fn ms(v: u32) -> u64 {
     v as u64 * RATE as u64 / 1000
 }
 
+fn rms(audio: &[i16]) -> f32 {
+    (audio.iter().map(|&s| (s as f32).powi(2)).sum::<f32>() / audio.len() as f32).sqrt()
+}
+
 /// What [`Comando`] asks of its two models: Silero VAD and Smart Turn, or stand-ins in the tests.
 pub trait Probability {
     fn prob(&mut self, audio: &[i16]) -> Result<f32, String>;
@@ -343,6 +347,10 @@ pub struct Params {
     pub max_s: f32,              // maximum command length; 0 = no limit (long speech comes in pieces)
     pub piece_s: f32,            // from this long into a piece, a pause of pause_ms cuts it, if speech goes on
     pub piece_max_s: f32,        // with no pause by then, cuts at the quietest block since piece_s
+    // The people on TV are speech to the VAD too, and would keep the command open. Its own voice is known by how loud
+    // it got in the first 3 s: after `far_s` with no speech within `far_db` of that, the command ends.
+    pub far_db: f32,             // 0 = never
+    pub far_s: f32,              // 0 = never
 }
 
 impl Default for Params {
@@ -370,12 +378,25 @@ impl Default for Params {
             max_s: 0.0,
             piece_s: 15.0,
             piece_max_s: 25.0,
+            far_db: 12.0,
+            far_s: 5.0,
         }
+    }
+}
+
+impl Params {
+    /// Whether the background ends a command.
+    fn far(&self) -> bool {
+        self.far_db > 0.0 && self.far_s > 0.0
     }
 }
 
 /// A piece that gets to `piece_max_s` in a silence waits for what comes next, for this long at most.
 const PIECE_GRACE_S: f32 = 5.0;
+/// The first seconds of speech, which say how loud the command's voice is.
+const VOICE_WINDOW: u64 = ms(3000);
+/// What is kept after the last block with that voice, when the background ends the command.
+const FAR_TAIL: u64 = ms(2000);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reason {
@@ -384,6 +405,8 @@ pub enum Reason {
     Max,
     NoSpeech,
     NewTrigger,
+    /// Only voices much weaker than the command's for a while (see `Params::far_db`).
+    Background,
     /// The audio ended in the middle of the command (see [`Comando::end`]).
     End,
     /// The microphone dropped in the middle of the command.
@@ -399,6 +422,7 @@ impl Reason {
             Reason::Max => "max",
             Reason::NoSpeech => "sem_fala",
             Reason::NewTrigger => "novo_gatilho",
+            Reason::Background => "fundo",
             Reason::End => "fim",
             Reason::Lost => "microfone",
         }
@@ -424,6 +448,8 @@ struct Pending {
     speech_end: u64,
     reason: Reason,
     smart_turn: Option<f32>,
+    voice: f32,
+    near: u64,
 }
 
 pub enum Event {
@@ -476,6 +502,8 @@ pub struct Comando<V = SileroVad, T = SmartTurn> {
     temp_end: Option<u64>,
     asked: usize,
     last_p: Option<f32>,
+    voice: f32,               // how loud the command's voice is (see `Params::far_db`)
+    near: u64,                // the end of the last block with that voice
 }
 
 impl Comando {
@@ -495,7 +523,8 @@ impl Comando {
 impl<V: Probability, T: Probability> Comando<V, T> {
     pub fn new(vad: V, turn: T, p: Params) -> Self {
         // enough audio for the pre-roll plus the longest piece and Smart Turn's 8 s before its end
-        let piece = p.piece_max_s + PIECE_GRACE_S;
+        let far_s = if p.far() { p.far_s } else { 0.0 }; // no piece ends while only the TV speaks
+        let piece = p.piece_max_s + PIECE_GRACE_S + far_s;
         let longest = if p.max_s > 0.0 { p.max_s.min(piece) } else { piece };
         let n = ((longest + 10.0) * RATE as f32) as usize;
         Comando {
@@ -528,6 +557,8 @@ impl<V: Probability, T: Probability> Comando<V, T> {
             temp_end: None,
             asked: 0,
             last_p: None,
+            voice: 0.0,
+            near: 0,
         }
     }
 
@@ -603,6 +634,9 @@ impl<V: Probability, T: Probability> Comando<V, T> {
             }
             let pr = self.vad.prob(&self.block)?;
             self.vad_pos += h;
+            if self.state == State::Recording && pr >= self.p.threshold {
+                self.heard(rms(&self.block), a);
+            }
             if let Some(e) = self.step(pr, a, a + h)? {
                 ev.push(e);
             }
@@ -674,6 +708,10 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         }
 
         // Recording
+        let far = p.far();
+        if far && (cur - self.near) as f64 >= p.far_s as f64 * RATE as f64 {
+            return Ok(Some(self.finish(cur.min(self.near + FAR_TAIL), cur, Reason::Background)));
+        }
         if p.max_s > 0.0 && (cur - self.start) as f64 >= p.max_s as f64 * RATE as f64 {
             return Ok(Some(self.finish(cur, cur, Reason::Max)));
         }
@@ -694,8 +732,10 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         // where the piece can end: in the last pause or, with none by piece_max_s, at the quietest block
         let place = self.pause.or((over >= 0.0).then_some((self.quiet.0, self.quiet.0 + h / 2)));
         if let Some((at, since)) = place {
-            // speech has to go on after it: a click in the last pause of the command is not a piece
-            if (speech && cur - since >= ms(p.min_command_ms)) || over >= PIECE_GRACE_S {
+            // speech has to go on after it: a click in the last pause of the command is not a piece...
+            let goes_on = (speech && cur - since >= ms(p.min_command_ms)) || over >= PIECE_GRACE_S;
+            // ...nor is the TV: it takes the command's own voice, still there in the last second
+            if goes_on && (!far || (self.near > since && cur <= self.near + RATE as u64)) {
                 return Ok(Some(self.partial(at)));
             }
         }
@@ -741,11 +781,15 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         self.state = State::Recording;
         self.start = limit.max(speech_from.saturating_sub(ms(self.p.pre_pad_ms)));
         self.turn_start = limit.max(speech_from.saturating_sub(ms(self.p.turn_pre_ms)));
-        self.speech_start = speech_from;
+        (self.speech_start, self.speech_from) = (speech_from, speech_from);
+        (self.voice, self.near) = (0.0, speech_from);
         if let Some(pd) = self.pending.take() {
-            // the short piece was the start of this command
+            // the short piece was the start of this command, with its voice: what comes now may be only the TV
             (self.start, self.turn_start, self.speech_start) = (pd.start, pd.turn_start, pd.speech_start);
+            (self.voice, self.near) = (pd.voice, pd.near);
         }
+        let opening = self.audio(speech_from, self.vad_pos);
+        self.heard(opening.chunks_exact(VAD_HOP).map(rms).fold(0.0, f32::max), speech_from);
         self.piece_start = self.start;
         self.part = 1;
         (self.quiet, self.pause) = ((0, f32::MAX), None);
@@ -755,8 +799,19 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         Event::SpeechStart { at: speech_from }
     }
 
+    /// There was speech, this loud, from `a` to `vad_pos`.
+    fn heard(&mut self, level: f32, a: u64) {
+        if a < self.speech_from + VOICE_WINDOW {
+            self.voice = self.voice.max(level);
+        }
+        if level >= self.voice * 10f32.powf(-self.p.far_db / 20.0) {
+            self.near = self.vad_pos;
+        }
+    }
+
     fn finish(&mut self, speech_end: u64, decision: u64, reason: Reason) -> Event {
-        if reason != Reason::Max && speech_end.saturating_sub(self.speech_start) < ms(self.p.min_command_ms) {
+        let waits = !matches!(reason, Reason::Max | Reason::Background);
+        if waits && speech_end.saturating_sub(self.speech_start) < ms(self.p.min_command_ms) {
             // too short to be a command (bursts of music pass the VAD and Smart Turn): kept aside, waiting
             self.state = State::Triggered;
             self.speech_run = 0;
@@ -771,6 +826,8 @@ impl<V: Probability, T: Probability> Comando<V, T> {
                 speech_end,
                 reason,
                 smart_turn: self.last_p,
+                voice: self.voice,
+                near: self.near,
             });
             return Event::Dropped { start: self.speech_start, end: speech_end };
         }
@@ -831,12 +888,15 @@ mod tests {
         assert!((lo - (-10.0 + 4.0) / 4.0).abs() < 1e-6);
     }
 
-    /// In place of Silero: anything above a murmur is speech.
+    /// In place of Silero: anything above a murmur is speech, but for a bang.
     struct Loud;
+
+    const BANG: i16 = 30_000;
 
     impl Probability for Loud {
         fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
-            Ok(if block.iter().any(|s| s.abs() > 50) { 1.0 } else { 0.0 })
+            let peak = block.iter().map(|s| s.abs()).max().unwrap();
+            Ok(if (51..BANG).contains(&peak) { 1.0 } else { 0.0 })
         }
     }
 
@@ -858,11 +918,17 @@ mod tests {
     /// A command that has just been triggered and heard this (see `audio`).
     fn hear(turn: f32, p: Params, sounds: &[(i16, f32)]) -> (Comando<Loud, Turn>, Vec<Event>) {
         let mut cmd = Comando::new(Loud, Turn(turn), p);
-        let mut events = cmd.trigger(0).unwrap();
+        let events = hear_next(&mut cmd, sounds);
+        (cmd, events)
+    }
+
+    /// The same after another command.
+    fn hear_next(cmd: &mut Comando<Loud, Turn>, sounds: &[(i16, f32)]) -> Vec<Event> {
+        let mut events = cmd.trigger(cmd.pos).unwrap();
         for block in audio(sounds).chunks(320) {
             events.extend(cmd.feed(block).unwrap());
         }
-        (cmd, events)
+        events
     }
 
     /// Where each piece starts and ends, in seconds, with a Smart Turn that never ends the command. Whatever the case,
@@ -941,16 +1007,19 @@ mod tests {
         // it was not
         same(&talk(&[(1000, 24.5), (0, 1.5), (1000, 3.0), (0, 4.0)]), &[(0.0, 25.25), (25.25, 29.1)]);
         // with no pause at all, any block since piece_s is as quiet as the others
-        same(&talk(&[(1000, 26.0), (0, 4.0)]), &[(0.0, 15.0), (15.0, 26.1)]);
+        same(&talk(&[(1000, 25.2), (0, 4.0)]), &[(0.0, 15.0), (15.0, 25.3)]);
+        let one = Params { piece_s: 40.0, ..Params::default() };
+        same(&pieces(one, &[(1000, 26.0), (0, 4.0)]), &[(0.0, 25.0), (25.0, 26.1)]);
     }
 
     #[test]
     fn a_piece_waits_at_most_5_s_more() {
         let clicks = [&[(1000, 24.5)], &[(0, 0.8), (1000, 0.1)].repeat(8)[..], &[(0, 4.0)]].concat();
         same(&pieces(Params::default(), &clicks), &[(0.0, 29.4), (29.4, 31.8)]);
-        let patient = Params { story_silence_ms: 20_000, ..Params::default() };
-        let found = pieces(patient, &[(1000, 24.5), (0, 7.0), (1000, 2.0), (0, 21.0)]);
-        same(&found, &[(0.0, 24.5), (24.5, 33.6)]);
+        // even in a silence that outlasts a whole piece
+        let patient = Params { story_silence_ms: 60_000, far_db: 0.0, max_s: 58.0, ..Params::default() };
+        let found = pieces(patient, &[(1000, 24.5), (0, 31.0), (1000, 9.0)]);
+        same(&found, &[(0.0, 24.5), (24.5, 39.5), (39.5, 47.5), (47.5, 58.0)]);
         // max_s goes first
         let short = Params { max_s: 28.0, ..Params::default() };
         same(&pieces(short, &[(1000, 24.5), (0, 1.5), (1000, 9.0)]), &[(0.0, 25.25), (25.25, 28.0)]);
@@ -964,22 +1033,104 @@ mod tests {
             (seed >> 16) as usize % n
         };
         let mut late = 0;
-        for _ in 0..40 {
+        for round in 0..80 {
+            let other = [1000, TV][round % 2]; // in half of them the TV speaks too
             let mut sounds = vec![(1000, 12.0)];
             for _ in 0..30 {
                 sounds.push((0, [0.05, 0.1, 0.2, 0.3, 0.6, 1.2, 2.5][random(7)]));
-                sounds.push((1000, [0.05, 0.1, 0.3, 0.5, 1.0, 4.0, 11.0][random(7)]));
+                sounds.push(([1000, other][random(2)], [0.05, 0.1, 0.3, 0.5, 1.0, 4.0, 11.0][random(7)]));
             }
             let end = sounds.iter().map(|x| x.1).sum::<f32>() + 0.1;
             sounds.push((0, 4.0));
             let (found, heard) = (pieces(Params::default(), &sounds), audio(&sounds));
-            same(&[(found[0].0, found[found.len() - 1].1)], &[(0.0, end)]);
+            if other != TV {
+                same(&[(found[0].0, found[found.len() - 1].1)], &[(0.0, end)]);
+            }
             for (a, b) in found {
                 let piece = &heard[(a * RATE as f32) as usize..(b * RATE as f32) as usize];
-                assert!(b - a < 30.04 && piece.iter().any(|&x| x >= 1000), "{a} {b} {sounds:?}");
+                assert!(b - a < 35.04 && piece.iter().any(|&x| x >= 1000), "{a} {b} {sounds:?}");
                 late += u32::from(b - a > 25.0);
             }
         }
         assert!(late > 0); // some did wait for a silence to end
+    }
+
+    /// People on TV beside a command at 1000: speech to the VAD, 13 dB weaker.
+    const TV: i16 = 220;
+
+    #[test]
+    fn the_tv_does_not_hold_the_command() {
+        let end = |p: Params, sounds: &[(i16, f32)]| {
+            hear(0.0, p, sounds).1.into_iter().find_map(|e| match e {
+                Event::Command { reason, cut: Some(c), .. } => Some((reason, s(c.end), s(c.decision))),
+                _ => None,
+            })
+        };
+        #[track_caller]
+        fn ended(found: Option<(Reason, f32, f32)>, reason: Reason, end: f32, decision: f32) {
+            let (r, e, d) = found.expect("it never ended");
+            assert_eq!(r, reason);
+            same(&[(e, d)], &[(end, decision)]);
+        }
+        let on = Params::default;
+        let talk = [(1000, 3.0), (TV, 60.0)];
+        ended(end(on(), &talk), Reason::Background, 5.1, 8.0); // 2 s after its last voice, plus pad_ms
+        ended(end(on(), &[(1000, 3.0), (0, 1.0), (TV, 60.0)]), Reason::Background, 5.1, 8.0);
+        assert!(end(Params { far_db: 0.0, ..on() }, &talk).is_none());
+        assert!(end(Params { far_s: 0.0, ..on() }, &talk).is_none());
+        ended(end(Params { far_db: 20.0, ..on() }, &[(1000, 3.0), (TV, 20.0), (0, 4.0)]), Reason::Silence, 23.1, 26.0);
+        // a voice that drops a little is still the command's
+        ended(end(on(), &[(1000, 3.0), (270, 20.0), (0, 4.0)]), Reason::Silence, 23.1, 26.0);
+        // it is as loud as it gets in its first 3 s, and a shout after them does not change that
+        ended(end(on(), &[(0, 2.0), (TV, 2.5), (1000, 5.0), (TV, 60.0)]), Reason::Background, 11.6, 14.5);
+        ended(end(on(), &[(1000, 3.2), (20_000, 0.5), (1000, 10.0), (0, 4.0)]), Reason::Silence, 13.8, 16.7);
+        // nor does a bang, which is not a voice
+        ended(end(on(), &[(1000, 1.0), (BANG, 0.1), (1000, 10.0), (0, 4.0)]), Reason::Silence, 11.2, 14.1);
+        ended(end(on(), &[&[(1000, 3.0)], &[(TV, 2.0), (BANG, 0.1)].repeat(20)[..]].concat()), Reason::Background, 5.1, 8.0);
+        // a command with less than min_command_ms ends too: waiting would only bring more of the TV
+        let long = Params { min_command_ms: 3000, ..on() };
+        ended(end(long, &[(1000, 0.3), (TV, 60.0)]), Reason::Background, 2.42, 5.34);
+    }
+
+    #[test]
+    fn each_command_has_its_own_voice() {
+        // a short one is kept aside, and what joins it is the TV
+        let (_, events) = hear(1.0, Params::default(), &[(1000, 0.3), (0, 1.0), (TV, 30.0)]);
+        assert!(matches!(events[1], Event::Dropped { .. }));
+        let Some(Event::Command { reason: Reason::Background, cut: Some(c), .. }) = events.last() else { panic!() };
+        same(&[(s(c.start), s(c.end)), (0.0, s(c.decision))], &[(0.0, 2.42), (0.0, 5.34)]);
+        // a new trigger starts over: the shout before it says nothing about the voice after it
+        let (mut cmd, _) = hear(0.0, Params::default(), &[(20_000, 2.0)]);
+        let events = hear_next(&mut cmd, &[(0, 0.5), (1000, 10.0), (0, 4.0)]);
+        assert!(matches!(events.last(), Some(Event::Command { reason: Reason::Silence, cut: Some(_), .. })));
+    }
+
+    #[test]
+    fn each_command_has_its_own_pauses() {
+        // the first one ends with a pause where it could have been cut
+        let (mut cmd, _) = hear(0.0, Params::default(), &[(1000, 16.0), (0, 0.5), (1000, 0.1), (0, 4.0)]);
+        let (from, mut found) = (cmd.pos, Vec::new());
+        for e in hear_next(&mut cmd, &[(0, 0.5), (1000, 26.0), (0, 4.0)]) {
+            if let Event::Partial { cut, .. } | Event::Command { cut: Some(cut), .. } = e {
+                found.push((s(cut.start - from), s(cut.end - from)));
+            }
+        }
+        same(&found, &[(0.2, 15.2), (15.2, 26.6)]);
+    }
+
+    #[test]
+    fn the_tv_is_never_a_piece() {
+        let talk = |sounds: &[(i16, f32)]| pieces(Params::default(), sounds);
+        same(&talk(&[(1000, 16.0), (0, 0.5), (TV, 30.0)]), &[(0.0, 18.1)]);
+        same(&talk(&[(1000, 24.9), (0, 0.5), (TV, 30.0)]), &[(0.0, 27.0)]);
+        // with no pause at all, the voice has to be there in the last second
+        same(&talk(&[(1000, 24.5), (TV, 30.0)]), &[(0.0, 15.0), (15.0, 26.6)]);
+        same(&talk(&[(1000, 22.5), (TV, 30.0)]), &[(0.0, 24.6)]);
+        // the voice is back in time: the piece ends in the pause it made
+        same(&talk(&[(1000, 16.0), (0, 0.5), (TV, 3.0), (1000, 3.0), (0, 4.0)]), &[(0.0, 16.25), (16.25, 22.6)]);
+        // the audio of the piece is all there, however long the TV may speak
+        let patient = Params { far_s: 20.0, ..Params::default() };
+        let found = pieces(patient, &[(1000, 24.9), (0, 0.5), (TV, 18.0), (1000, 3.0), (0, 4.0)]);
+        same(&found, &[(0.0, 25.15), (25.15, 46.5)]);
     }
 }

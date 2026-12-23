@@ -39,7 +39,8 @@ const HELP: &str = "\
 usage: luna_vad (--wav FILE.wav | --stdin) [options]
   Starts already listening for a command (as right after the wake word) and prints JSON lines:
   {\"fala_inicio\"...}, {\"curto_em_espera\"...}, {\"parcial\"...} (long speech, in pieces) and
-  {\"comando\": true, \"motivo\": \"turno|silencio|max|sem_fala|fim\", \"wav\": ...} (fim: the audio ended).
+  {\"comando\": true, \"motivo\": \"turno|silencio|fundo|max|sem_fala|fim\", \"wav\": ...}
+  (fundo: only background, like a TV, was left; fim: the audio ended).
   --wav FILE        offline (mono int16 WAV; other rates are resampled to 16 kHz); summary at the end
   --stdin           raw 16 kHz mono int16 on stdin
     --continuo      starts listening again after every command (otherwise stops after the first)
@@ -65,6 +66,9 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
   --piece-s S          long speech comes in pieces: from S into a piece, the next pause of --pause-ms cuts it,
                        if speech goes on after it (default 15)
   --piece-max-s S      with no pause, cuts at the quietest moment by S; in a silence, up to 5 s later (default 25)
+  --far-db DB          voices this much weaker than the command's own (its loudest in the first 3 s) are only
+                       background, like a TV: they do not keep it open (default 12; 0 turns this off)
+  --far-s S            nothing but background, or silence, for this long ends the command (default 5; 0 turns this off)
   --vad-threshold P    speech threshold (default 0.5; leaves speech below P - 0.15)
   --vad-model X / --turn-model X   (default models/silero_vad_16k_op15.onnx,
                     models/smart-turn-v3.2-cpu.onnx)
@@ -145,6 +149,8 @@ fn read_options() -> Result<Options, String> {
             "--max-s" => p.max_s = number(value(&mut a, "--max-s")?, "--max-s")?,
             "--piece-s" => p.piece_s = number(value(&mut a, "--piece-s")?, "--piece-s")?,
             "--piece-max-s" => p.piece_max_s = number(value(&mut a, "--piece-max-s")?, "--piece-max-s")?,
+            "--far-db" => p.far_db = number(value(&mut a, "--far-db")?, "--far-db")?,
+            "--far-s" => p.far_s = number(value(&mut a, "--far-s")?, "--far-s")?,
             "--vad-threshold" => {
                 p.threshold = number(value(&mut a, "--vad-threshold")?, "--vad-threshold")?;
                 p.neg_threshold = (p.threshold - 0.15).max(0.01);

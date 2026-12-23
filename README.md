@@ -65,6 +65,7 @@ folder of each step and in [`engine/REPORT.md`](engine/REPORT.md).
 | false alarms in 16.4 h of Portuguese speech | 0.06 per hour |
 | commands with hesitations cut in the middle | 0 of 60 |
 | end of speech → command closed | median 0.26 s, mean 0.87 s |
+| command closed within a minute with a TV talking, as loud as it was / 10 dB lower (some of the TV may come along) | 18 of 24 / 24 of 24 |
 | command closed → text | 0.4 to 0.7 s |
 | words wrong, over 540 clips clean and with noise | 2.2% |
 | commands with no error, in the same clips | 89% |

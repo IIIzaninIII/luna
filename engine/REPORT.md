@@ -369,8 +369,38 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   speech: the pieces put together are the original audio, sample for sample.
   Until 2026-12-22 the gap between two words was enough to cut a piece, a click in the last pause became one, and
   speech that stopped just before the 25 s left an empty one. In 200 dictations of 15 to 60 s, the cuts in gaps of
-  up to 128 ms went from 59 of 361 to 2 of 331. With a household sound in the last pause of each, the last piece
-  was that sound alone in 8 of the 200, and is now in 1.
+  up to 128 ms went from 59 of 361 to 2 of 328. With a household sound in the last pause of each, the last piece
+  was that sound alone in 8 of the 200, and is now in none.
+- **TV in the background (since 2026-12-23).** The people on TV are speech to the VAD too, and kept the command
+  open for as long as they talked. The command's own voice is known by how loud it gets in its first 3 s (the
+  loudest block with speech). After 5 s (`--far-s`) with no speech within 12 dB of that (`--far-db`; 0 in either turns
+  the rule off), the command ends (`fundo`), with the audio up to 2 s after that voice was last heard. A short command
+  kept aside keeps its own voice, and a new trigger starts over. Silence counts in the 5 s too: a longer
+  `--story-silence-ms` needs a longer `--far-s`. A piece is only cut with that voice after the cut and in the last
+  second, so a TV 12 dB weaker is never a piece by itself, and a piece can get to 35 s waiting for the voice.
+
+  | 24 real commands over a real recording of the house, still open 62 s later | before | now |
+  |---|---|---|
+  | TV on, as loud as it was | 18 | 6 |
+  | the same TV, 10 dB lower | 12 | 0 (all closed within 5 s) |
+  | no TV | 1 | 0 |
+
+  With the TV as loud as it was, the 13 commands that end this way still take some of it along: 10 s or more in half
+  of them, and words of it at the end of the text in 10. With the TV 10 dB lower it is 2 s, and words in 1 of 13.
+
+  What it costs, against the same program without it:
+  - The 60 hesitation commands end exactly where they did, in 8 alignments with the blocks of the VAD. So do 299
+    of their 300 versions with noise (the other one never ended).
+  - A voice that stays more than 12 dB below its own start for 5 s is taken for the TV, and from 2 s on it is lost.
+    That cut 2 of 240 dictations of 15 to 60 s (4 of 200 with Smart Turn off, when nothing ends them sooner), 1 of 85
+    other long speeches and none of 1080 short commands (but 8 of them, with the voice made to fall by 15 or 20 dB,
+    lost their last 0.4 to 1.6 s).
+  - The same goes for what follows a shout or a bang in the first 3 s. Of 40 sentences of 7 to 13 s, with Smart Turn
+    off, 16 lost their end to a bang 12 dB above the voice, and 31 at 15 dB; 14 to a first word 9 dB above the rest,
+    and 25 at 12 dB; 8 when the voice fell 10 dB along the sentence. No sound of the house was that loud in 38 min of
+    recordings, nor were 60 clicks of a key.
+  - It does little when the TV is as loud as the voice, as with a microphone far away: with the voice 6 dB lower, 35
+    of 40 commands stayed open before, and 33 now.
 - **Noise defaults (on since 2026-12-21; `vad_bench\RESULTADOS.md`, T6).** With noise at 10 and 5 dB they
   take the commands cut from 17 to 11 of 300 (none closed before the user speaks) and the WAVs missing the
   start of speech from 12 to 1. Clean audio is unchanged.
