@@ -141,6 +141,11 @@ fn devices() -> Result<Vec<cpal::Device>, String> {
         .collect())
 }
 
+/// None if it cannot be read, as when the device has just gone away. `Device::to_string` would panic then.
+fn name_of(d: &cpal::Device) -> Option<String> {
+    d.description().ok().map(|x| x.name().to_string())
+}
+
 pub fn list() -> Result<(), String> {
     let host = cpal::default_host();
     let default = host.default_input_device().and_then(|d| d.id().ok());
@@ -151,7 +156,8 @@ pub fn list() -> Result<(), String> {
             Ok(c) => format!("{} Hz, {} channel(s), {:?}", c.sample_rate(), c.channels(), c.sample_format()),
             Err(e) => format!("(no configuration: {e})"),
         };
-        crate::send(&format!("{mark}[{i}] {d}  — {cfg}"))?;
+        let name = name_of(d).unwrap_or("(no name)".into());
+        crate::send(&format!("{mark}[{i}] {name}  — {cfg}"))?;
     }
     crate::send("(* = Windows default; use --mic N or --mic \"part of the name\")")
 }
@@ -170,14 +176,17 @@ pub fn open(selector: &Selector) -> Result<Capture, String> {
             let p = part.to_lowercase();
             devices()?
                 .into_iter()
-                .find(|d| d.to_string().to_lowercase().contains(&p))
+                .find(|d| name_of(d).is_some_and(|n| n.to_lowercase().contains(&p)))
                 .ok_or_else(|| format!("no microphone with \"{part}\" in its name"))?
         }
         Selector::Id(id, name) => cpal::default_host()
             .device_by_id(id)
             .ok_or_else(|| format!("{name} is not available"))?,
     };
-    let name = device.to_string();
+    let name = name_of(&device).unwrap_or_else(|| match selector {
+        Selector::Id(_, name) => name.clone(),
+        _ => "(microphone with no name)".into(),
+    });
     let id = device.id().ok();
     let supported = device
         .default_input_config()
