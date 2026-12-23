@@ -22,7 +22,7 @@ Date: 2026-12-19. Machine: Ryzen 7 7800X3D (16 threads), 32 GB, Windows 11. Micr
 
 ```
 luna_engine --help | --version | --list
-luna_engine --mic [N | part of the name]      live; prints the detections (e.g. --mic A50)
+luna_engine --mic [N | part of the name]      live; prints the detections (e.g. --mic "A50 Mic")
 luna_engine --wav file.wav [--json out.json]  offline: detections and max score (+ per-frame scores)
 luna_engine --protocol                        the comparison harness's worker protocol (stdin int16, JSON)
 options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco
@@ -45,7 +45,7 @@ The `--help` has all the options, with the defaults. `--texto` needs a speech mo
 - **A file that cannot be written does not stop `--mic`.** The engine says so on stderr and keeps listening: `--record`
   ends there, and `--mine` loses that clip only (its WAV is whole or deleted, and gets a line after that). If the mining
   folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
-  the program, and so does a `--record` file that is already there: it is never replaced. Before 4 GB, after some 37 h,
+  the program, and so does a `--record` file that is already there: it is never replaced. Before 4 GB, after some 35 h,
   a recording goes on in `<name>_2.wav`, `_3`...
 
 - **Options that do nothing** in the mode chosen get a warning on stderr. `--record`, `--mine` and `--json`, which should

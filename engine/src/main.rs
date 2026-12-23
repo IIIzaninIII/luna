@@ -4,7 +4,7 @@
 //! Modes:
 //!   luna_engine --version
 //!   luna_engine --list
-//!   luna_engine --mic [N | name]       live; prints the detections (e.g. --mic A50)
+//!   luna_engine --mic [N | name]       live; prints the detections (e.g. --mic "A50 Mic")
 //!   luna_engine --wav file.wav         offline; detections and max score (--json writes the scores)
 //!   luna_engine --protocol             raw int16 on stdin, JSON lines on stdout
 //!                                      (the protocol of the comparison harness's Python workers)
@@ -99,14 +99,14 @@ struct Options {
 const HELP: &str = "\
 usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --protocol) [options]
 An option that does nothing with the others given only gets a warning, but --record, --mine and --json, which should
-leave a file, are then an error (not in --protocol).
+leave a file, are then an error (not in --protocol). So are two of --list, --mic and --wav, and --out with --no-wav.
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
                     exe, or in wakeword/ in this repository)
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav); a file
-                    that is already there is an error, and after some 37 h it goes on in FILE_2.wav
+                    that is already there is an error, and after some 35 h it goes on in FILE_2.wav
   --no-eco          no EcoQoS and no memory trimming; keeps the priority it was started with
   --verbose         (--mic) prints the max score every 10 s
   --mine DIR        (--mic, --wav) saves 3 s before + 1 s after every score >= --collect
@@ -190,6 +190,15 @@ fn needs(o: &Options, option: &str) -> Option<&'static str> {
 /// Warns of the options that do nothing. One that should leave a file is an error, except in --protocol: the program on
 /// the other side may have always sent it.
 fn check_options(o: &Options, given: &[String]) -> Result<(), String> {
+    let has = |op: &&str| given.iter().any(|g| g == op);
+    if !has(&"--protocol") {
+        if given.iter().filter(|g| ["--list", "--mic", "--wav"].contains(&g.as_str())).count() > 1 {
+            return Err("only one of --list, --mic and --wav at a time, and only once".into());
+        }
+        if has(&"--out") && has(&"--no-wav") {
+            return Err("--out does nothing with --no-wav: use one".into());
+        }
+    }
     for op in given {
         let Some(only) = needs(o, op) else { continue };
         let text = format!("{op} only works {only}");
@@ -907,12 +916,12 @@ fn lose(cmd: &mut Option<turno::Comando>, out: &mut Option<CommandOut>) -> Resul
 /// Notices a microphone that gives nothing but zeros: on mute, or a headset that cuts the noise while nobody speaks.
 #[derive(Default)]
 struct Mute {
-    zeros: usize,
+    seconds: f64,
     told: bool,
 }
 
 impl Mute {
-    const MINUTES: usize = 10;
+    const MINUTES: u32 = 10;
 
     /// True once, after 10 min of zeros, and again only after sound came back.
     fn heard(&mut self, x: &[f32], rate: u32) -> bool {
@@ -920,8 +929,8 @@ impl Mute {
             *self = Mute::default();
             return false;
         }
-        self.zeros += x.len();
-        let tell = !self.told && self.zeros >= Mute::MINUTES * 60 * rate as usize;
+        self.seconds += x.len() as f64 / rate as f64;
+        let tell = !self.told && self.seconds >= 60.0 * Mute::MINUTES as f64;
         self.told |= tell;
         tell
     }
@@ -947,7 +956,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let (mut glitches, mut last_warning) = (0u64, None);
     let (mut dropped, mut told, mut last_dropped) = (0f64, 0f64, None);
     let mut selector = selector.unwrap_or(capture::Selector::Default);
-    let mut mute = Mute::default();
+    let (mut mute, mut heard_last) = (Mute::default(), None);
     let (mut to_record, mut recorder) = (o.record.as_ref(), None);
     let mut miner = match &o.mine {
         Some(p) => {
@@ -972,6 +981,9 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         }
         if let (false, Some(id)) = (matches!(selector, capture::Selector::Default), &cap.id) {
             selector = capture::Selector::Id(id.clone(), cap.name.clone());
+        }
+        if heard_last.replace(cap.name.clone()).is_some_and(|last| last != cap.name) {
+            mute = Mute::default(); // another microphone, with minutes of its own
         }
         // only now: a microphone that does not open must not leave an empty file, in the way of the next try
         if let Some(file) = to_record.take() {
@@ -1115,13 +1127,20 @@ mod tests {
 
     #[test]
     fn what_would_leave_no_file_is_refused() {
-        for line in ["--wav a.wav --record r.wav", "--wav a.wav --comando --mine d", "--wav a.wav --texto --json j"] {
+        for line in [
+            "--wav a.wav --record r.wav",
+            "--wav a.wav --comando --mine d",
+            "--wav a.wav --texto --json j",
+            "--wav a.wav --wav b.wav",
+            "--mic A50 --wav a.wav",
+            "--mic --comando --out d --no-wav",
+        ] {
             assert!(options(line).is_err(), "{line}");
         }
         for line in ["--mic --record r.wav --texto --mine d", "--wav a.wav --mine d --json j", "--mic A50 --no-wav"] {
             assert!(options(line).is_ok(), "{line}");
         }
-        assert!(options("--protocol --record r.wav --mine d --json j --verbose --tail-s 1 --out d").is_ok());
+        assert!(options("--protocol --record r.wav --mine d --json j --verbose --tail-s 1 --out d --no-wav").is_ok());
     }
 
     /// The options in the --help below the line of this one, further to the right.

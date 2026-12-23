@@ -162,8 +162,8 @@ fn name_of(d: &cpal::Device) -> Option<String> {
 /// What a headset or a sound card offers for recording what is being played.
 const OUTPUTS: [&str; 6] = ["stream out", "output", "saída", "stereo mix", "mixagem estéreo", "loopback"];
 
-/// The position of the microphone with `part` in its name, and a warning if there are others. Between several, the
-/// one with exactly that name, or the only one that does not look like an output, or the first.
+/// The position of the microphone with `part` in its name, and a warning if there are others or if it looks like an
+/// output. Between several, the one with exactly that name, or the only one that does not look like an output, or the first.
 fn by_name(names: &[String], part: &str) -> Option<(usize, Option<String>)> {
     let low: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
     let part_low = part.to_lowercase();
@@ -171,14 +171,19 @@ fn by_name(names: &[String], part: &str) -> Option<(usize, Option<String>)> {
         return Some((i, None));
     }
     let found: Vec<usize> = (0..low.len()).filter(|&i| low[i].contains(&part_low)).collect();
-    let mut inputs = found.iter().filter(|&&i| !OUTPUTS.iter().any(|o| low[i].contains(o)));
+    let output = |name: &str| OUTPUTS.iter().any(|o| name.contains(o));
+    let mut inputs = found.iter().filter(|&&i| !output(&low[i]));
     let i = match (inputs.next(), inputs.next()) {
         (Some(&only), None) => only,
         _ => *found.first()?,
     };
     let all: Vec<&str> = found.iter().map(|&i| names[i].as_str()).collect();
-    let doubt = || format!("--mic \"{part}\" is in {} names: {}; using {}", all.len(), all.join(", "), names[i]);
-    Some((i, (all.len() > 1).then(doubt)))
+    let doubt = match all.len() {
+        1 if output(&low[i]) && !output(&part_low) => Some(format!("\"{}\" looks like an output, and is the only one with \"{part}\"", names[i])),
+        1 => None,
+        n => Some(format!("--mic \"{part}\" is in {n} names: {}; using {}", all.join(", "), names[i])),
+    };
+    Some((i, doubt))
 }
 
 pub fn list() -> Result<(), String> {
@@ -335,7 +340,9 @@ mod tests {
         assert_eq!(i, 1);
         let doubt = doubt.unwrap();
         assert!(doubt.contains(&names[0]) && doubt.ends_with("using Headset (A50 Mic)"), "{doubt}");
-        assert_eq!(by_name(&names, "A50 Stream"), Some((0, None))); // only one: as asked
+        assert_eq!(by_name(&names, "A50 Stream Out"), Some((0, None))); // as asked
+        let (i, doubt) = by_name(&names[..1], "A50").unwrap(); // the microphone is not there yet
+        assert!(i == 0 && doubt.unwrap().contains("looks like an output"));
         assert_eq!(by_name(&names, "mic 2"), Some((2, None))); // the whole name
         let (i, doubt) = by_name(&names, "mic").unwrap(); // several inputs: the first of all, as before
         assert!(i == 1 && doubt.is_some());
