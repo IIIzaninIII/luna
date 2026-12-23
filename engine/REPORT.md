@@ -358,14 +358,19 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   (`--story-silence-ms`). The 60 hesitation commands have at most 5.3 s of speech, so they do not change
   (0 cut, 866 ms), nor does the noise comparison (T6). The cost is about 1 s more to notice the end of a
   long speech.
-- **Pieces (since 2026-12-21).** Once a piece is 15 s long (`--piece-s`), the next pause cuts it in the
-  middle of the pause when speech comes back. With no pause by 25 s (`--piece-max-s`), it is cut at the
-  quietest block since 15 s. Each piece is a `{"parcial": true, "parte": n, ..}` line with its own WAV, and
-  the next one starts at the exact sample where it ended. The end of the command is the usual `comando`
-  line, carrying the last piece. Smart Turn still sees the last 8 s, across pieces. Memory holds only the
-  current piece, so speech can go on for hours. A `novo_gatilho` after pieces drops only the piece in
-  progress. Tested on 60 s of the user's continuous speech: the pieces put together are the original
-  audio, sample for sample, and Python cuts at the same points.
+- **Pieces (since 2026-12-21).** Once a piece is 15 s long (`--piece-s`), the next pause of 250 ms or more
+  (`--pause-ms`) cuts it in the middle of the pause, when 450 ms of speech (`--min-command-ms`) have followed
+  it. With no such pause by 25 s (`--piece-max-s`), it is cut at the quietest block since 15 s; if a silence
+  is going on, the cut waits up to 5 s for it to end, or for the end of the command. Each piece is a
+  `{"parcial": true, "parte": n, ..}` line with its own WAV, and the next one starts at the exact sample
+  where it ended. The end of the command is the usual `comando` line, carrying the last piece. Smart Turn
+  still sees the last 8 s, across pieces. Memory holds only the current piece, so speech can go on for hours.
+  A `novo_gatilho` after pieces drops only the piece in progress. Tested on 60 s of the user's continuous
+  speech: the pieces put together are the original audio, sample for sample.
+  Until 2026-12-22 the gap between two words was enough to cut a piece, a click in the last pause became one, and
+  speech that stopped just before the 25 s left an empty one. In 200 dictations of 15 to 60 s, the cuts in gaps of
+  up to 128 ms went from 59 of 361 to 2 of 331. With a household sound in the last pause of each, the last piece
+  was that sound alone in 8 of the 200, and is now in 1.
 - **Noise defaults (on since 2026-12-21; `vad_bench\RESULTADOS.md`, T6).** With noise at 10 and 5 dB they
   take the commands cut from 17 to 11 of 300 (none closed before the user speaks) and the WAVs missing the
   start of speech from 12 to 1. Clean audio is unchanged.

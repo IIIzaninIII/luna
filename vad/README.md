@@ -17,11 +17,12 @@ After the trigger it waits up to 4 s for speech (else `sem_fala`). Once speech s
 - with no confirmation, 2 s of silence ends it (`silencio`);
 - a command under 450 ms of speech waits: more speech joins it;
 - past 6 s of speech (a story) the pauses are longer: Smart Turn at 1 s and 1.5 s, the end at 3 s;
-- there is no length limit: long speech comes in contiguous pieces (`parcial`), cut at a pause after
-  15 s, or at the quietest moment by 25 s;
+- there is no length limit: long speech comes in contiguous pieces (`parcial`). After 15 s, a pause of 250 ms
+  or more ends the piece in its middle, once 450 ms of speech have followed it. With no such pause by 25 s, the
+  quietest moment does; if that is in a silence, it waits up to 5 s for the speech to come back;
 - the WAV keeps 300 ms before the speech and 100 ms after it.
 
-Every value is an option (`luna_vad --help`).
+Nearly every value is an option (`luna_vad --help`).
 
 ## Use
 

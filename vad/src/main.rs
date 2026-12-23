@@ -56,13 +56,15 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
   --story-silence-ms MS ends a story without Smart Turn after this silence (default 3000)
   --min-speech-ms MS   speech that opens the command (default 100)
   --min-command-ms MS  a command with less speech than this waits: more speech joins it, else it is
-                       delivered after --long-silence-ms (default 450; 0 turns it off)
+                       delivered after --long-silence-ms (default 450; 0 turns it off). A piece of a long
+                       speech also waits for this much speech after it
   --pre-pad-ms MS      margin kept before the speech in the WAV (default 300)
   --turn-pre-ms MS     audio before the speech that Smart Turn sees (default 100)
   --wait-s S           no speech this long: gives up with sem_fala (default 4)
   --max-s S            longest command (default 0: no limit)
-  --piece-s S          long speech comes in pieces: from S into a piece, the next pause cuts it (default 15)
-  --piece-max-s S      with no pause, cuts at the quietest moment by S (default 25)
+  --piece-s S          long speech comes in pieces: from S into a piece, the next pause of --pause-ms cuts it,
+                       if speech goes on after it (default 15)
+  --piece-max-s S      with no pause, cuts at the quietest moment by S; in a silence, up to 5 s later (default 25)
   --vad-threshold P    speech threshold (default 0.5; leaves speech below P - 0.15)
   --vad-model X / --turn-model X   (default models/silero_vad_16k_op15.onnx,
                     models/smart-turn-v3.2-cpu.onnx)
