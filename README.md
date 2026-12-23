@@ -37,7 +37,7 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 
 ```powershell
 .\engine\target\release\luna_engine.exe --list              # the microphones
-.\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic A50 picks by name
+.\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic "A50 Mic" picks by name
 .\engine\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
 ```
 
@@ -71,6 +71,7 @@ New-Item -ItemType Directory -Force comandos | Out-Null
 $task = @{
     TaskName  = "Luna"
     Action    = New-ScheduledTaskAction -Execute cmd.exe -WorkingDirectory "$PWD" -Argument (
+        # with only the light model installed: --texto --stt-model cohere-nano-int8
         "/c $exe --mic --texto >> comandos\luna.jsonl 2>> comandos\luna.log")
     # every minute: if it is already open nothing happens, and if it ended, for whatever reason, it opens again
     Trigger   = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
@@ -82,8 +83,10 @@ $task = @{
 Register-ScheduledTask @task
 ```
 
-It opens within a minute, in a window that stays empty. The text goes to `comandos\luna.jsonl`, which keeps **everything
-that was said to Luna** and grows until you delete it, and the messages go to `comandos\luna.log`. To stop it, run
+Run the same command by hand first, and see that it writes your commands: a task that fails opens again every minute, and
+the reason is only in `comandos\luna.log`. It opens within a minute, in a window that stays empty. The text goes to `comandos\luna.jsonl`, which keeps **everything
+that was said to Luna** and grows until you delete it, and the messages go to `comandos\luna.log`. In a file, accents come as `\u00e9`; to read it:
+`Get-Content comandos\luna.jsonl | ConvertFrom-Json | Where-Object transcricao | ForEach-Object texto`. To stop it, run
 `Disable-ScheduledTask Luna` and close the window (`Enable-ScheduledTask Luna` brings it back); to remove the task,
 `Unregister-ScheduledTask Luna`. Do that before `install.ps1` too: it cannot replace a program that is open.
 
