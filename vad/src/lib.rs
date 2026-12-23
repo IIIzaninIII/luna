@@ -393,6 +393,9 @@ impl Params {
 
 /// A piece that gets to `piece_max_s` in a silence waits for what comes next, for this long at most.
 const PIECE_GRACE_S: f32 = 5.0;
+/// Speech that goes on for this long after the trigger, but not for `run_on_ms`, is a word said right after "ei luna"
+/// ("ei luna, pausa"). The end of "luna" itself never got to it: 176 ms at most, in 241 real ones.
+const SHORT_RUN_ON: u64 = ms(200);
 /// The first seconds of speech, which say how loud the command's voice is.
 const VOICE_WINDOW: u64 = ms(3000);
 /// What is kept after the last block with that voice, when the background ends the command.
@@ -663,7 +666,11 @@ impl<V: Probability, T: Probability> Comando<V, T> {
                     self.word_silence += h;
                     if self.word_silence >= ms(p.word_end_ms) {
                         self.in_word = false; // the wake word is over; now waits for the command
-                        self.start_limit = cur - self.word_silence;
+                        let end = cur - self.word_silence;
+                        self.start_limit = end;
+                        if end >= self.trigger + SHORT_RUN_ON {
+                            return Ok(Some(self.short_run_on(end)));
+                        }
                     }
                     return Ok(None);
                 }
@@ -808,6 +815,29 @@ impl<V: Probability, T: Probability> Comando<V, T> {
         if level >= self.voice * 10f32.powf(-self.p.far_db / 20.0) {
             self.near = self.vad_pos;
         }
+    }
+
+    /// A word right after "ei luna", up to `end`: a command, kept aside if it is a short one.
+    fn short_run_on(&mut self, end: u64) -> Event {
+        let start = self.trigger;
+        if end - start >= ms(self.p.min_command_ms) {
+            let event = self.begin(start, start);
+            self.temp_end = Some(end);
+            return event;
+        }
+        let voice = self.audio(start, end).chunks(VAD_HOP).map(rms).fold(0.0, f32::max);
+        self.wait_from = self.vad_pos;
+        self.pending = Some(Pending {
+            start,
+            turn_start: start,
+            speech_start: start,
+            speech_end: end,
+            reason: Reason::Silence,
+            smart_turn: None,
+            voice,
+            near: end,
+        });
+        Event::Dropped { start, end }
     }
 
     fn finish(&mut self, speech_end: u64, decision: u64, reason: Reason) -> Event {
@@ -985,6 +1015,38 @@ mod tests {
         // a click there is not one
         let (_, events) = hear(0.0, Params::default(), &[(0, 3.95), (1000, 0.03), (0, 0.2)]);
         assert!(matches!(events[..], [Event::Command { reason: Reason::NoSpeech, cut: None, .. }]));
+    }
+
+    #[test]
+    fn a_word_right_after_the_wake_word_is_a_command() {
+        // "ei luna" goes on for this long after the trigger (or ends before it), and then what comes next
+        let after = |luna: f32, next: &[(i16, f32)]| {
+            let mut cmd = Comando::new(Loud, Turn(0.0), Params::default());
+            for block in audio(&[(0, 1.0), (1000, 1.0 + luna.min(0.0)), (0, -luna.min(0.0))]).chunks(320) {
+                cmd.feed(block).unwrap();
+            }
+            let from = cmd.pos;
+            let events = hear_next(&mut cmd, &[&[(1000, luna.max(0.0))], next].concat());
+            let Some(Event::Command { reason, cut, .. }) = events.last() else { panic!("{luna} {next:?}") };
+            (*reason, cut.as_ref().map(|c| (s(c.start - from), s(c.end - from))))
+        };
+        let quiet = (0, 5.0);
+        for luna in [-0.02, 0.0, 0.01, 0.15] {
+            assert_eq!(after(luna, &[quiet]), (Reason::NoSpeech, None)); // only the end of "luna"
+        }
+        let more = vec![(0, 0.5), (1000, 1.0), quiet];
+        for (luna, next, end) in [(0.24, vec![quiet], 0.34), (0.24, more, 1.84), (0.5, vec![quiet], 0.6)] {
+            let (reason, Some(cut)) = after(luna, &next) else { panic!("{luna} {next:?}") };
+            assert_eq!(reason, Reason::Silence);
+            same(&[cut], &[(0.0, end)]);
+        }
+        // with nothing to keep aside, Smart Turn is asked at the first pause, as in any command
+        let mut cmd = Comando::new(Loud, Turn(1.0), Params { min_command_ms: 0, ..Params::default() });
+        cmd.feed(&audio(&[(0, 1.0), (1000, 1.0)])).unwrap();
+        let from = cmd.pos;
+        let events = hear_next(&mut cmd, &[(1000, 0.24), quiet]);
+        let [Event::SpeechStart { .. }, Event::Command { reason: Reason::Turn, cut: Some(c), .. }] = &events[..] else { panic!() };
+        same(&[(s(c.start - from), s(c.end - from)), (0.0, s(c.decision - from))], &[(0.0, 0.34), (0.0, 0.5)]);
     }
 
     #[test]

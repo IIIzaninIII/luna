@@ -353,7 +353,8 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
 
 - **Start.** On a detection, Silero runs from 300 ms before it, to warm up. If the "ei luna" is still being
   said, the command starts after 100 ms of silence. If speech goes on for more than 300 ms after the
-  trigger, the sentence is run-on and the command starts at the trigger. Otherwise the command starts at
+  trigger, the sentence is run-on and the command starts at the trigger. If it stops between 200 and 300 ms, it was a
+  word said right after "ei luna", kept aside like any short command (below). Otherwise the command starts at
   the first 100 ms of speech, with 300 ms of margin in the WAV (100 ms in what Smart Turn sees). After 4 s with no speech the engine gives up
   (`sem_fala`).
 - **Speech state.** The VAD enters speech at 0.5 and leaves below 0.35 (VADIterator hysteresis). A
