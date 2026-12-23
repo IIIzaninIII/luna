@@ -885,7 +885,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
     let (mut glitches, mut last_warning) = (0u64, None);
-    let (mut dropped, mut last_dropped) = (0f64, None);
+    let (mut dropped, mut told, mut last_dropped) = (0f64, 0f64, None);
     let mut selector = selector.unwrap_or(capture::Selector::Default);
     let (mut to_record, mut recorder) = (o.record.as_ref(), None);
     let mut miner = match &o.mine {
@@ -919,6 +919,15 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         let (mut window_max, mut window_samples) = (0f32, 0usize);
         let mut samples_since_open = 0usize;
         loop {
+            // at most every 10 s, but what was lost in between is told too
+            if dropped > told && last_dropped.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(10)) {
+                note!(
+                    "{} audio lost: the engine was held up for more than 5 s, by other programs or by text \
+                     selected in its window; total: {dropped:.1} s",
+                    process::now()
+                );
+                (told, last_dropped) = (dropped, Some(Instant::now()));
+            }
             match cap.rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(capture::Message::Audio(x)) => {
                     audio16.clear();
@@ -967,17 +976,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                         }
                     }
                 }
-                Ok(capture::Message::Dropped(n)) => {
-                    dropped += n as f64 / cap.rate as f64;
-                    if last_dropped.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(10)) {
-                        note!(
-                            "{} audio lost: the engine was held up for more than 5 s, by other programs or by text \
-                             selected in its window; total: {dropped:.1} s",
-                            process::now()
-                        );
-                        last_dropped = Some(Instant::now());
-                    }
-                }
+                Ok(capture::Message::Dropped(n)) => dropped += n as f64 / cap.rate as f64,
                 Ok(capture::Message::Stopped(ms)) => {
                     let s = ms as f64 / 1000.0;
                     note!("{} no audio for {s:.0} s (the computer was asleep?); listening again", process::now());
