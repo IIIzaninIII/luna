@@ -15,7 +15,9 @@ import sys
 import threading
 import time
 import urllib.request
+import wave
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +28,7 @@ DATA, OUT, MODELS = ROOT / "data", ROOT / "out", ROOT.parents[1] / "models"
 RUNNER = ROOT / "runner/target/release/stt_runner.exe"
 ORT = ROOT / ".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"
 GPU_SITE = ROOT / "gpu_ort/.venv/Lib/site-packages"
-LUNA = ROOT.parent / "target/release/luna_stt.exe"
+LUNA = [str(ROOT.parent / "target/release/luna_stt.exe")]
 WHISPER = [str(ROOT / "gpu_whisper/.venv/Scripts/python.exe"), str(ROOT / "gpu_whisper/whisper_runner.py")]
 
 CANDIDATES = {  # name -> (weights, runner options)
@@ -62,6 +64,8 @@ class Vram:
                                     stdout=subprocess.PIPE, text=True)
         threading.Thread(target=lambda: self.used.extend(int(x) for x in self.smi.stdout), daemon=True).start()
         while not self.used:
+            if self.smi.poll() is not None:
+                raise SystemExit("nvidia-smi does not tell the memory in use on the GPU")
             time.sleep(0.05)
         self.start = self.used[-1]
         return self
@@ -81,6 +85,38 @@ def wav_path(wav: str) -> Path:
     raise SystemExit(f"{wav} is not in data/: run prepare.py again")
 
 
+def peak_memory(p: psutil.Process) -> int:
+    memory = p.memory_info()
+    return getattr(memory, "peak_wset", memory.rss)  # only Windows tells the peak
+
+
+def feed_luna(process: subprocess.Popen, rows: list[dict], out: Path, repeat: int, pause: float) -> None:
+    """The clips go one by one into luna_stt --events, and what stt_runner would write goes to `out`. A clip that fails
+    ends it, with the "error" in the last line."""
+
+    def hear(row: dict) -> dict:
+        time.sleep(pause)
+        process.stdin.write(json.dumps({"wav": row["wav"]}) + "\n")
+        process.stdin.flush()
+        return json.loads(process.stdout.readline() or '{"erro": "luna_stt ended early"}')
+
+    with process.stdin, open(out, "w", encoding="utf-8") as file:
+        # luna_stt has no warm-up of its own: the first clip goes once more, timed apart
+        events = [hear(rows[0])] if rows else []
+        print(json.dumps({"load_ms": None, "first_ms": events[0].get("stt_ms") if events else None}), file=file)
+        for row in rows:
+            events = [hear(row) for _ in range(repeat)]
+            if failed := next((e["erro"] for e in events if "erro" in e), None):
+                print(json.dumps({"id": row["id"], "error": failed}), file=file)
+                return
+            with wave.open(row["wav"]) as w:
+                audio_s = w.getnframes() / w.getframerate()
+            times = [e["stt_ms"] for e in events]
+            print(json.dumps({"id": row["id"], "text": events[-1]["texto"], "ms": float(np.median(times)), "ms_new": times[0],
+                              "audio_s": audio_s, "confidence": events[-1]["confianca"], "names": events[-1].get("nomes", [])},
+                             ensure_ascii=False), file=file)
+
+
 def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
     """Runs one list; returns the load line plus the CPU time and peak memory of the process."""
     weights, engine = CANDIDATES[candidate]
@@ -95,10 +131,15 @@ def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
         command = [str(RUNNER), "--ort", str(GPU_SITE / "onnxruntime/capi/onnxruntime.dll")]
         folders = [str(p) for p in (GPU_SITE / "nvidia").glob("*/bin/**/") if any(p.glob("*.dll"))]
         env = {**os.environ, "PATH": os.pathsep.join([*folders, os.environ["PATH"]])}
+    feeder = None
     if candidate.startswith("luna-stt"):
-        process = subprocess.Popen([str(LUNA), "--events", "--model", str(MODELS / weights), "--ort", str(ORT),
-                                    "--names", str(ROOT / "names.txt"), *options],
-                                   stdin=open(full, "rb"), stdout=open(part, "wb"), stderr=subprocess.DEVNULL)
+        given = dict(zip(options[::2], options[1::2]))
+        repeat, pause = int(given.pop("--repeat", 1)), float(given.pop("--pause", 0))
+        process = subprocess.Popen([*LUNA, "--events", "--model", str(MODELS / weights), "--ort", str(ORT),
+                                    "--names", str(ROOT / "names.txt"), *(x for pair in given.items() for x in pair)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        feeder = threading.Thread(target=feed_luna, args=(process, rows, part, repeat, pause))
+        feeder.start()
     else:
         process = subprocess.Popen([*command, *engine, "--model", str(MODELS / weights), "--list", str(full),
                                     "--out", str(part), *options], env=env)
@@ -107,17 +148,19 @@ def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
         try:
             tree = [watched, *watched.children(recursive=True)]  # a venv's python.exe only starts the real one
             times = [p.cpu_times() for p in tree]
-            cpu, peak = sum(t.user + t.system for t in times), max(p.memory_info().peak_wset for p in tree)
+            cpu, peak = sum(t.user + t.system for t in times), max(peak_memory(p) for p in tree)
         except psutil.NoSuchProcess:
             break
         time.sleep(0.05)
     if process.wait() != 0:
         raise SystemExit(f"{candidate}: runner failed on {list_.name}")
-    if candidate.startswith("luna-stt"):
-        events = [json.loads(x) for x in part.read_text(encoding="utf-8").splitlines()]
-        rows = [{"load_ms": None}] + [{"id": e["id"], "text": e["texto"], "ms": e["stt_ms"], "confidence": e["confianca"],
-                                       "names": e.get("nomes", [])} for e in events]
-        part.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    if feeder:
+        feeder.join()
+        done = [json.loads(line) for line in part.read_text(encoding="utf-8").splitlines()]
+        if "error" in done[-1]:
+            raise SystemExit(f"{candidate}, {done[-1]['id']} of {list_.name}: {done[-1]['error']}")
+        if len(done) != len(rows) + 1:
+            raise SystemExit(f"{candidate}: stopped before the end of {list_.name}")
     part.replace(out)
     full.unlink()
     return {**json.loads(out.read_text(encoding="utf-8").splitlines()[0]), "cpu_s": cpu, "peak_mb": peak / 1e6}
@@ -142,7 +185,9 @@ def accuracy(names: list[str]) -> None:
 
 def clips(file: str, count: int, step: bool = False) -> list[dict]:
     rows = [r for r in map(json.loads, open(DATA / file, encoding="utf-8")) if r.get("condition") in (None, "clean", "mls")]
-    return rows[:: len(rows) // count][:count] if step else rows[:count]
+    if not rows:
+        raise SystemExit(f"no clean clips in {file}: run prepare.py again")
+    return rows[:: max(len(rows) // count, 1)][:count] if step else rows[:count]
 
 
 def write_list(name: str, rows: list[dict]) -> Path:
@@ -164,9 +209,9 @@ def latency(names: list[str]) -> None:
     for name in names:
         for threads in (4,) if on_gpu(name) else LATENCY_THREADS:
             out = OUT / "latency" / f"{name}.{threads}.jsonl"
-            with Vram() as vram:
+            with Vram() if on_gpu(name) else nullcontext() as vram:
                 info = run(name, list_, out, "--threads", str(threads), "--repeat", str(LATENCY_REPEAT))
-                vram_mb = vram.peak() if on_gpu(name) else 0
+                vram_mb = vram.peak() if vram else 0
             rows = rows_of(out)
             short = [r["ms"] for r in rows[: len(commands)]]
             result = results[name, threads] = {
