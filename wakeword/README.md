@@ -68,5 +68,5 @@ The models only hold the trained weights.
 ## License
 
 Apache 2.0 (see `../LICENSE` and `NOTICE`). The pre-trained encoders come from livekit-wakeword, also
-Apache 2.0. Part of the synthetic training speech came from XTTS-v2, whose license (Coqui Public Model
-License) only allows non-commercial use. Keep that in mind before using the models commercially.
+Apache 2.0. Part of the synthetic training speech came from XTTS-v2 (Coqui Public Model License) and from
+a pt-BR model of F5-TTS (CC BY-NC 4.0), which only allow non-commercial use. Keep that in mind before using the models commercially.
