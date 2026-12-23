@@ -42,7 +42,7 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 
 ```
 {"comando": true, "parte": 1, "dur_s": 5.392, "motivo": "silencio", "wav": "comandos\\...", ...}
-{"transcricao": true, "final": true, "parte": 1, "texto": "Toca aquela música do... como que é o nome? Do Djavan.", "confianca": 0.94, "nomes": [{"de": "Javan", "para": "Djavan", "ganho": -3.5}], "stt_ms": 716, ...}
+{"transcricao": true, "final": true, "parte": 1, "texto": "Quero ouvir um samba... não, um disco da Gal Costa.", "confianca": 0.94, "nomes": [{"de": "Gau", "para": "Gal", "ganho": -3.5}], "stt_ms": 716, ...}
 ```
 
 - `"duvidoso": true` marks what is probably noise, or a text that the model, in a loop, never finished. The text still
@@ -93,4 +93,5 @@ came along.
 
 Apache 2.0 (see `LICENSE` and `NOTICE`, which lists the models, the speech that the CI runs on and what is downloaded,
 with their licenses). The "ei luna" model was trained partly with synthetic voices from XTTS-v2 and F5-TTS, whose
-licenses do not allow commercial use. No recording, name or transcript of the owner is in this repository.
+licenses do not allow commercial use. No recording, name or transcript of the owner is in this repository: the examples
+are invented, and the sentences of the tests come from scripts written to be read aloud.

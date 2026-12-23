@@ -24,7 +24,7 @@ luna_vad --stdin --continuo | target\release\luna_stt.exe --events
 `--events` reads the JSON lines of `luna_vad` (or `luna_engine --comando`) and writes them again, with the text in
 each one that has a `wav`:
 ```
-{"comando":true,"parte":1,"dur_s":5.392,"motivo":"silencio","wav":"...","texto":"Toca aquela música do... Como que é o nome? Do Djavan.","confianca":0.952,"nomes":[{"de":"Javan","para":"Djavan","ganho":-4.1}],"stt_ms":849.0}
+{"comando":true,"parte":1,"dur_s":5.392,"motivo":"silencio","wav":"...","texto":"Quero ouvir um samba... não, um disco da Gal Costa.","confianca":0.952,"nomes":[{"de":"Gau","para":"Gal","ganho":-4.1}],"stt_ms":849.0}
 ```
 `duvidoso` marks what is probably not a command, or a text that the model, in a loop, never finished. The text
 still comes, and who receives it decides. Less than 0.2 s of audio, or only zeros, does not go to the model and has
