@@ -25,9 +25,9 @@ use tokenizers::Tokenizer;
 /// The sample rate everything runs at.
 pub const RATE: usize = 16_000;
 
-/// The encoder sees up to 35 s; from 30 s on the audio is cut at the quietest 100 ms of the last 5 s, as the
-/// model's own pipeline does. luna-vad's pieces (25 s at most) never get here.
-const LONG: usize = 30 * RATE;
+/// The encoder sees up to 35 s. Only longer audio is cut, at the quietest 100 ms of the last 5 s, as the model's own
+/// pipeline does: for a short rest with no speech the model makes up a sentence. luna-vad's pieces (30 s at most, or
+/// 35 s with the TV on) are never cut here.
 const PIECE: usize = 35 * RATE;
 const CUT_SEARCH: usize = 5 * RATE;
 const QUIET: usize = RATE / 10;
@@ -424,8 +424,8 @@ fn without_loop(ids: &[i64]) -> usize {
 fn pieces(audio: &[i16]) -> Vec<Range<usize>> {
     let mut cuts = Vec::new();
     let mut start = 0;
-    while audio.len() - start > if start == 0 { LONG } else { PIECE } {
-        let end = (start + PIECE).min(audio.len());
+    while audio.len() - start > PIECE {
+        let end = start + PIECE;
         let energy = |at: usize| audio[at..at + QUIET].iter().map(|&s| i64::from(s).pow(2)).sum::<i64>();
         let quietest = (end - CUT_SEARCH..end - QUIET).step_by(QUIET).min_by_key(|&at| energy(at)).unwrap_or(end - QUIET);
         let cut = quietest + QUIET / 2;
@@ -442,7 +442,8 @@ mod tests {
 
     #[test]
     fn long_audio_is_cut_in_the_silence_and_loses_nothing() {
-        assert_eq!(pieces(&vec![100; 25 * RATE]), [0..25 * RATE]);
+        assert_eq!(pieces(&vec![100; PIECE]), [0..PIECE]);
+        assert_eq!(pieces(&vec![100; PIECE + 1]).len(), 2);
         let mut audio = vec![1000i16; 80 * RATE];
         audio[33 * RATE..33 * RATE + QUIET].fill(0);
         let p = pieces(&audio);
