@@ -97,6 +97,8 @@ struct Options {
 
 const HELP: &str = "\
 usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --protocol) [options]
+An option that does nothing with the others given only gets a warning, but --record, --mine and --json, which should
+leave a file, are then an error (not in --protocol).
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
                     exe, or in wakeword/ in this repository)
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
@@ -156,8 +158,51 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
                     speech (1 s replayed on waking); cannot be used with --micro
   --version         prints the version";
 
-fn read_options() -> Result<Options, String> {
-    let mut a = std::env::args().skip(1).peekable();
+/// Where the option works, if it does nothing with the others given.
+fn needs(o: &Options, option: &str) -> Option<&'static str> {
+    let (mic, wav) = (matches!(o.mode, Mode::Mic(_)), matches!(o.mode, Mode::Wav(_)));
+    let only = match option {
+        "--record" | "--verbose" if !mic => "with --mic",
+        "--no-eco" if !mic && !matches!(o.mode, Mode::Protocol) => "with --mic or --protocol",
+        "--json" if !wav || o.comando => "with --wav, without --comando",
+        "--mine" | "--collect" if !mic && (!wav || o.comando) => "with --mic, or with --wav without --comando",
+        "--collect" if o.mine.is_none() => "with --mine",
+        "--suspect" if o.micro.is_none() => "with --micro",
+        "--model" | "--threshold" | "--micro" | "--cascata" if o.no_trigger => "without --no-trigger",
+        "--stt-model" | "--names" if !o.texto => "with --texto",
+        "--vad-model" if !o.comando && !o.cascata => "with --comando or --cascata",
+        "--out" | "--no-wav" | "--keep" | "--turn-threshold" | "--pause-ms" | "--reask-ms" | "--long-silence-ms"
+        | "--story-after-s" | "--story-pause-ms" | "--story-reask-ms" | "--story-silence-ms" | "--min-speech-ms"
+        | "--min-command-ms" | "--pre-pad-ms" | "--turn-pre-ms" | "--wait-s" | "--max-s" | "--piece-s"
+        | "--piece-max-s" | "--far-db" | "--far-s" | "--vad-threshold" | "--turn-model"
+            if !o.comando =>
+        {
+            "with --comando"
+        }
+        "--keep" if o.out_dir.is_none() => "without --no-wav",
+        "--tail-s" | "--trim-end-ms" if !wav || !o.comando => "with --wav --comando",
+        _ => return None,
+    };
+    Some(only)
+}
+
+/// Warns of the options that do nothing. One that should leave a file is an error, except in --protocol: the program on
+/// the other side may have always sent it.
+fn check_options(o: &Options, given: &[String]) -> Result<(), String> {
+    for op in given {
+        let Some(only) = needs(o, op) else { continue };
+        let text = format!("{op} only works {only}");
+        if ["--record", "--mine", "--json"].contains(&op.as_str()) && !matches!(o.mode, Mode::Protocol) {
+            return Err(text);
+        }
+        note!("warning: {text}; ignored");
+    }
+    Ok(())
+}
+
+fn read_options(args: Vec<String>) -> Result<Options, String> {
+    let mut a = args.into_iter().peekable();
+    let mut given = Vec::new();
     let mut mode = None;
     let mut o = Options {
         mode: Mode::List,
@@ -186,7 +231,7 @@ fn read_options() -> Result<Options, String> {
         tail_s: 3.0,
         trim_end_ms: 0,
     };
-    let value = |a: &mut std::iter::Peekable<std::iter::Skip<std::env::Args>>, op: &str| {
+    let value = |a: &mut std::iter::Peekable<std::vec::IntoIter<String>>, op: &str| {
         a.next().ok_or_else(|| format!("{op} needs a value"))
     };
     let number = |s: String, op: &str| {
@@ -198,6 +243,7 @@ fn read_options() -> Result<Options, String> {
         n.ok_or("--keep must be a whole number, 1 or more (--no-wav keeps none)")
     };
     while let Some(arg) = a.next() {
+        given.push(arg.clone());
         match arg.as_str() {
             "--list" => mode = Some(Mode::List),
             "--mic" => {
@@ -308,6 +354,7 @@ fn read_options() -> Result<Options, String> {
     if o.no_trigger && !(o.comando && matches!(o.mode, Mode::Wav(_))) {
         return Err("--no-trigger only works with --wav --comando".into());
     }
+    check_options(&o, &given)?;
     Ok(o)
 }
 
@@ -1048,7 +1095,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
 }
 
 fn main() {
-    let r = read_options().and_then(|mut o| match std::mem::replace(&mut o.mode, Mode::List) {
+    let r = read_options(std::env::args().skip(1).collect()).and_then(|mut o| match std::mem::replace(&mut o.mode, Mode::List) {
         Mode::List => capture::list(),
         Mode::Mic(sel) => mic_mode(&o, sel),
         Mode::Wav(file) => wav_mode(&o, &file),
@@ -1074,6 +1121,41 @@ mod tests {
         assert_eq!(minutes(1, 1e-6), 0);
         assert_eq!(minutes(9, 0.0), 0);
         assert_eq!(minutes(20, 0.0), 1);
+    }
+
+    fn options(line: &str) -> Result<Options, String> {
+        read_options(line.split(' ').map(String::from).collect())
+    }
+
+    #[test]
+    fn what_would_leave_no_file_is_refused() {
+        for line in ["--wav a.wav --record r.wav", "--wav a.wav --comando --mine d", "--wav a.wav --texto --json j"] {
+            assert!(options(line).is_err(), "{line}");
+        }
+        for line in ["--mic --record r.wav --texto --mine d", "--wav a.wav --mine d --json j", "--mic A50 --no-wav"] {
+            assert!(options(line).is_ok(), "{line}");
+        }
+        assert!(options("--protocol --record r.wav --mine d --json j --verbose --tail-s 1 --out d").is_ok());
+    }
+
+    /// The options in the --help below the line of this one, further to the right.
+    fn below(option: &str) -> Vec<&'static str> {
+        let after = HELP.split_once(&format!("\n  {option} ")).unwrap().1;
+        let lines = after.lines().skip(1).take_while(|l| !l.starts_with("  --"));
+        lines.filter_map(|l| l.trim_start().split(' ').next().filter(|w| w.starts_with("--"))).collect()
+    }
+
+    #[test]
+    fn the_options_of_comando_and_texto_say_that_they_need_it() {
+        let (alone, comando) = (options("--wav a.wav").unwrap(), options("--wav a.wav --comando").unwrap());
+        assert!(below("--comando").len() > 20 && below("--texto").len() == 2);
+        for op in below("--comando").into_iter().filter(|&op| op != "--no-trigger") {
+            assert!(needs(&alone, op).is_some(), "{op}");
+            assert_eq!(needs(&comando, op), None, "{op}");
+        }
+        for op in below("--texto") {
+            assert!(needs(&comando, op).is_some(), "{op}");
+        }
     }
 
     #[test]
