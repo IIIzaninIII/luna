@@ -59,8 +59,8 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 - The default model is looked up next to the exe, then in `wakeword\` in the repository
   (`engine\target\release\..\..\..`).
 - ONNX Runtime is loaded dynamically (crate `ort` 2.0.0-rc.15 with `load-dynamic`, no
-  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it)
-  (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
+  `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it);
+  never the older one that Windows has in System32 (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
 - A name is more robust than a number in `--mic`: the A50 is wireless and, if it turns off, the
   indices change. Prefer `--mic "A50 Mic"` to `--mic A50`, which is also in the name of its other input, "A50 Stream
   Out". With several, the engine takes the only one that does not look like an output, or else the first, and

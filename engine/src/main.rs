@@ -341,20 +341,24 @@ fn read_names(o: &Options) -> Result<Vec<String>, String> {
     luna_stt::names::read_file(&file)
 }
 
-fn ort_path(o: &Options) -> PathBuf {
-    if let Some(p) = &o.ort {
-        return p.clone();
-    }
-    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
-        return p.into();
-    }
-    default_file("onnxruntime.dll")
+/// Always the path of a file that exists: with a bare name Windows would look for it by itself, and find the old one
+/// in System32.
+fn ort_path(o: &Options) -> Result<PathBuf, String> {
+    let given = o.ort.clone().or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from));
+    let Some(p) = given else {
+        let missing = "onnxruntime.dll is not next to luna_engine.exe nor in this repository: run install.ps1, or use --ort";
+        return near("onnxruntime.dll").ok_or(missing.into());
+    };
+    // a relative path may start at the exe folder too, as in ort
+    let found = exe_dir().map(|d| d.join(&p)).filter(|f| f.is_file()).or_else(|| std::path::absolute(&p).ok());
+    let missing = || format!("ONNX Runtime not found: {} (from --ort or ORT_DYLIB_PATH)", p.display());
+    found.filter(|f| f.is_file()).ok_or_else(missing)
 }
 
 /// ONNX Runtime with 1 thread and no busy spinning (same as the comparison harness's
 /// economical ONNX settings).
 fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String> {
-    let dll = ort_path(o);
+    let dll = ort_path(o)?;
     ort::init_from(&dll)
         .map_err(|e| format!("load {}: {e}", dll.display()))?
         .with_name("luna_engine")
