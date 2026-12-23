@@ -197,6 +197,11 @@ pub fn list() -> Result<(), String> {
     crate::send("(* = Windows default; use --mic N or --mic \"part of the name\")")
 }
 
+/// Whether it is an index that does not exist: probably a typo. Any other error may pass.
+pub fn no_such_index(selector: &Selector) -> bool {
+    matches!(selector, Selector::Index(i) if devices().is_ok_and(|d| *i >= d.len()))
+}
+
 /// Opens the chosen microphone and starts capturing.
 pub fn open(selector: &Selector) -> Result<Capture, String> {
     let mut doubt = None;

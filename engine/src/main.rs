@@ -896,8 +896,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     loop {
         let mut cap = match capture::open(&selector) {
             Ok(c) => c,
-            // an index that does not exist at startup: probably a typo
-            Err(e) if matches!(selector, capture::Selector::Index(_)) => return Err(e),
+            Err(e) if capture::no_such_index(&selector) => return Err(e),
             Err(e) => {
                 note!("{} microphone unavailable: {e}; retrying in 5 s", process::now());
                 std::thread::sleep(Duration::from_secs(5));

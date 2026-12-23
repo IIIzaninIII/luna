@@ -63,8 +63,8 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
   indices change. Prefer `--mic "A50 Mic"` to `--mic A50`, which is also in the name of its other input, "A50 Stream
   Out". With several, the engine takes the only one that does not look like an output, or else the first, and
   lists them on stderr. Either way, after the first opening the engine reopens by device **ID** (not by
-  index), or by the exact full name if no device has that ID anymore, as after a new driver. A non-existent index at startup is an error; a missing microphone later (headset off) is
-  waited for in a loop, every 5 s.
+  index), or by the exact full name if no device has that ID anymore, as after a new driver. A non-existent index at startup is an error; any other failure, such as a microphone that is busy
+  or missing (headset off), is tried again every 5 s.
 - `--protocol` accepts `--model` and `--threshold`; it does not take positional `ENGINE THRESHOLD`
   arguments like the harness's `trabalhador.py`. Its JSON keys (`pronto`, `det`, `nota`, `ms_por_s`) are
   the harness's protocol and stay in Portuguese.
