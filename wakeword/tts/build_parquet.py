@@ -1,7 +1,7 @@
 """Joins the generated WAVs + ASR transcripts into a Parquet dataset in the wakeword-bench format.
 
 Run with the livekit-wakeword interpreter (installs nothing into it):
-  ..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 build_parquet.py
+  ..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 build_parquet.py
 
 Outputs: output/data/train-*.parquet, output_test/data/test-*.parquet (separate voices), samples/*.wav and
 output_wav/summary.json (counts and drop reasons, for REPORT.md).

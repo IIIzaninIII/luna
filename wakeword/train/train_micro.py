@@ -1,7 +1,7 @@
 """Phase F: trains the "ei luna" micro model, distilled from an already trained standard model (default: r2).
 
 usage (livekit-wakeword interpreter):
-  ..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -X utf8 train_micro.py [teacher] [--steps N] [--export-only]
+  ..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -X utf8 train_micro.py [teacher] [--steps N] [--export-only]
 
 Repeats livekit's `pipeline._train_micro` (BC-ResNet, distillation weight 2, p_party 0.6, calibration with
 temperature 4), with the SAME datasets as train_standard.py (v2 TTS + local TTS + real recordings).

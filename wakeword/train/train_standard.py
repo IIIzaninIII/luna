@@ -1,7 +1,7 @@
 """Trains our own "ei luna" standard model: the v2_tts recipe + the user's real recordings.
 
 usage (livekit-wakeword interpreter):
-  ..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 train_standard.py [name] [--steps N] [--export-only]
+  ..\\..\\..\\livekit-wakeword\\.venv\\Scripts\\python.exe -I -X utf8 train_standard.py [name] [--steps N] [--export-only]
       [--tv-noise SHARE]
   (--export-only: skips training and calibrates/exports the checkpoint already saved in runs/<name>/standard.pt)
   (--tv-noise 0.15: the training part of the owner's TV recording, collect/recordings/ambiente_tv.wav, makes up

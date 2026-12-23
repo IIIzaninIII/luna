@@ -1,8 +1,8 @@
 r"""Guided recording of real speech for training the "ei luna" wake word (phase 1).
 
 Run (in PowerShell, from the collect folder):
-    ..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 record.py            (every session not yet recorded)
-    ..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 record.py normal     (only that session; redoes it if it exists)
+    ..\..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 record.py            (every session not yet recorded)
+    ..\..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 record.py normal     (only that session; redoes it if it exists)
 Options: --list (microphones), --mic N (default: the Windows default, i.e. the headset).
 
 Each session records one continuous WAV (16 kHz mono) and a JSON with the time and text of every prompt,
