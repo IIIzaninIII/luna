@@ -15,6 +15,13 @@ Models in this repository:
 - Smart Turn v3.2 (vad/models/), Copyright (c) 2024-2025, Daily, BSD 2-Clause License
   (https://github.com/pipecat-ai/smart-turn); see vad/NOTICE.
 
+Audio in this repository:
+- .github/speech.wav, for the CI to run the models on: the last 11 s of clip 12114_10229_000013 of Multilingual
+  LibriSpeech (https://www.openslr.org/94/), by Vineel Pratap, Qiantong Xu, Anuroop Sriram, Gabriel Synnaeve and
+  Ronan Collobert, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed here: converted
+  to WAV, cut, and with 0.25 s of its own background noise added before the speech. The recording is LibriVox's, in
+  the public domain: "Canaã", by Graça Aranha (https://archive.org/details/canaa_1901_librivox).
+
 stt/ follows parakeet-rs in how it drives the model; see stt/NOTICE.
 
 install.ps1 downloads the following, which are not in this repository:

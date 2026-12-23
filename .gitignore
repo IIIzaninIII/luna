@@ -4,6 +4,8 @@
 *.mp3
 comandos/
 nomes.txt
+# but for the speech the CI runs the models on: another person's, in the public domain (see NOTICE)
+!/.github/speech.wav
 
 # What install.ps1 downloads
 /models/

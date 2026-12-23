@@ -91,6 +91,6 @@ came along.
 
 ## License
 
-Apache 2.0 (see `LICENSE` and `NOTICE`, which lists the models and what is downloaded, with their licenses). The "ei luna" model was
-trained partly with synthetic voices from XTTS-v2, whose license does not allow commercial use. No recording, name
-or transcript of the owner is in this repository.
+Apache 2.0 (see `LICENSE` and `NOTICE`, which lists the models, the speech that the CI runs on and what is downloaded,
+with their licenses). The "ei luna" model was trained partly with synthetic voices from XTTS-v2, whose license does not
+allow commercial use. No recording, name or transcript of the owner is in this repository.

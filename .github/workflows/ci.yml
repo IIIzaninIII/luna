@@ -38,6 +38,32 @@ jobs:
           $lines
           if (-not ($lines -match '"sem_fala"')) { throw "silence should give up with sem_fala" }
 
+      # Silence never reaches the models of voice, turn and text. This speech does (see NOTICE). It pauses in the middle
+      # of a sentence, at 5 s, and that must not end the command: Smart Turn gives 0.03 there and 0.99 at the end
+      - name: Smoke run on 11 s of speech
+        shell: pwsh
+        run: |
+          $exe = ".\engine\target\release\luna_engine.exe"
+          & $exe --wav .github\speech.wav --json speech.json
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
+          $silence, $speech = "out.json", "speech.json" |
+            ForEach-Object { (Get-Content $_ -Raw | ConvertFrom-Json).results[0].score.max }
+          # 0.03 and 0.005: a detector that hears nothing gives both the same
+          if ($speech -ge 0.45 -or $speech -lt 2 * $silence) { throw "score on speech: $speech, on silence: $silence" }
+          $lines = & $exe --wav .github\speech.wav --no-trigger --texto --no-wav --stt-model cohere-nano-int8
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine --texto failed ($LASTEXITCODE)" }
+          $lines
+          $out = $lines | ConvertFrom-Json
+          $c = @($out | Where-Object comando)
+          if ($c.Count -ne 1 -or $c.motivo -ne "turno" -or
+              [Math]::Abs($c.inicio_s - 0.2) -gt 0.15 -or [Math]::Abs($c.fim_s - 11) -gt 0.2) {
+            throw "the speech should be one command, from 0.2 to 11 s, ended by Smart Turn"
+          }
+          $text = ($out | Where-Object transcricao).texto
+          foreach ($word in "procura", "alegria", "gente", "amigo", "ficando", "jantar") {
+            if ($text -notmatch "\b$word\b") { throw "the text should have '$word'" }
+          }
+
       - name: The speech library and its program
         working-directory: stt
         run: cargo test --release --locked

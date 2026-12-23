@@ -61,7 +61,8 @@ recording session ids (`perto`, `baixo`, `tv_alta`, …) and those external file
 
 ## Privacy
 
-No audio goes into this repository: no recordings, no clips, no voice enrollment, no mined clips.
+No audio goes into this repository: no recordings, no clips, no voice enrollment, no mined clips. The one exception
+is the public-domain speech that the CI runs on (see `../NOTICE`).
 The models only hold the trained weights.
 
 ## License

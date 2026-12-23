@@ -63,4 +63,5 @@ them: expect somewhat less elsewhere.
 
 ## License
 
-Apache 2.0 (see `../LICENSE` and `NOTICE`). Audio, transcripts and model weights are never in this repository.
+Apache 2.0 (see `../LICENSE` and `NOTICE`). Audio, transcripts and model weights are never in this repository; the
+one exception is the public-domain speech that the CI runs on (see `../NOTICE`).
