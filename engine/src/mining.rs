@@ -10,6 +10,9 @@
 //!
 //! Several runs may mine into the same folder, even started in the same second: a clip takes the next free
 //! number, and `session` is different in each run (label.py adds up the audio of each one).
+//!
+//! After an error only what could not be written is lost. If the folder is deleted, it is created again, with a
+//! session that starts there: the audio heard before that had its false alarms in the deleted log.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -34,12 +37,16 @@ struct Event {
 
 pub struct Miner {
     dir: PathBuf,
+    /// As JSON.
+    model: String,
     collect: f32,
     threshold: f32,
     ring: VecDeque<i16>,
     event: Option<Event>,
     last: Option<u64>,
     total: u64,
+    /// `total` when the session began.
+    begin: u64,
     next_status: u64,
     n: u64,
     /// The run, `YYYYMMDD_HHMMSS_mmm-pid`. The clips' names have only its date and time.
@@ -59,32 +66,54 @@ fn line(dir: &Path, text: &str) -> Result<(), String> {
 
 impl Miner {
     pub fn new(dir: &Path, collect: f32, threshold: f32, model: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let time = process::now();
-        line(
-            dir,
-            &format!(
-                "{{\"start\": true, \"time\": \"{time}\", \"model\": {}, \"threshold\": {threshold:?}, \"collect\": {collect:?}}}",
-                crate::json_text(&model.to_string_lossy())
-            ),
-        )?;
-        Ok(Miner {
+        let mut m = Miner {
             dir: dir.to_path_buf(),
+            model: crate::json_text(&model.to_string_lossy()),
             collect,
             threshold,
             ring: VecDeque::with_capacity(BEFORE + 4096),
             event: None,
             last: None,
             total: 0,
+            begin: 0,
             next_status: STATUS,
             n: 0,
-            session: format!("{}-{}", process::stamp(), std::process::id()),
-        })
+            session: String::new(),
+        };
+        m.start()?;
+        Ok(m)
+    }
+
+    /// Starts a session: the folder and the first line of the log.
+    fn start(&mut self) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        line(
+            &self.dir,
+            &format!(
+                "{{\"start\": true, \"time\": \"{}\", \"model\": {}, \"threshold\": {:?}, \"collect\": {:?}}}",
+                process::now(),
+                self.model,
+                self.threshold,
+                self.collect
+            ),
+        )?;
+        self.session = format!("{}-{}", process::stamp(), std::process::id());
+        self.begin = self.total;
+        Ok(())
+    }
+
+    /// Someone may have deleted the folder, or the log, since the last line.
+    fn check(&mut self) -> Result<(), String> {
+        match self.dir.join("events.jsonl").try_exists() {
+            Ok(false) => self.start(),
+            _ => Ok(()),
+        }
     }
 
     /// Receives every 16 kHz block and the score the detector gave it.
     pub fn feed(&mut self, block: &[i16], score: f32) -> Result<(), String> {
         self.total += block.len() as u64;
+        let mut saved = Ok(());
         if let Some(ev) = self.event.as_mut() {
             let k = block.len().min(ev.missing);
             ev.audio.extend_from_slice(&block[..k]);
@@ -92,7 +121,7 @@ impl Miner {
             ev.max_score = ev.max_score.max(score);
             if ev.missing == 0 {
                 let ev = self.event.take().unwrap();
-                self.save(ev)?;
+                saved = self.save(ev);
             }
         } else if score >= self.collect && self.last.is_none_or(|u| self.total - u >= INTERVAL) {
             let mut audio: Vec<i16> = self.ring.iter().copied().collect();
@@ -106,25 +135,27 @@ impl Miner {
         }
         if self.total >= self.next_status {
             self.next_status += STATUS;
-            self.status()?;
+            saved = saved.and(self.status());
         }
-        Ok(())
+        saved
     }
 
     /// Status line (also called on a normal exit).
-    pub fn status(&self) -> Result<(), String> {
+    pub fn status(&mut self) -> Result<(), String> {
+        self.check()?;
         line(
             &self.dir,
             &format!(
                 "{{\"status\": true, \"time\": \"{}\", \"session\": \"{}\", \"audio_s\": {:.1}}}",
                 process::now(),
                 self.session,
-                self.total as f64 / RATE as f64
+                (self.total - self.begin) as f64 / RATE as f64
             ),
         )
     }
 
     fn save(&mut self, ev: Event) -> Result<(), String> {
+        self.check()?;
         let name = loop {
             self.n += 1;
             let name = format!("{}_{:04}.wav", &self.session[..15], self.n);
@@ -139,7 +170,7 @@ impl Miner {
                 "{{\"file\": \"{name}\", \"time\": \"{}\", \"session\": \"{}\", \"audio_s\": {:.2}, \"max_score\": {:.4}, \"fired\": {fired}}}",
                 ev.time,
                 self.session,
-                ev.start as f64 / RATE as f64,
+                ev.start.saturating_sub(self.begin) as f64 / RATE as f64,
                 ev.max_score
             ),
         )?;
@@ -201,6 +232,27 @@ mod tests {
         for (file, value) in files.iter().zip(1i16..) {
             assert_eq!(wav::read(&dir.join(file)).unwrap().0.last(), Some(&value), "{file}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_folder_comes_back_and_a_failure_loses_one_clip() {
+        let dir = folder("gone");
+        let mut m = miner(&dir);
+        trigger(&mut m, 1).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"").unwrap(); // a file where the folder should be
+        assert!(trigger(&mut m, 2).is_err());
+        std::fs::remove_file(&dir).unwrap();
+        trigger(&mut m, 3).unwrap();
+        m.status().unwrap();
+        let files = values(&dir, "file");
+        assert_eq!(files.len(), 1);
+        // nothing was skipped in the 3 s before the trigger
+        assert!(wav::read(&dir.join(&files[0])).unwrap().0 == [vec![2; BEFORE], vec![3; RATE + AFTER]].concat());
+        let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        assert!(log.starts_with("{\"start\": true"));
+        assert!(log.ends_with("\"audio_s\": 1.0}\n"), "only what was heard since the folder came back: {log}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

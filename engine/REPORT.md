@@ -37,6 +37,10 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
   whether it fired at the threshold). Every 5 min a status line is added with the audio time heard, to compute FA/h.
   The clips are labeled with `mining\label.py` (plays each one and asks correct/false). Several runs may share the
   folder: a clip never replaces another, and each run counts its audio in a `session` of its own.
+- **A file that cannot be written does not stop `--mic`.** The engine says so on stderr and keeps listening: `--record`
+  ends there, and `--mine` loses that clip only (its WAV is whole or deleted, and gets a line after that). If the mining
+  folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
+  the program.
 
 - The model is an argument (`--model`, default `models\ei_luna_r2.onnx` with `--threshold` 0.45
   since the evening of 2026-12-19 (before that r1, at 0.4 and 0.45; see `train\ei_luna_r2\RESULTS.md`); before

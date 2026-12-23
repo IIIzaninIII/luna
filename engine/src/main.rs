@@ -625,7 +625,7 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
     if scores.is_empty() {
         return Err("audio shorter than 80 ms".into());
     }
-    if let Some(m) = &miner {
+    if let Some(m) = miner.as_mut() {
         m.status()?;
     }
     let dur = audio.len() as f64 / RATE as f64;
@@ -826,6 +826,14 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
 
 // ---------------------------------------------------------------- --mic
 
+/// --record: an error ends the recording, not the listening.
+fn record(recorder: &mut Option<wav::Recorder>, block: &[i16]) {
+    if let Some(Err(e)) = recorder.as_mut().map(|g| g.write(block)) {
+        eprintln!("{} --record stopped: {e}", process::now());
+        *recorder = None;
+    }
+}
+
 fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
     if o.eco {
         if let Err(e) = process::economize() {
@@ -882,11 +890,9 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                     block.clear();
                     block.extend(audio16.iter().map(|&v| resample::to_i16(v)));
                     let (score, det) = trigger.process(&block)?;
-                    if let Some(g) = recorder.as_mut() {
-                        g.write(&block)?;
-                    }
-                    if let Some(m) = miner.as_mut() {
-                        m.feed(&block, score)?;
+                    record(&mut recorder, &block);
+                    if let Some(Err(e)) = miner.as_mut().map(|m| m.feed(&block, score)) {
+                        eprintln!("{} --mine could not write: {e}", process::now());
                     }
                     // 2 s after opening the microphone, give back the pages used only while loading
                     // (model, ORT, WASAPI): the working set drops from ~46 to ~19 MB and stays there.
@@ -958,5 +964,25 @@ fn main() {
     if let Err(e) = r {
         eprintln!("error: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_ends_only_the_recording() {
+        let path = std::env::temp_dir().join(format!("luna_record_{}.wav", std::process::id()));
+        let mut recorder = Some(wav::Recorder::create(&path).unwrap());
+        record(&mut recorder, &[1; 160]);
+        assert!(recorder.is_some());
+        let other = std::fs::File::open(&path).unwrap();
+        other.lock().unwrap(); // as another program could: writing to the file is now an error
+        record(&mut recorder, &[2; 160]);
+        assert!(recorder.is_none());
+        drop(other);
+        assert_eq!(wav::read(&path).unwrap().0, [1; 160]);
+        std::fs::remove_file(path).unwrap();
     }
 }
