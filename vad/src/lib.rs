@@ -1016,7 +1016,7 @@ mod tests {
     }
 
     /// The same after another command.
-    fn hear_next(cmd: &mut Comando<Loud, Turn>, sounds: &[(i16, f32)]) -> Vec<Event> {
+    fn hear_next<V: Probability, T: Probability>(cmd: &mut Comando<V, T>, sounds: &[(i16, f32)]) -> Vec<Event> {
         let mut events = cmd.trigger(cmd.pos).unwrap();
         for block in audio(sounds).chunks(320) {
             events.extend(cmd.feed(block).unwrap());
@@ -1102,6 +1102,94 @@ mod tests {
                 assert_eq!(events(block, max_s), of_20_ms, "blocks of {block}");
             }
         }
+    }
+
+    /// In place of Smart Turn: these answers, and then 0. Keeps how many seconds of audio it got each time.
+    struct Answers(Vec<f32>, Vec<f32>);
+
+    impl Probability for Answers {
+        fn prob(&mut self, audio: &[i16]) -> Result<f32, String> {
+            self.1.push(s(audio.len() as u64));
+            Ok(self.0.get(self.1.len() - 1).copied().unwrap_or(0.0))
+        }
+    }
+
+    #[test]
+    fn smart_turn_is_asked_in_every_pause() {
+        // (answers, what is heard after 1 s of silence, seconds of audio in each ask, reason, end, decision)
+        for (answers, sounds, asks, reason, end, decision) in [
+            (vec![], vec![(1000, 1.0)], vec![1.38, 1.64], Reason::Silence, 2.1, 4.02),
+            (vec![0.949, 0.95], vec![(1000, 1.0)], vec![1.38, 1.64], Reason::Turn, 2.1, 2.52),
+            (vec![1.0], vec![(1000, 1.0)], vec![1.38], Reason::Turn, 2.1, 2.27),
+            // speech that comes back starts the pause over
+            (vec![], vec![(1000, 1.0), (0, 0.4), (1000, 1.0)], vec![1.38, 2.79, 3.04], Reason::Silence, 3.5, 5.42),
+            // past 6 s of speech it is a story, with longer pauses; Smart Turn gets the last 8 s
+            (vec![], vec![(1000, 7.0)], vec![8.0, 8.0], Reason::Silence, 8.1, 11.02),
+            (vec![1.0], vec![(1000, 7.0)], vec![8.0], Reason::Turn, 8.1, 9.02),
+        ] {
+            let mut cmd = Comando::new(Loud, Answers(answers, Vec::new()), Params::default());
+            let events = hear_next(&mut cmd, &[&[(0, 1.0)], &sounds[..], &[(0, 5.0)]].concat());
+            let [Event::SpeechStart { .. }, Event::Command { reason: r, cut: Some(c), .. }] = &events[..] else { panic!("{sounds:?}") };
+            assert_eq!(*r, reason, "{sounds:?}");
+            same(&[(s(c.start), s(c.end)), (0.0, s(c.decision))], &[(0.7, end), (0.0, decision)]);
+            let pairs = |v: &[f32]| v.iter().map(|&x| (x, 0.0)).collect::<Vec<_>>();
+            same(&pairs(&cmd.turn.1), &pairs(&asks));
+        }
+    }
+
+    #[test]
+    fn a_short_command_waits_for_more_speech() {
+        let last = |sounds: &[(i16, f32)]| {
+            let (_, events) = hear(1.0, Params::default(), sounds);
+            let short = events.iter().filter(|e| matches!(e, Event::Dropped { .. })).count();
+            let Some(Event::Command { reason, cut, .. }) = events.last() else { panic!("{sounds:?}") };
+            (short, *reason, cut.as_ref().map(|c| (s(c.start), s(c.end))))
+        };
+        let (short, reason, cut) = last(&[(0, 1.0), (1000, 0.3), (0, 1.0), (1000, 1.0), (0, 2.0)]);
+        assert_eq!((short, reason), (1, Reason::Turn));
+        same(&[cut.unwrap()], &[(0.7, 3.4)]);
+        let (short, reason, cut) = last(&[(0, 1.0), (1000, 0.3), (0, 3.0)]); // nothing more: it was the command
+        assert_eq!((short, reason), (1, Reason::Turn));
+        same(&[cut.unwrap()], &[(0.7, 1.4)]);
+        // less than min_speech_ms is not even that
+        assert_eq!(last(&[(0, 1.0), (1000, 0.05), (0, 4.0)]), (0, Reason::NoSpeech, None));
+    }
+
+    #[test]
+    fn a_new_trigger_starts_over() {
+        // in the middle of a command, and with a short one waiting
+        for sounds in [vec![(0, 1.0), (1000, 2.0)], vec![(0, 1.0), (1000, 0.3), (0, 1.0)]] {
+            let (mut cmd, _) = hear(1.0, Params::default(), &sounds);
+            let from = cmd.pos;
+            let events = hear_next(&mut cmd, &[(0, 1.0), (1000, 1.0), (0, 1.0)]);
+            let [dropped, Event::SpeechStart { .. }, Event::Command { reason: Reason::Turn, trigger, cut: Some(c) }] = &events[..]
+            else { panic!("{sounds:?}") };
+            assert!(matches!(dropped, Event::Command { reason: Reason::NewTrigger, trigger: 0, cut: None }));
+            assert_eq!(*trigger, from);
+            same(&[(s(c.start - from), s(c.end - from))], &[(0.7, 2.1)]);
+            // that one ended: nothing is dropped now
+            assert!(matches!(hear_next(&mut cmd, &[(0, 5.0)])[..], [Event::Command { reason: Reason::NoSpeech, .. }]));
+        }
+    }
+
+    #[test]
+    fn speech_that_is_going_on_needs_less_to_stay() {
+        /// The level is the probability, in thousandths.
+        struct Level;
+        impl Probability for Level {
+            fn prob(&mut self, block: &[i16]) -> Result<f32, String> {
+                Ok(block[0] as f32 / 1000.0)
+            }
+        }
+        let end = |sounds: &[(i16, f32)]| {
+            let events = hear_next(&mut Comando::new(Level, Turn(1.0), Params::default()), sounds);
+            let Some(Event::Command { reason, cut, .. }) = events.last() else { panic!("{sounds:?}") };
+            (*reason, cut.as_ref().map(|c| s(c.end)))
+        };
+        assert_eq!(end(&[(400, 5.0)]), (Reason::NoSpeech, None));
+        let (reason, Some(at)) = end(&[(900, 1.0), (400, 3.0), (200, 1.0)]) else { panic!() };
+        assert_eq!(reason, Reason::Turn);
+        same(&[(0.0, at)], &[(0.0, 4.1)]);
     }
 
     #[test]
