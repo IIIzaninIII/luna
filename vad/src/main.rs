@@ -90,7 +90,7 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    let o = read_options()?;
+    let o = read_options(std::env::args().skip(1).collect())?;
     let env = ort_environment(&o)?;
     let vad = SileroVad::open(open_session(&env, &o.vad_model)?)?;
     let turn = SmartTurn::open(open_session(&env, &o.turn_model)?)?;
@@ -101,9 +101,10 @@ fn run() -> Result<(), String> {
     }
 }
 
-fn read_options() -> Result<Options, String> {
-    let mut a = std::env::args().skip(1);
+fn read_options(args: Vec<String>) -> Result<Options, String> {
+    let mut a = args.into_iter();
     let mut mode = None;
+    let mut used: Vec<String> = Vec::new();
     let mut o = Options {
         mode: Mode::Stdin,
         ort: None,
@@ -116,7 +117,7 @@ fn read_options() -> Result<Options, String> {
         trim_end_ms: 0,
         continuo: false,
     };
-    let value = |a: &mut std::iter::Skip<std::env::Args>, op: &str| a.next().ok_or_else(|| format!("{op} needs a value"));
+    let value = |a: &mut std::vec::IntoIter<String>, op: &str| a.next().ok_or_else(|| format!("{op} needs a value"));
     let number = |s: String, op: &str| {
         let n = s.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
         n.ok_or_else(|| format!("{op} must be a number, 0 or more"))
@@ -135,6 +136,7 @@ fn read_options() -> Result<Options, String> {
     };
     while let Some(arg) = a.next() {
         let p = &mut o.params;
+        used.push(arg.clone());
         match arg.as_str() {
             "--wav" => mode = Some(Mode::Wav(value(&mut a, "--wav")?.into())),
             "--stdin" => mode = Some(Mode::Stdin),
@@ -180,7 +182,34 @@ fn read_options() -> Result<Options, String> {
     }
     o.mode = mode.ok_or_else(|| HELP.to_string())?;
     o.params.check()?;
+    for ignored in unused(&o.mode, &used)? {
+        note!("warning: {ignored}");
+    }
     Ok(o)
+}
+
+/// What to say about the options that do nothing here; an error if work would be lost.
+fn unused(mode: &Mode, used: &[String]) -> Result<Vec<String>, String> {
+    let has = |op: &str| used.iter().any(|u| u == op);
+    if used.iter().filter(|u| ["--wav", "--stdin"].contains(&u.as_str())).count() > 1 {
+        return Err("one --wav or --stdin at a time".into());
+    }
+    if has("--out") && has("--no-wav") {
+        return Err("--out writes the WAVs and --no-wav does not: choose one".into());
+    }
+    if has("--continuo") && matches!(mode, Mode::Wav(_)) {
+        return Err("--continuo needs --stdin: --wav stops after the first command".into());
+    }
+    let mut ignored = Vec::new();
+    for op in ["--tail-s", "--trim-end-ms"] {
+        if has(op) && matches!(mode, Mode::Stdin) {
+            ignored.push(format!("{op} does nothing without --wav"));
+        }
+    }
+    if has("--keep") && has("--no-wav") {
+        ignored.push("--keep does nothing with --no-wav".into());
+    }
+    Ok(ignored)
 }
 
 // ---------------------------------------------------------------- files and ONNX Runtime
@@ -446,6 +475,21 @@ fn json_text(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_option_that_does_nothing_is_not_silent() {
+        let read = |line: &str| read_options(line.split(' ').map(String::from).collect());
+        for lost in ["--wav a.wav --continuo", "--wav a.wav --wav b.wav", "--stdin --wav a.wav", "--stdin --no-wav --out x"] {
+            assert!(read(lost).is_err(), "{lost}");
+        }
+        for fine in ["--wav a.wav --tail-s 1 --out --continuo", "--stdin --continuo --no-wav --keep 9 --tail-s 1"] {
+            assert!(read(fine).is_ok(), "{fine}");
+        }
+        let ignored = |mode, used: &[&str]| unused(&mode, &used.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+        assert_eq!(ignored(Mode::Stdin, &["--stdin", "--tail-s"]), ["--tail-s does nothing without --wav"]);
+        assert_eq!(ignored(Mode::Stdin, &["--stdin", "--no-wav", "--keep"]), ["--keep does nothing with --no-wav"]);
+        assert!(ignored(Mode::Wav("a".into()), &["--wav", "--tail-s", "--trim-end-ms", "--keep"]).is_empty());
+    }
 
     #[test]
     fn the_dll_of_windows_is_never_used() {
