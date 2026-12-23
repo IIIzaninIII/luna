@@ -5,7 +5,10 @@
 //! wakes once every 80 ms. If it takes more than 5 s to come back, audio is dropped, and it is told how much. The cpal thread leaves EcoQoS and the WASAPI buffer is 200 ms: with
 //! EcoQoS on that thread, WASAPI sometimes dropped samples (discontinuities).
 
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::ops::Range;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
@@ -79,9 +82,41 @@ impl Feeder {
     }
 }
 
+/// Blocks of audio that wait for the main thread: 5 s.
+const QUEUE: usize = 64;
+
+/// What comes out of the capture, in the main thread.
+pub struct Inbox {
+    rx: Receiver<Message>,
+    /// An error that found the channel full, and how many messages in it are still to be read before the error.
+    late: Arc<OnceLock<String>>,
+    before: Range<usize>,
+}
+
+impl Inbox {
+    pub fn next(&mut self, timeout: Duration) -> Result<Message, RecvTimeoutError> {
+        let Some(e) = self.late.get() else { return self.rx.recv_timeout(timeout) };
+        let left = self.before.next().and_then(|_| self.rx.try_recv().ok());
+        Ok(left.unwrap_or_else(|| Message::Error(e.clone())))
+    }
+}
+
+fn channel(size: usize) -> (SyncSender<Message>, Arc<OnceLock<String>>, Inbox) {
+    let (tx, rx) = sync_channel(size);
+    let late = Arc::new(OnceLock::new());
+    (tx, late.clone(), Inbox { rx, late, before: 0..size })
+}
+
+/// An error must get there even with the channel full: nothing else asks for the microphone to be reopened.
+fn report(tx: &SyncSender<Message>, late: &OnceLock<String>, error: String) {
+    if tx.try_send(Message::Error(error.clone())).is_err() {
+        let _ = late.set(error);
+    }
+}
+
 pub struct Capture {
     _stream: Stream,
-    pub rx: Receiver<Message>,
+    pub inbox: Inbox,
     pub rate: u32,
     pub channels: u16,
     pub name: String,
@@ -152,19 +187,24 @@ pub fn open(selector: &Selector) -> Result<Capture, String> {
     // 200 ms WASAPI buffer: the callback period does not change (~10 ms), but capture tolerates
     // the thread running up to 200 ms late without losing samples.
     cfg.buffer_size = BufferSize::Fixed(cfg.sample_rate / 5);
-    let (tx, rx) = sync_channel(64);
+    let (tx, late, inbox) = channel(QUEUE);
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(&device, &cfg, tx),
-        SampleFormat::I16 => build::<i16>(&device, &cfg, tx),
-        SampleFormat::I32 => build::<i32>(&device, &cfg, tx),
-        SampleFormat::U16 => build::<u16>(&device, &cfg, tx),
+        SampleFormat::F32 => build::<f32>(&device, &cfg, tx, late),
+        SampleFormat::I16 => build::<i16>(&device, &cfg, tx, late),
+        SampleFormat::I32 => build::<i32>(&device, &cfg, tx, late),
+        SampleFormat::U16 => build::<u16>(&device, &cfg, tx, late),
         other => return Err(format!("unsupported sample format: {other:?}")),
     }?;
     stream.play().map_err(|e| format!("start capture: {e}"))?;
-    Ok(Capture { _stream: stream, rx, rate: cfg.sample_rate, channels: cfg.channels, name, id })
+    Ok(Capture { _stream: stream, inbox, rate: cfg.sample_rate, channels: cfg.channels, name, id })
 }
 
-fn build<T>(device: &cpal::Device, cfg: &StreamConfig, tx: SyncSender<Message>) -> Result<Stream, String>
+fn build<T>(
+    device: &cpal::Device,
+    cfg: &StreamConfig,
+    tx: SyncSender<Message>,
+    late: Arc<OnceLock<String>>,
+) -> Result<Stream, String>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -183,8 +223,11 @@ where
                 feeder.feed(data, crate::process::uptime_ms());
             },
             move |e: cpal::Error| {
-                let m = if e.kind() == ErrorKind::Xrun { Message::Glitch } else { Message::Error(e.to_string()) };
-                let _ = tx_err.try_send(m);
+                if e.kind() == ErrorKind::Xrun {
+                    let _ = tx_err.try_send(Message::Glitch);
+                } else {
+                    report(&tx_err, &late, e.to_string());
+                }
             },
             None,
         )
@@ -228,6 +271,25 @@ mod tests {
         assert_eq!(received(&rx), [13.0, 14.0, -8.0]);
         say(17..18);
         assert_eq!(received(&rx), [-8.0, 17.0]);
+    }
+
+    #[test]
+    fn an_error_gets_there_even_with_the_channel_full() {
+        let (tx, late, mut inbox) = channel(3);
+        let mut next = || match inbox.next(Duration::ZERO) {
+            Ok(Message::Audio(x)) => x[0].to_string(),
+            Ok(Message::Error(e)) => e,
+            _ => "nothing".into(),
+        };
+        let say = |x: f32| tx.try_send(Message::Audio(vec![x])).is_ok();
+        assert!(say(1.0));
+        report(&tx, &late, "first".into());
+        assert_eq!([next(), next(), next()], ["1", "first", "nothing"]);
+        assert!(say(2.0) && say(3.0) && say(4.0));
+        report(&tx, &late, "second".into());
+        assert_eq!(next(), "2");
+        assert!(say(5.0)); // the audio may go on: it cannot put the error off forever
+        assert_eq!([next(), next(), next()], ["3", "4", "second"]);
     }
 
     #[test]

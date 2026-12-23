@@ -894,7 +894,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         None => None,
     };
     loop {
-        let cap = match capture::open(&selector) {
+        let mut cap = match capture::open(&selector) {
             Ok(c) => c,
             // an index that does not exist at startup: probably a typo
             Err(e) if matches!(selector, capture::Selector::Index(_)) => return Err(e),
@@ -926,7 +926,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                 );
                 (told, last_dropped) = (dropped, Some(Instant::now()));
             }
-            match cap.rx.recv_timeout(Duration::from_secs(5)) {
+            match cap.inbox.next(Duration::from_secs(5)) {
                 Ok(capture::Message::Audio(x)) => {
                     audio16.clear();
                     match res.as_mut() {
