@@ -315,16 +315,13 @@ fn repo_dir() -> Option<PathBuf> {
     exe_dir().and_then(|d| d.ancestors().nth(3).map(Path::to_path_buf))
 }
 
-/// A file next to the exe if it is there, otherwise in the repository.
+/// A file next to the exe or in the repository, if it exists.
+fn near(rel: &str) -> Option<PathBuf> {
+    [exe_dir(), repo_dir()].into_iter().flatten().map(|d| d.join(rel)).find(|p| p.exists())
+}
+
 fn default_file(rel: &str) -> PathBuf {
-    let candidates = [exe_dir(), repo_dir()];
-    for dir in candidates.iter().flatten() {
-        let p = dir.join(rel);
-        if p.exists() {
-            return p;
-        }
-    }
-    PathBuf::from(rel)
+    near(rel).unwrap_or(rel.into())
 }
 
 /// A model that comes with a part of this repository: next to the exe (the release package) or in the part's folder.
@@ -340,8 +337,7 @@ fn stt_folder(model: &Path) -> PathBuf {
 
 /// The list of names for --texto: --names, or a nomes.txt if there is one.
 fn read_names(o: &Options) -> Result<Vec<String>, String> {
-    let default = || Some(default_file("nomes.txt")).filter(|p| p.exists());
-    let Some(file) = o.names.clone().or_else(default) else { return Ok(Vec::new()) };
+    let Some(file) = o.names.clone().or_else(|| near("nomes.txt")) else { return Ok(Vec::new()) };
     luna_stt::names::read_file(&file)
 }
 
