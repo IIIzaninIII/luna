@@ -53,7 +53,7 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let a = arguments()?;
-    let dll = ort_path(a.ort);
+    let dll = ort_path(a.ort)?;
     let env = ort::init_from(&dll)
         .map_err(|e| format!("load {}: {e}", dll.display()))?
         .with_name("luna_stt")
@@ -130,11 +130,17 @@ fn model_folder(model: &Path) -> PathBuf {
     near(&format!("models/{name}")).unwrap_or(model.to_path_buf())
 }
 
-fn ort_path(given: Option<PathBuf>) -> PathBuf {
-    given
-        .or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from))
-        .or_else(|| near("onnxruntime.dll"))
-        .unwrap_or("onnxruntime.dll".into())
+/// A whole path to a file that exists: for a bare name Windows also looks in System32, where there may be another version.
+fn ort_path(given: Option<PathBuf>) -> Result<PathBuf, String> {
+    let dll = match given.or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from)) {
+        Some(dll) if dll.is_file() => dll,
+        // a relative path may also be from the exe folder
+        Some(dll) => near(&dll.to_string_lossy())
+            .ok_or_else(|| format!("{}: no such file (--ort or ORT_DYLIB_PATH)", dll.display()))?,
+        None => near("onnxruntime.dll")
+            .ok_or("onnxruntime.dll is not next to luna_stt.exe nor in the repository: run install.ps1, or use --ort DLL")?,
+    };
+    std::path::absolute(&dll).map_err(|e| format!("{}: {e}", dll.display()))
 }
 
 // ---------------------------------------------------------------- transcription
@@ -240,6 +246,13 @@ mod tests {
         };
         events(lines, listen, send).unwrap();
         out
+    }
+
+    #[test]
+    fn a_missing_dll_is_not_looked_for_in_system32() {
+        let gone = ort_path(Some("kernel32.dll".into())).unwrap_err(); // Windows would find this one
+        assert!(gone.contains("no such file"), "{gone}");
+        assert!(ort_path(Some("Cargo.toml".into())).unwrap().is_absolute());
     }
 
     #[test]
