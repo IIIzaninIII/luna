@@ -18,6 +18,7 @@ Writes models/<name>.onnx (default ei_luna_r1) and train/<name>/ (checkpoint, lo
 """
 from __future__ import annotations
 
+import argparse
 import logging
 import os
 import shutil
@@ -68,14 +69,23 @@ def add_tv_noise(share: float) -> None:
           f"= {len(tv) * reps / len(pool):.0%} TV", flush=True)
 
 
+def read_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="train_standard.py", allow_abbrev=False)
+    parser.add_argument("name", nargs="?", default="ei_luna_r1")
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--export-only", action="store_true")
+    parser.add_argument("--tv-noise", type=float, metavar="SHARE")
+    return parser.parse_args(argv)
+
+
 def main() -> None:
+    args = read_args(sys.argv[1:])
+    name = args.name
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
-    args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith("--") and not sys.argv[i - 1].startswith("--")]
-    name = args[0] if args else "ei_luna_r1"
     base = load_config(V2)
-    steps = int(sys.argv[sys.argv.index("--steps") + 1]) if "--steps" in sys.argv else base.steps
-    if "--tv-noise" in sys.argv:
-        add_tv_noise(float(sys.argv[sys.argv.index("--tv-noise") + 1]))
+    steps = base.steps if args.steps is None else args.steps
+    if args.tv_noise is not None:
+        add_tv_noise(args.tv_noise)
 
     v2 = base.dataset_dir / "natural"
     assert all((v2 / c / "ends.npy").exists() for c in ("positive", "adversarial", "speech")), v2
@@ -104,7 +114,7 @@ def main() -> None:
             last[0] = time.perf_counter()
             print(f"  step {i}/{n} ({time.perf_counter() - t0:.0f} s)", flush=True)
 
-    if "--export-only" in sys.argv:
+    if args.export_only:
         det = start
         det.load_state_dict(torch.load(cfg.runs_dir / "standard.pt", map_location="cpu"))
         det = det.to("cuda" if torch.cuda.is_available() else "cpu")

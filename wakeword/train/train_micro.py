@@ -11,6 +11,7 @@ metadata) and the checkpoint in runs/<teacher>/micro.pt.
 """
 from __future__ import annotations
 
+import argparse
 import logging
 import os
 import shutil
@@ -30,12 +31,20 @@ from livekit.wakeword_train.pipeline import MICRO_P_PARTY
 from train_standard import BASE, EXTRAS, HERE, REPO, V2
 
 
+def read_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="train_micro.py", allow_abbrev=False)
+    parser.add_argument("teacher", nargs="?", default="ei_luna_r2")
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--export-only", action="store_true")
+    return parser.parse_args(argv)
+
+
 def main() -> None:
+    args = read_args(sys.argv[1:])
+    teacher_name = args.teacher
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    teacher_name = args[0] if args else "ei_luna_r2"
     base = load_config(V2)
-    steps = int(sys.argv[sys.argv.index("--steps") + 1]) if "--steps" in sys.argv else base.micro_steps
+    steps = base.micro_steps if args.steps is None else args.steps
 
     v2 = base.dataset_dir / "natural"
     os.chdir(BASE)
@@ -61,7 +70,7 @@ def main() -> None:
             last[0] = time.perf_counter()
             print(f"  step {i}/{n} ({time.perf_counter() - t0:.0f} s)", flush=True)
 
-    if "--export-only" in sys.argv:
+    if args.export_only:
         mdet = start
         mdet.load_state_dict(torch.load(cfg.runs_dir / "micro_raw.pt", map_location="cpu"))
         mdet = mdet.to("cuda" if torch.cuda.is_available() else "cpu")
