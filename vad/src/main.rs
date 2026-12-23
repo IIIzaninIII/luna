@@ -224,14 +224,14 @@ fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
 }
 
-/// The vad/ folder when running from target/<profile>/luna_vad.exe.
+/// Repository root when running from target/<profile>/luna_vad.exe.
 fn repo_dir() -> Option<PathBuf> {
     exe_dir().and_then(|d| d.ancestors().nth(2).map(Path::to_path_buf))
 }
 
-/// A file next to the exe if it is there, otherwise in vad/.
+/// A file next to the exe if it is there, otherwise in the repository.
 fn default_file(rel: &str) -> PathBuf {
-    for dir in [exe_dir(), repo_dir()].iter().flatten() {
+    for dir in [exe_dir(), repo_dir(), repo_dir().map(|r| r.join("vad"))].iter().flatten() {
         let p = dir.join(rel);
         if p.exists() {
             return p;
@@ -249,7 +249,7 @@ fn ort_path(given: Option<(&str, PathBuf)>) -> Result<PathBuf, String> {
         return found.ok_or_else(|| format!("onnxruntime.dll not found: {option} says {}", p.display()));
     }
     let name = Path::new("onnxruntime.dll");
-    let in_repo = || repo_dir().and_then(|r| r.parent().map(|b| b.join(name))).filter(|p| p.is_file());
+    let in_repo = || repo_dir().map(|r| r.join(name)).filter(|p| p.is_file());
     beside(name).or_else(in_repo).ok_or_else(|| {
         let dir = exe_dir().unwrap_or_default();
         format!("onnxruntime.dll not found in {}: run install.ps1, or say where it is with --ort", dir.display())

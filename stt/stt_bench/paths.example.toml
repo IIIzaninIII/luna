@@ -12,7 +12,7 @@ voices = ["C:/path/to/wham"]
 
 # vad/ release build: its cut of the clean recording is what the STT receives
 [tools]
-luna_vad = "../../vad/target/release/luna_vad.exe"
+luna_vad = "../../target/release/luna_vad.exe"
 
 # Optional public sets (parquet). Several candidates were trained on both: a sanity check, not the exam.
 [public]

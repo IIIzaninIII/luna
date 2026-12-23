@@ -119,9 +119,9 @@ fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
 }
 
-/// Repository root when running from stt/target/<profile>/luna_stt.exe.
+/// Repository root when running from target/<profile>/luna_stt.exe.
 fn repo_dir() -> Option<PathBuf> {
-    exe_dir().and_then(|d| d.ancestors().nth(3).map(Path::to_path_buf))
+    exe_dir().and_then(|d| d.ancestors().nth(2).map(Path::to_path_buf))
 }
 
 /// A file next to the exe or in the repository, if it exists.

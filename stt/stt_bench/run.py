@@ -28,7 +28,7 @@ DATA, OUT, MODELS = ROOT / "data", ROOT / "out", ROOT.parents[1] / "models"
 RUNNER = ROOT / "runner/target/release/stt_runner.exe"
 ORT = ROOT / ".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"
 GPU_SITE = ROOT / "gpu_ort/.venv/Lib/site-packages"
-LUNA = [str(ROOT.parent / "target/release/luna_stt.exe")]
+LUNA = [str(ROOT.parent.parent / "target/release/luna_stt.exe")]
 WHISPER = [str(ROOT / "gpu_whisper/.venv/Scripts/python.exe"), str(ROOT / "gpu_whisper/whisper_runner.py")]
 
 CANDIDATES = {  # name -> (weights, runner options)

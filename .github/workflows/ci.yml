@@ -29,14 +29,13 @@ jobs:
           if (-not (Select-String -Quiet "^Ready" install.log)) { throw "install.ps1 did not get to the end" }
 
       - name: Unit tests
-        working-directory: engine
-        run: cargo test --release --locked
+        run: cargo test --release --locked --workspace
 
       - name: Smoke run on 10 s of silence
         shell: pwsh
         run: |
           python -c "import wave; w = wave.open('silence.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(320000)); w.close()"
-          $exe = ".\engine\target\release\luna_engine.exe"
+          $exe = ".\target\release\luna_engine.exe"
           & $exe --wav silence.wav --json out.json
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
           $r = (Get-Content out.json -Raw | ConvertFrom-Json).results[0]
@@ -51,7 +50,7 @@ jobs:
       - name: Smoke run on 11 s of speech
         shell: pwsh
         run: |
-          $exe = ".\engine\target\release\luna_engine.exe"
+          $exe = ".\target\release\luna_engine.exe"
           & $exe --wav .github\speech.wav --json speech.json
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
           $silence, $speech = "out.json", "speech.json" |
@@ -71,14 +70,6 @@ jobs:
           foreach ($word in "procura", "alegria", "gente", "amigo", "ficando", "jantar") {
             if ($text -notmatch "\b$word\b") { throw "the text should have '$word'" }
           }
-
-      - name: The speech library and its program
-        working-directory: stt
-        run: cargo test --release --locked
-
-      - name: The command cutter
-        working-directory: vad
-        run: cargo test --release --locked
 
       # as release.yml does: a new crate with no license text shows up here, and not on the day of a release
       - name: The licenses of the crates

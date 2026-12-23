@@ -36,9 +36,9 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 ## Use
 
 ```powershell
-.\engine\target\release\luna_engine.exe --list              # the microphones
-.\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic "A50 Mic" picks by name
-.\engine\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
+.\target\release\luna_engine.exe --list              # the microphones
+.\target\release\luna_engine.exe --mic --texto       # the default one; --mic "A50 Mic" picks by name
+.\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
 ```
 
 Say "ei luna" and a command. The text is in the `transcricao` line:
@@ -66,7 +66,7 @@ Task Scheduler, without the defaults that do not suit a program for 24 hours a d
 off on battery):
 
 ```powershell
-$exe = ".\engine\target\release\luna_engine.exe"     # in the release package: .\luna_engine.exe
+$exe = ".\target\release\luna_engine.exe"     # in the release package: .\luna_engine.exe
 New-Item -ItemType Directory -Force comandos | Out-Null
 $task = @{
     TaskName  = "Luna"

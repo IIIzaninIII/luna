@@ -31,8 +31,8 @@ Nearly every value is an option (`luna_vad --help`).
 
 ```
 cargo build --release
-target\release\luna_vad.exe --wav command.wav
-target\release\luna_vad.exe --stdin --continuo     (raw 16 kHz mono int16 on stdin)
+..\target\release\luna_vad.exe --wav command.wav
+..\target\release\luna_vad.exe --stdin --continuo     (raw 16 kHz mono int16 on stdin)
 ```
 
 Output, one JSON line per event:

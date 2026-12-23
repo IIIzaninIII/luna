@@ -65,7 +65,7 @@ The `--help` has all the options, with the defaults. `--texto` needs a speech mo
   `train\ei_luna_v2_tts\RESULTS.md`. The parity, protocol and live tests below were done with v1; RAM and CPU
   were measured with both.
 - The default model is looked up next to the exe, then in `wakeword\` in the repository
-  (`engine\target\release\..\..\..`).
+  (`target\release\..\..`).
 - ONNX Runtime is loaded dynamically (crate `ort` 2.0.0-rc.15 with `load-dynamic`, no
   `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it);
   never the older one that Windows has in System32 (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
@@ -139,7 +139,7 @@ Detections in `perto.wav` @0.5 (s): 6.56 11.36 16.16 21.2 26.56 36.16 41.28 46.1
 Reproduce (in the `engine` folder):
 
 ```
-target\release\luna_engine.exe --wav ..\..\fontes\testes\dados\t4_ei_luna\perto.wav --json rs.json --model ..\..\treino\ei_luna\ei_luna.onnx --threshold 0.5
+..\target\release\luna_engine.exe --wav ..\..\fontes\testes\dados\t4_ei_luna\perto.wav --json rs.json --model ..\..\treino\ei_luna\ei_luna.onnx --threshold 0.5
 ..\..\livekit-wakeword\.venv\Scripts\python.exe -W ignore -I parity.py ..\..\treino\ei_luna\ei_luna.onnx ..\..\fontes\testes\dados\t4_ei_luna\perto.wav rs.json results\score_perto.json
 ```
 

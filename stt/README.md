@@ -17,8 +17,8 @@ with hesitations and household noise. On top of the model it adds:
 ```
 cargo build --release
 powershell -ExecutionPolicy Bypass -File ..\install.ps1      (the model, 3.1 GB, and onnxruntime.dll)
-target\release\luna_stt.exe --wav command.wav
-luna_vad --stdin --continuo | target\release\luna_stt.exe --events
+..\target\release\luna_stt.exe --wav command.wav
+..\target\release\luna_vad.exe --stdin --continuo | ..\target\release\luna_stt.exe --events
 ```
 
 A file that fails gets a line with `erro`; the others go on, and the exit code is 1.
