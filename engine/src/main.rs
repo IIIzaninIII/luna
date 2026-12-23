@@ -905,6 +905,9 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
             }
         };
         note!("{} listening: {} ({} Hz, {} channel(s))", process::now(), cap.name, cap.rate, cap.channels);
+        if let Some(doubt) = &cap.doubt {
+            note!("{} warning: {doubt}", process::now());
+        }
         if let (capture::Selector::Index(_) | capture::Selector::Name(_), Some(id)) = (&selector, &cap.id) {
             selector = capture::Selector::Id(id.clone(), cap.name.clone());
         }

@@ -59,8 +59,10 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 - ONNX Runtime is loaded dynamically (crate `ort` 2.0.0-rc.15 with `load-dynamic`, no
   `download-binaries`). DLL search order: `--ort`, `ORT_DYLIB_PATH`, the exe folder, and this repository (where `install.ps1` puts it)
   (ORT 1.31.1, the version `ort` rc.15 was built for). Nothing was downloaded besides the crates.
-- `--mic A50` is more robust than `--mic 0`: the A50 is wireless and, if it turns off, the
-  indices change. Either way, after the first opening the engine reopens by device **ID** (not by
+- A name is more robust than a number in `--mic`: the A50 is wireless and, if it turns off, the
+  indices change. Prefer `--mic "A50 Mic"` to `--mic A50`, which is also in the name of its other input, "A50 Stream
+  Out". With several, the engine takes the only one that does not look like an output, or else the first, and
+  lists them on stderr. Either way, after the first opening the engine reopens by device **ID** (not by
   index). A non-existent index at startup is an error; a missing microphone later (headset off) is
   waited for in a loop, every 5 s.
 - `--protocol` accepts `--model` and `--threshold`; it does not take positional `ENGINE THRESHOLD`

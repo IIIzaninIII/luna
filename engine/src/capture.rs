@@ -120,6 +120,8 @@ pub struct Capture {
     pub rate: u32,
     pub channels: u16,
     pub name: String,
+    /// The name asked for is the name of other microphones too.
+    pub doubt: Option<String>,
     pub id: Option<cpal::DeviceId>,
 }
 
@@ -128,7 +130,7 @@ pub struct Capture {
 pub enum Selector {
     Default,
     Index(usize),
-    /// First microphone whose name contains the text (case-insensitive).
+    /// The microphone whose name contains the text (case-insensitive); see `by_name`.
     Name(String),
     Id(cpal::DeviceId, String),
 }
@@ -144,6 +146,28 @@ fn devices() -> Result<Vec<cpal::Device>, String> {
 /// None if it cannot be read, as when the device has just gone away. `Device::to_string` would panic then.
 fn name_of(d: &cpal::Device) -> Option<String> {
     d.description().ok().map(|x| x.name().to_string())
+}
+
+/// What a headset or a sound card offers for recording what is being played.
+const OUTPUTS: [&str; 6] = ["stream out", "output", "saída", "stereo mix", "mixagem estéreo", "loopback"];
+
+/// The position of the microphone with `part` in its name, and a warning if there are others. Between several, the
+/// one with exactly that name, or the only one that does not look like an output, or the first.
+fn by_name(names: &[String], part: &str) -> Option<(usize, Option<String>)> {
+    let low: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let part_low = part.to_lowercase();
+    if let Some(i) = low.iter().position(|n| *n == part_low) {
+        return Some((i, None));
+    }
+    let found: Vec<usize> = (0..low.len()).filter(|&i| low[i].contains(&part_low)).collect();
+    let mut inputs = found.iter().filter(|&&i| !OUTPUTS.iter().any(|o| low[i].contains(o)));
+    let i = match (inputs.next(), inputs.next()) {
+        (Some(&only), None) => only,
+        _ => *found.first()?,
+    };
+    let all: Vec<&str> = found.iter().map(|&i| names[i].as_str()).collect();
+    let doubt = || format!("--mic \"{part}\" is in {} names: {}; using {}", all.len(), all.join(", "), names[i]);
+    Some((i, (all.len() > 1).then(doubt)))
 }
 
 pub fn list() -> Result<(), String> {
@@ -164,6 +188,7 @@ pub fn list() -> Result<(), String> {
 
 /// Opens the chosen microphone and starts capturing.
 pub fn open(selector: &Selector) -> Result<Capture, String> {
+    let mut doubt = None;
     let device = match selector {
         Selector::Index(i) => devices()?
             .into_iter()
@@ -173,11 +198,12 @@ pub fn open(selector: &Selector) -> Result<Capture, String> {
             .default_input_device()
             .ok_or("no default microphone")?,
         Selector::Name(part) => {
-            let p = part.to_lowercase();
-            devices()?
-                .into_iter()
-                .find(|d| name_of(d).is_some_and(|n| n.to_lowercase().contains(&p)))
-                .ok_or_else(|| format!("no microphone with \"{part}\" in its name"))?
+            let mut all = devices()?;
+            let names: Vec<String> = all.iter().map(|d| name_of(d).unwrap_or_default()).collect();
+            let (i, warning) =
+                by_name(&names, part).ok_or_else(|| format!("no microphone with \"{part}\" in its name"))?;
+            doubt = warning;
+            all.swap_remove(i)
         }
         Selector::Id(id, name) => cpal::default_host()
             .device_by_id(id)
@@ -205,7 +231,7 @@ pub fn open(selector: &Selector) -> Result<Capture, String> {
         other => return Err(format!("unsupported sample format: {other:?}")),
     }?;
     stream.play().map_err(|e| format!("start capture: {e}"))?;
-    Ok(Capture { _stream: stream, inbox, rate: cfg.sample_rate, channels: cfg.channels, name, id })
+    Ok(Capture { _stream: stream, inbox, rate: cfg.sample_rate, channels: cfg.channels, name, doubt, id })
 }
 
 fn build<T>(
@@ -280,6 +306,20 @@ mod tests {
         assert_eq!(received(&rx), [13.0, 14.0, -8.0]);
         say(17..18);
         assert_eq!(received(&rx), [-8.0, 17.0]);
+    }
+
+    #[test]
+    fn a_name_that_fits_several_microphones_is_told() {
+        let names = ["Headset (A50 Stream Out)", "Headset (A50 Mic)", "Mic 2", "Mic 21"].map(String::from);
+        let (i, doubt) = by_name(&names, "a50").unwrap();
+        assert_eq!(i, 1);
+        let doubt = doubt.unwrap();
+        assert!(doubt.contains(&names[0]) && doubt.ends_with("using Headset (A50 Mic)"), "{doubt}");
+        assert_eq!(by_name(&names, "A50 Stream"), Some((0, None))); // only one: as asked
+        assert_eq!(by_name(&names, "mic 2"), Some((2, None))); // the whole name
+        let (i, doubt) = by_name(&names, "mic").unwrap(); // several inputs: the first of all, as before
+        assert!(i == 1 && doubt.is_some());
+        assert_eq!(by_name(&names, "usb"), None);
     }
 
     #[test]
