@@ -293,6 +293,14 @@ impl Gate {
         free
     }
 
+    /// Whether the high score at `pos` is a wake word that starts too soon after the last trigger to be one: the score
+    /// had dropped since, for longer than between two frames.
+    fn too_soon(&self, pos: u64) -> bool {
+        const MS: u64 = RATE as u64 / 1000;
+        let (Some(last), Some((&now, before))) = (self.last, self.muted.split_last()) else { return false };
+        now == pos && pos > last + 600 * MS && pos > before.last().map_or(last, |&b| b) + 240 * MS
+    }
+
     /// Whether the wake word had just been said before the one that triggers at `pos`, too soon after the trigger at
     /// `last` for one of its own. The score stays high for up to 0.6 s after a wake word, and this one can start 0.5 s
     /// before `pos`. Call it once per trigger: it forgets what came before.
@@ -307,7 +315,7 @@ pub struct Detection {
     /// Position (samples at 16 kHz since the start) of the end of the block that triggered.
     pub pos: u64,
     pub score: f32,
-    /// "ei luna" said again and again: this one is not a part of a sentence.
+    /// "ei luna" said again and again: the command is still to come.
     pub repeated: bool,
 }
 
@@ -317,11 +325,13 @@ pub struct Trigger {
     gate: Gate,
     float: Vec<f32>,
     pos: u64,
+    /// Where the last block brought "ei luna", when it was too soon for a detection.
+    pub too_soon: Option<u64>,
 }
 
 impl Trigger {
     pub fn new(detector: Box<dyn Detector>, gate: Gate) -> Self {
-        Trigger { detector, gate, float: Vec::with_capacity(FRAME), pos: 0 }
+        Trigger { detector, gate, float: Vec::with_capacity(FRAME), pos: 0, too_soon: None }
     }
 
     /// Processes one block; returns the score (highest among the completed frames) and the
@@ -332,7 +342,9 @@ impl Trigger {
         self.float.extend(block.iter().map(|&s| s as f32 / 32768.0));
         let score = self.detector.feed(&self.float)?;
         let last = self.gate.last;
-        if !self.gate.check(score, self.pos) {
+        let fired = self.gate.check(score, self.pos);
+        self.too_soon = (!fired && self.gate.too_soon(self.pos)).then_some(self.pos);
+        if !fired {
             return Ok((score, None));
         }
         Ok((score, Some(Detection { pos: self.pos, score, repeated: self.gate.repeated(last, self.pos) })))
@@ -384,5 +396,13 @@ mod tests {
         assert_eq!(last(&[10..15, 30..35]), (2, false)); // only the end of the first one before it
         assert_eq!(last(&[10..15, 26..32]), (2, false)); // the start of this one was too soon
         assert_eq!(last(&[10..15, 20..25, 50..55]), (2, false)); // long before it
+        // each one that comes too soon is told once, and the end of the first one is not another
+        let mut t = Trigger::new(Box::new(Last), Gate::new(0.45, 2 * RATE as u64, false));
+        let high = |i| [10..15, 20..24, 27..29].iter().any(|r: &std::ops::Range<u64>| r.contains(&i));
+        let soon: Vec<_> = (0..40).filter_map(|i| {
+            t.process(&[if high(i) { i16::MAX } else { 0 }; RATE / 10]).unwrap();
+            t.too_soon.map(|p| p / (RATE as u64 / 10) - 1)
+        }).collect();
+        assert_eq!(soon, [20, 27]);
     }
 }

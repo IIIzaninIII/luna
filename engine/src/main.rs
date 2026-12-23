@@ -516,11 +516,6 @@ fn detection(d: &detector::Detection) -> String {
     format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2))
 }
 
-/// What a detection does to the command in progress, if there is one.
-fn detected(cmd: &mut turno::Comando, d: &detector::Detection) -> Result<Vec<turno::Event>, String> {
-    if d.repeated { cmd.trigger(d.pos) } else { cmd.trigger_or_join(d.pos) }
-}
-
 /// Turns --comando events into JSON lines and writes the command WAVs.
 struct CommandOut {
     folder: Option<wav::Folder>,
@@ -768,7 +763,7 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
     let mut out = CommandOut::new(o, env, Some(stem))?;
     let (mut spent_wake, mut spent_cmd) = (Duration::ZERO, Duration::ZERO);
     if o.no_trigger {
-        for ev in cmd.trigger(0)? {
+        for ev in cmd.trigger(0, false)? {
             out.emit(ev)?;
         }
     }
@@ -783,8 +778,11 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         // the protocol's order: the events of this block, the detection, then what it started
         let evs = cmd.feed(block)?;
         let started = match &det {
-            Some(d) => detected(&mut cmd, d)?,
-            None => Vec::new(),
+            Some(d) => cmd.trigger(d.pos, d.repeated)?,
+            None => match trigger.as_ref().and_then(|t| t.too_soon) {
+                Some(pos) => cmd.trigger_too_soon(pos)?,
+                None => Vec::new(),
+            },
         };
         spent_cmd += t1.elapsed();
         for ev in evs {
@@ -871,11 +869,15 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
             send(&detection(&d))?;
             if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                 let t1 = Instant::now();
-                let evs = detected(c, &d)?;
+                let evs = c.trigger(d.pos, d.repeated)?;
                 spent_cmd += t1.elapsed();
                 for ev in evs {
                     w.emit(ev)?;
                 }
+            }
+        } else if let (Some(at), Some(c), Some(w)) = (trigger.too_soon, cmd.as_mut(), cmd_out.as_mut()) {
+            for ev in c.trigger_too_soon(at)? {
+                w.emit(ev)?;
             }
         }
         if pos >= next_status {
@@ -1049,12 +1051,16 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                     if let Some(d) = det {
                         if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                             send(&detection(&d))?; // here stdout is for JSON lines
-                            for ev in detected(c, &d)? {
+                            for ev in c.trigger(d.pos, d.repeated)? {
                                 w.emit(ev)?;
                             }
                         } else {
                             let t = d.pos as f64 / RATE as f64;
                             send(&format!("{} detection score={:.2} (t={t:.2} s)", process::now(), d.score))?;
+                        }
+                    } else if let (Some(at), Some(c), Some(w)) = (trigger.too_soon, cmd.as_mut(), cmd_out.as_mut()) {
+                        for ev in c.trigger_too_soon(at)? {
+                            w.emit(ev)?;
                         }
                     }
                     if o.verbose {
