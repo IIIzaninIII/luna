@@ -15,6 +15,13 @@
 //!          --texto  (--comando, and what was said in each command: ../stt)
 //!          --cascata  (Silero always on; the wake-word model only runs while there is speech)
 
+/// `eprintln!`, except that it does not end the program if nobody reads stderr anymore.
+macro_rules! note {
+    ($($text:tt)*) => {{
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{}\n", format_args!($($text)*)).as_bytes());
+    }};
+}
+
 mod capture;
 mod detector;
 mod mining;
@@ -282,7 +289,7 @@ fn read_options() -> Result<Options, String> {
             "--trim-end-ms" => o.trim_end_ms = number(value(&mut a, "--trim-end-ms")?, "--trim-end-ms")? as u32,
             "--verbose" => o.verbose = true,
             "-h" | "--help" => {
-                println!("{HELP}");
+                send(HELP)?;
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
@@ -443,6 +450,11 @@ fn send(line: &str) -> Result<(), String> {
     writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
 }
 
+/// The JSON line of a detection.
+fn detection(d: &detector::Detection) -> String {
+    format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2))
+}
+
 /// Turns --comando events into JSON lines and writes the command WAVs.
 struct CommandOut {
     folder: Option<wav::Folder>,
@@ -541,7 +553,7 @@ impl CommandOut {
             }
             Err(e) => {
                 if !self.failing {
-                    eprintln!("{} the command WAVs cannot be written: {e}", process::now());
+                    note!("{} the command WAVs cannot be written: {e}", process::now());
                     self.failing = true;
                 }
                 format!("\"wav\": null, \"erro\": {}", json_text(&e))
@@ -604,7 +616,7 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
             r.process(block, &mut y);
         }
         audio = y.into_iter().map(resample::to_i16).collect();
-        eprintln!("(resampled from {rate} Hz to 16 kHz)");
+        note!("(resampled from {rate} Hz to 16 kHz)");
     }
     let env = ort_environment(o)?;
     if o.comando {
@@ -652,12 +664,12 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
     let p99 = percentile(&v, 99.0);
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let dets = detections(&times, &scores, o.threshold as f64);
-    println!(
+    send(&format!(
         "luna_engine {name}: max={:.4} at {:.2} s; {} detection(s) @{}: {:?} ({ms_per_s} ms/s)",
         max, times[imax], dets.len(), o.threshold, dets
-    );
+    ))?;
     if let Some((f, n)) = det.standard_usage() {
-        println!("  cascade: standard awake {:.1}% of the time, {n} wake(s)", 100.0 * f);
+        send(&format!("  cascade: standard awake {:.1}% of the time, {n} wake(s)", 100.0 * f))?;
     }
 
     if let Some(out) = &o.json {
@@ -727,7 +739,7 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
             out.emit(ev)?;
         }
         if let Some(d) = det {
-            println!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2));
+            send(&detection(&d))?;
         }
         for ev in started {
             out.emit(ev)?;
@@ -741,14 +753,14 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
     let dur = audio.len() as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
     let asks = cmd.turn_asks.max(1);
-    println!(
+    send(&format!(
         "{{\"resumo\": true, \"dur_s\": {:?}, \"ms_por_s_gatilho\": {:?}, \"ms_por_s_comando\": {:?}, \"vad_chamadas\": {calls}, \"vad_puladas\": {skipped}, \"consultas_turno\": {}, \"ms_por_consulta\": {:?}}}",
         round_to(dur, 2),
         round_to(1000.0 * spent_wake.as_secs_f64() / dur, 2),
         round_to(1000.0 * spent_cmd.as_secs_f64() / dur, 2),
         cmd.turn_asks,
         round_to(1000.0 * cmd.turn_spent.as_secs_f64() / asks as f64, 1)
-    );
+    ))?;
     if let (Some(path), Some(trace)) = (dump, cmd.take_vad_trace()) {
         let bytes: Vec<u8> = trace.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(&path, bytes).map_err(|e| format!("LUNA_DUMP_VAD: {e}"))?;
@@ -766,7 +778,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
     const BLOCK: usize = 320; // 20 ms, like the harness's workers
     if o.eco {
         if let Err(e) = process::economize() {
-            eprintln!("warning: {e}");
+            note!("warning: {e}");
         }
     }
     let env = ort_environment(o)?;
@@ -804,7 +816,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
             }
         }
         if let Some(d) = det {
-            send(&format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2)))?;
+            send(&detection(&d))?;
             if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                 let t1 = Instant::now();
                 let evs = c.trigger(d.pos)?;
@@ -840,7 +852,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
 /// --record: an error ends the recording, not the listening.
 fn record(recorder: &mut Option<wav::Recorder>, block: &[i16]) {
     if let Some(Err(e)) = recorder.as_mut().map(|g| g.write(block)) {
-        eprintln!("{} --record stopped: {e}", process::now());
+        note!("{} --record stopped: {e}", process::now());
         *recorder = None;
     }
 }
@@ -862,14 +874,14 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     }
     if o.eco {
         if let Err(e) = process::economize() {
-            eprintln!("warning: {e}");
+            note!("warning: {e}");
         }
     }
     let env = ort_environment(o)?;
     let mut trigger = new_trigger(o, &env, false)?;
     let mut cmd = new_comando(o, &env)?;
     let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
-    eprintln!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
+    note!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
     let (mut glitches, mut last_warning) = (0u64, None);
@@ -878,7 +890,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let (mut to_record, mut recorder) = (o.record.as_ref(), None);
     let mut miner = match &o.mine {
         Some(p) => {
-            eprintln!("{} mining into {} (saves scores >= {})", process::now(), p.display(), o.collect);
+            note!("{} mining into {} (saves scores >= {})", process::now(), p.display(), o.collect);
             Some(mining::Miner::new(p, o.collect, o.threshold, &o.model)?)
         }
         None => None,
@@ -889,12 +901,12 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
             // an index that does not exist at startup: probably a typo
             Err(e) if matches!(selector, capture::Selector::Index(_)) => return Err(e),
             Err(e) => {
-                eprintln!("{} microphone unavailable: {e}; retrying in 5 s", process::now());
+                note!("{} microphone unavailable: {e}; retrying in 5 s", process::now());
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
         };
-        eprintln!("{} listening: {} ({} Hz, {} channel(s))", process::now(), cap.name, cap.rate, cap.channels);
+        note!("{} listening: {} ({} Hz, {} channel(s))", process::now(), cap.name, cap.rate, cap.channels);
         if let (capture::Selector::Index(_) | capture::Selector::Name(_), Some(id)) = (&selector, &cap.id) {
             selector = capture::Selector::Id(id.clone(), cap.name.clone());
         }
@@ -919,7 +931,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                     let (score, det) = trigger.process(&block)?;
                     record(&mut recorder, &block);
                     if let Some(Err(e)) = miner.as_mut().map(|m| m.feed(&block, score)) {
-                        eprintln!("{} --mine could not write: {e}", process::now());
+                        note!("{} --mine could not write: {e}", process::now());
                     }
                     // 2 s after opening the microphone, give back the pages used only while loading
                     // (model, ORT, WASAPI): the working set drops from ~46 to ~19 MB and stays there.
@@ -936,18 +948,21 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                         }
                     }
                     if let Some(d) = det {
-                        println!("{} detection score={:.2} (t={:.2} s)", process::now(), d.score, d.pos as f64 / RATE as f64);
                         if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
+                            send(&detection(&d))?; // here stdout is for JSON lines
                             for ev in c.trigger(d.pos)? {
                                 w.emit(ev)?;
                             }
+                        } else {
+                            let t = d.pos as f64 / RATE as f64;
+                            send(&format!("{} detection score={:.2} (t={t:.2} s)", process::now(), d.score))?;
                         }
                     }
                     if o.verbose {
                         window_max = window_max.max(score);
                         window_samples += block.len();
                         if window_samples >= 10 * RATE {
-                            eprintln!("{} max score 10 s: {:.3} (glitches: {glitches})", process::now(), window_max);
+                            note!("{} max score 10 s: {:.3} (glitches: {glitches})", process::now(), window_max);
                             (window_max, window_samples) = (0.0, 0);
                         }
                     }
@@ -955,7 +970,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                 Ok(capture::Message::Dropped(n)) => {
                     dropped += n as f64 / cap.rate as f64;
                     if last_dropped.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(10)) {
-                        eprintln!(
+                        note!(
                             "{} audio lost: the engine was held up for more than 5 s, by other programs or by text \
                              selected in its window; total: {dropped:.1} s",
                             process::now()
@@ -965,7 +980,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                 }
                 Ok(capture::Message::Stopped(ms)) => {
                     let s = ms as f64 / 1000.0;
-                    eprintln!("{} no audio for {s:.0} s (the computer was asleep?); listening again", process::now());
+                    note!("{} no audio for {s:.0} s (the computer was asleep?); listening again", process::now());
                     lose(&mut cmd, &mut cmd_out)?;
                     res = (cap.rate as usize != RATE).then(|| resample::Resampler::new(cap.rate));
                     trigger.reset();
@@ -973,16 +988,16 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                 Ok(capture::Message::Glitch) => {
                     glitches += 1;
                     if last_warning.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(60)) {
-                        eprintln!("{} audio glitch (WASAPI discontinuity); total: {glitches}", process::now());
+                        note!("{} audio glitch (WASAPI discontinuity); total: {glitches}", process::now());
                         last_warning = Some(Instant::now());
                     }
                 }
                 Ok(capture::Message::Error(e)) => {
-                    eprintln!("{} capture error: {e}; reopening", process::now());
+                    note!("{} capture error: {e}; reopening", process::now());
                     break;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    eprintln!("{} no audio for 5 s; reopening", process::now());
+                    note!("{} no audio for 5 s; reopening", process::now());
                     break;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -1002,7 +1017,7 @@ fn main() {
         Mode::Protocol => protocol_mode(&o),
     });
     if let Err(e) = r {
-        eprintln!("error: {e}");
+        note!("error: {e}");
         std::process::exit(1);
     }
 }

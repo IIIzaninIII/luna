@@ -109,17 +109,16 @@ fn devices() -> Result<Vec<cpal::Device>, String> {
 pub fn list() -> Result<(), String> {
     let host = cpal::default_host();
     let default = host.default_input_device().and_then(|d| d.id().ok());
-    println!("Microphones (host {:?}):", host.id());
+    crate::send(&format!("Microphones (host {:?}):", host.id()))?;
     for (i, d) in devices()?.iter().enumerate() {
         let mark = if d.id().ok().is_some() && d.id().ok() == default { "*" } else { " " };
         let cfg = match d.default_input_config() {
             Ok(c) => format!("{} Hz, {} channel(s), {:?}", c.sample_rate(), c.channels(), c.sample_format()),
             Err(e) => format!("(no configuration: {e})"),
         };
-        println!("{mark}[{i}] {d}  — {cfg}");
+        crate::send(&format!("{mark}[{i}] {d}  — {cfg}"))?;
     }
-    println!("(* = Windows default; use --mic N or --mic \"part of the name\")");
-    Ok(())
+    crate::send("(* = Windows default; use --mic N or --mic \"part of the name\")")
 }
 
 /// Opens the chosen microphone and starts capturing.

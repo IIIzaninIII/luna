@@ -174,7 +174,7 @@ impl Miner {
                 ev.max_score
             ),
         )?;
-        eprintln!(
+        note!(
             "{} mining: {name} score {:.2}{}",
             process::now(),
             ev.max_score,

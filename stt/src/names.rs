@@ -1,6 +1,7 @@
 //! Names the model does not know how to spell ("Javan" for "Djavan"). This module only finds where a word of the
 //! list could be; whether the audio supports it is for the model to say (see `Stt::transcribe`).
 
+use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
 
@@ -93,7 +94,7 @@ pub fn read_file(file: &Path) -> Result<Vec<String>, String> {
     let (names, unreadable): (Vec<_>, Vec<_>) = read_list(&decode(&bytes)).into_iter().partition(|n| !n.contains('\u{fffd}'));
     if !unreadable.is_empty() {
         let n = unreadable.len();
-        eprintln!("warning: {}: {n} name(s) not in UTF-8 left out; save the file as UTF-8", file.display());
+        let _ = writeln!(std::io::stderr(), "warning: {}: {n} name(s) not in UTF-8 left out; save the file as UTF-8", file.display());
     }
     Ok(names)
 }

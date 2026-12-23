@@ -29,6 +29,13 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
   --threads N       default 4
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)";
 
+/// `eprintln!`, except that it does not end the program if nobody reads stderr anymore.
+macro_rules! note {
+    ($($text:tt)*) => {{
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{}\n", format_args!($($text)*)).as_bytes());
+    }};
+}
+
 struct Arguments {
     wavs: Vec<PathBuf>,
     events: bool,
@@ -39,7 +46,7 @@ struct Arguments {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("error: {e}");
+        note!("error: {e}");
         std::process::exit(1);
     }
 }
@@ -55,7 +62,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("create ORT environment: {e}"))?;
     let start = Instant::now();
     let mut stt = Stt::open(&env, &model_folder(&a.model), a.options)?;
-    eprintln!("ready in {:.1} s", start.elapsed().as_secs_f64());
+    note!("ready in {:.1} s", start.elapsed().as_secs_f64());
     for file in &a.wavs {
         let mut line = Map::from_iter([("wav".to_string(), json!(file.to_string_lossy()))]);
         let (t, ms) = listen(&mut stt, file)?;
@@ -84,7 +91,7 @@ fn arguments() -> Result<Arguments, String> {
             "--threads" => o.options.threads = value()?.parse().map_err(|_| "--threads must be a whole number")?,
             "--ort" => o.ort = Some(value()?.into()),
             "-h" | "--help" => {
-                println!("{HELP}");
+                send(HELP)?;
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),

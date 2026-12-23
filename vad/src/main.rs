@@ -17,6 +17,13 @@ const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
 /// 20 ms blocks, the same as luna_engine --protocol.
 const BLOCK: usize = 320;
 
+/// `eprintln!`, except that it does not end the program if nobody reads stderr anymore.
+macro_rules! note {
+    ($($text:tt)*) => {{
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{}\n", format_args!($($text)*)).as_bytes());
+    }};
+}
+
 enum Mode {
     Wav(PathBuf),
     Stdin,
@@ -77,7 +84,7 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("error: {e}");
+        note!("error: {e}");
         std::process::exit(1);
     }
 }
@@ -165,7 +172,7 @@ fn read_options() -> Result<Options, String> {
             "--tail-s" => o.tail_s = number(value(&mut a, "--tail-s")?, "--tail-s")?.min(3600.0),
             "--trim-end-ms" => o.trim_end_ms = number(value(&mut a, "--trim-end-ms")?, "--trim-end-ms")? as u32,
             "-h" | "--help" => {
-                println!("{HELP}");
+                send(HELP)?;
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
@@ -261,7 +268,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
             r.process(block, &mut y);
         }
         audio = y.into_iter().map(resample::to_i16).collect();
-        eprintln!("(resampled from {rate} Hz to 16 kHz)");
+        note!("(resampled from {rate} Hz to 16 kHz)");
     }
     let trim = (o.trim_end_ms as usize * RATE / 1000).min(audio.len());
     audio.truncate(audio.len() - trim);
@@ -271,7 +278,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
     let mut spent = Duration::ZERO;
     let mut done = false;
     for ev in cmd.trigger(0)? {
-        println!("{}", out.line(ev));
+        send(&out.line(ev))?;
     }
     for block in audio.chunks_exact(BLOCK) {
         let t0 = Instant::now();
@@ -279,39 +286,33 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
         spent += t0.elapsed();
         for ev in evs {
             done |= matches!(ev, Event::Command { .. });
-            println!("{}", out.line(ev));
+            send(&out.line(ev))?;
         }
         if done {
             break;
         }
     }
     if let Some(ev) = cmd.end(Reason::End) {
-        println!("{}", out.line(ev));
+        send(&out.line(ev))?;
     }
     let dur = cmd.pos as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
-    println!(
+    send(&format!(
         "{{\"resumo\": true, \"dur_s\": {:?}, \"ms_por_s\": {:?}, \"vad_chamadas\": {calls}, \"vad_puladas\": {skipped}, \"consultas_turno\": {}, \"ms_por_consulta\": {:?}}}",
         round_to(dur, 2),
         round_to(1000.0 * spent.as_secs_f64() / dur.max(1e-9), 2),
         cmd.turn_asks,
         round_to(1000.0 * cmd.turn_spent.as_secs_f64() / cmd.turn_asks.max(1) as f64, 1)
-    );
+    ))?;
     Ok(())
 }
 
 fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut out = CommandOut::new(o, format!("stdin_{start}-{}", std::process::id()))?;
-    let stdout = std::io::stdout();
-    let mut stdout = stdout.lock();
-    let mut send = |line: String| -> Result<(), String> {
-        stdout.write_all(line.as_bytes()).and_then(|_| stdout.write_all(b"\n")).and_then(|_| stdout.flush())
-            .map_err(|e| format!("stdout: {e}"))
-    };
-    send("{\"pronto\": true}".into())?;
+    send("{\"pronto\": true}")?;
     for ev in cmd.trigger(0)? {
-        send(out.line(ev))?;
+        send(&out.line(ev))?;
     }
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
@@ -319,7 +320,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     loop {
         if let Err(e) = input.read_exact(&mut bytes) {
             if let Some(ev) = cmd.end(Reason::End) {
-                send(out.line(ev))?;
+                send(&out.line(ev))?;
             }
             return if e.kind() == std::io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(format!("stdin: {e}")) };
         }
@@ -329,7 +330,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
         let mut done = false;
         for ev in cmd.feed(&block)? {
             done |= matches!(ev, Event::Command { .. });
-            send(out.line(ev))?;
+            send(&out.line(ev))?;
         }
         if done {
             if !o.continuo {
@@ -337,13 +338,18 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
             }
             let pos = cmd.pos;
             for ev in cmd.trigger(pos)? {
-                send(out.line(ev))?;
+                send(&out.line(ev))?;
             }
         }
     }
 }
 
 // ---------------------------------------------------------------- output
+
+fn send(line: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
+}
 
 /// Turns events into JSON lines and writes the command WAVs.
 struct CommandOut {
@@ -408,7 +414,7 @@ impl CommandOut {
             }
             Err(e) => {
                 if !self.failing {
-                    eprintln!("warning: the command WAVs cannot be written: {e}");
+                    note!("warning: the command WAVs cannot be written: {e}");
                     self.failing = true;
                 }
                 format!("\"wav\": null, \"erro\": {}", json_text(&e))

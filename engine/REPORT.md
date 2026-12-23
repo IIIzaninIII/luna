@@ -435,14 +435,15 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   the wake word said again.
 - **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
   (`fim`). The same goes for a microphone that drops or a computer that sleeps (`microfone`), because the audio has a
-  gap there. Before any
-  speech, the line has no WAV, like `sem_fala`.
-- **Output.** JSON lines `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s",
-  "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte", "inicio_s", "fim_s", "dur_s", "decisao_s",
-  "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default
-  `comandos`), which keeps the newest 50 commands, up to 500 MB. A command is kept or deleted whole: its later pieces
-  have the name of the first one and `_2`, `_3`... Files with any other kind of name are never deleted. With `--wav`,
-  the names come from the file: another file with the same name gets `-2`, and the same one again takes its place. If a WAV cannot
+  gap there. Before any speech, the line has no WAV, like `sem_fala`.
+- **Output.** Only JSON lines on stdout, in the three modes; the messages for people go to stderr. After the detection's
+  `{"det": true, "pos", "nota"}` (`--mic` without `--comando` writes that one as text) come
+  `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s", "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte",
+  "inicio_s", "fim_s", "dur_s", "decisao_s", "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are
+  those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default `comandos`), which keeps the newest 50 commands,
+  up to 500 MB. A command is kept or deleted whole: its later pieces have the name of the first one and `_2`, `_3`...
+  Files with any other kind of name are never deleted. With `--wav`, the names come from the file: another file with the
+  same name gets `-2`, and the same one again replaces its commands. If a WAV cannot
   be written, the line has `"wav": null` and `erro`, and the engine goes on.
 - **Log-mel.** This is `WhisperFeatureExtractor(chunk_length=8, do_normalize=True)` in f64, with
   `rustfft`. The `ort` session settings are the same economical ones as the wake-word model.
