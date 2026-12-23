@@ -15,7 +15,8 @@ const MODEL: &str = "cohere-2b-int8";
 
 const HELP: &str = "\
 usage: luna_stt (--wav FILE.wav... | --events) [options]
-  --wav FILE...     mono int16 WAV, 16 kHz; one JSON line per file
+  --wav FILE...     mono int16 WAV, 16 kHz; one JSON line per file, with \"erro\" if it fails: the others go on, and
+                    the exit code is 1
   --events          JSON lines of luna_vad or luna_engine --comando on stdin; each one goes out again, and those
                     with a \"wav\" gain \"texto\", \"confianca\", \"stt_ms\" and, when they apply, \"duvidoso\"
                     (probably noise, or cut in a loop) and \"nomes\" (what the list of names changed). The last piece
@@ -63,13 +64,11 @@ fn run() -> Result<(), String> {
     let start = Instant::now();
     let mut stt = Stt::open(&env, &model_folder(&a.model), a.options)?;
     note!("ready in {:.1} s", start.elapsed().as_secs_f64());
-    for file in &a.wavs {
-        let mut line = Map::from_iter([("wav".to_string(), json!(file.to_string_lossy()))]);
-        let (t, ms) = listen(&mut stt, file)?;
-        fill(&mut line, &t, t.doubtful(), ms);
-        send(&Value::Object(line).to_string())?;
+    let failed = files(&a.wavs, |file| listen(&mut stt, file), send)?;
+    if a.events {
+        events(std::io::stdin().lock().split(b'\n'), |file| listen(&mut stt, file), send)?;
     }
-    if a.events { events(std::io::stdin().lock().split(b'\n'), |file| listen(&mut stt, file), send) } else { Ok(()) }
+    if failed > 0 { Err(format!("{failed} of {} files failed (see \"erro\")", a.wavs.len())) } else { Ok(()) }
 }
 
 fn arguments() -> Result<Arguments, String> {
@@ -171,6 +170,27 @@ fn fill(line: &mut Map<String, Value>, t: &Transcript, doubtful: bool, ms: f64) 
     line.insert("stt_ms".into(), json!(ms.round()));
 }
 
+/// One line per file, with "erro" in those that could not be read or transcribed; returns how many these are.
+fn files(
+    wavs: &[PathBuf],
+    mut listen: impl FnMut(&Path) -> Result<(Transcript, f64), String>,
+    mut send: impl FnMut(&str) -> Result<(), String>,
+) -> Result<usize, String> {
+    let mut failed = 0;
+    for file in wavs {
+        let mut line = Map::from_iter([("wav".to_string(), json!(file.to_string_lossy()))]);
+        match listen(file) {
+            Ok((t, ms)) => fill(&mut line, &t, t.doubtful(), ms),
+            Err(e) => {
+                line.insert("erro".into(), json!(e));
+                failed += 1;
+            }
+        }
+        send(&Value::Object(line).to_string())?;
+    }
+    Ok(failed)
+}
+
 fn events(
     lines: impl Iterator<Item = std::io::Result<Vec<u8>>>,
     mut listen: impl FnMut(&Path) -> Result<(Transcript, f64), String>,
@@ -232,25 +252,27 @@ fn send(line: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// What comes out for these lines, when a WAV says its own name; one called "noise" is unclear.
+    /// Every WAV says its own name; "noise" is unclear, and "gone" cannot be read.
+    fn fake(file: &Path) -> Result<(Transcript, f64), String> {
+        let name = file.to_str().unwrap();
+        let confidence = if name == "noise" { 0.3 } else { 0.9 };
+        let heard = Transcript { text: name.into(), confidence, ..Default::default() };
+        if name == "gone" { Err(name.into()) } else { Ok((heard, 1.0)) }
+    }
+
+    /// What comes out for these lines.
     fn heard(lines: &[&str]) -> Vec<Value> {
         heard_bytes(&lines.iter().map(|line| line.as_bytes()).collect::<Vec<_>>())
     }
 
     fn heard_bytes(lines: &[&[u8]]) -> Vec<Value> {
-        let listen = |file: &Path| {
-            let name = file.to_str().unwrap();
-            let confidence = if name == "noise" { 0.3 } else { 0.9 };
-            let heard = Transcript { text: name.into(), confidence, ..Default::default() };
-            if name == "gone" { Err(name.into()) } else { Ok((heard, 1.0)) }
-        };
         let mut out = Vec::new();
         let lines = lines.iter().map(|line| Ok(line.to_vec()));
         let send = |line: &str| {
             out.push(serde_json::from_str(line).unwrap_or(json!(line)));
             Ok(())
         };
-        events(lines, listen, send).unwrap();
+        events(lines, fake, send).unwrap();
         out
     }
 
@@ -301,6 +323,17 @@ mod tests {
     fn a_byte_that_is_not_utf8_does_not_end_the_program() {
         let out = heard_bytes(&[b"{\"wav\": \"\xe1\"}\r", b"\xff", b"{\"wav\": \"next\"}"]);
         assert_eq!((&out[0]["texto"], &out[1], &out[2]["texto"]), (&json!("\u{fffd}"), &json!("\u{fffd}"), &json!("next")));
+    }
+
+    #[test]
+    fn a_file_that_fails_does_not_stop_the_others() {
+        let mut out = Vec::new();
+        let send = |line: &str| {
+            out.push(serde_json::from_str::<Value>(line).unwrap());
+            Ok(())
+        };
+        assert_eq!(files(&["gone".into(), "once".into()], fake, send), Ok(1));
+        assert_eq!((&out[0], &out[1]["texto"]), (&json!({"wav": "gone", "erro": "gone"}), &json!("once")));
     }
 
     #[test]

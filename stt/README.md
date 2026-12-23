@@ -21,6 +21,8 @@ target\release\luna_stt.exe --wav command.wav
 luna_vad --stdin --continuo | target\release\luna_stt.exe --events
 ```
 
+A file that fails gets a line with `erro`; the others go on, and the exit code is 1.
+
 `--events` reads the JSON lines of `luna_vad` (or `luna_engine --comando`) and writes them again, with the text in
 each one that has a `wav`:
 ```
