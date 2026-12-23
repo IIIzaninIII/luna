@@ -470,15 +470,21 @@ crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accu
 
 - **Output.** The `--comando` lines do not change. The text comes in a line of its own when it is ready:
   `{"transcricao": true, "final", "parte", "inicio_s", "gatilho_s", "texto", "confianca", "stt_ms"}`, with
-  `duvidoso` (probably noise), `nomes` (what the list of names changed) and `erro` when they apply. `final` is
+  `duvidoso` (probably noise, or a loop), `nomes` (what the list changed) and `erro` when they apply. `final` is
   false for the pieces of a speech that is still going on; the last one brings `texto_completo`. There, `duvidoso`
-  means that no piece was clear, and `partes_com_erro` counts the ones lost to an error. A command that
-  is given up (`novo_gatilho`) also drops the pieces before it.
+  means that no piece was clear, and `partes_com_erro` counts the ones lost to an error or cut in a loop. A command
+  that is given up (`novo_gatilho`) also drops the pieces before it.
 - **The engine keeps listening.** Transcription runs on its own thread, fed from memory (no WAV is needed).
   EcoQoS is off only while it works: with it on, and the low priority of that time, the same model took 520 ms
   instead of 455.
 - **Memory is not trimmed** after the model loads: Windows would move its 3 GB out, and the next command would
   wait for them (656 ms instead of 454 in a test).
+- **Something said twice is not a loop (since 2026-12-23).** The decoder used to stop when 8 tokens came twice in
+  a row, so a command said twice and followed by another lost the other, with a confidence of 0.93 or more: in 4
+  of 60 recordings put together that way with the Nano, and in 4 of 13, picked around those, with the 2B. Now only
+  a text that reaches the limit of tokens (12 per second of audio) is cut, and it is `duvidoso`; none of those
+  recordings loses anything. A real loop runs to the limit: with 30 s of audio it takes 5.2 to 6.6 s on the 2B,
+  against 3.6 to 5.2 s for speech of that length.
 
 Test: 8 real "ei luna", each followed by a real command (both recorded before, put together in one file). All 8
 were detected, cut and written, with one word wrong ("Abra" for "Abre") and one "hã" kept as "hum". In real time through `--protocol`, with 3 of them:

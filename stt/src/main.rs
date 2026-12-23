@@ -18,9 +18,9 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
   --wav FILE...     mono int16 WAV, 16 kHz; one JSON line per file
   --events          JSON lines of luna_vad or luna_engine --comando on stdin; each one goes out again, and those
                     with a \"wav\" gain \"texto\", \"confianca\", \"stt_ms\" and, when they apply, \"duvidoso\"
-                    (probably noise) and \"nomes\" (what the list of names changed). The last piece of a long
-                    speech brings all of them together in \"texto_completo\": there, \"duvidoso\" means that no
-                    piece was clear, and \"partes_com_erro\" how many are missing
+                    (probably noise, or cut in a loop) and \"nomes\" (what the list of names changed). The last piece
+                    of a long speech brings all of them together in \"texto_completo\": there, \"duvidoso\" means
+                    that no piece was clear, and \"partes_com_erro\" how many are missing or were cut in a loop
   --model DIR       folder of the model, or its name in models/ (default cohere-2b-int8; cohere-nano-int8
                     is three times faster, with twice the errors)
   --names FILE      names the text may have, one per line, in UTF-8 (default nomes.txt next to the exe or in

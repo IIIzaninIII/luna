@@ -150,12 +150,13 @@ mod tests {
 
     #[test]
     fn keys_match_luna_stt() {
-        let sure = Transcript { text: "Diga \"oi\".".into(), confidence: 0.9512, renamed: vec![] };
+        let sure = Transcript { text: "Diga \"oi\".".into(), confidence: 0.9512, ..Default::default() };
         assert_eq!(fields(&sure, sure.doubtful()), r#", "texto": "Diga \"oi\".", "confianca": 0.951"#);
         let named = Transcript {
             text: "Toca Djavan".into(),
             confidence: 0.5,
             renamed: vec![Renamed { from: "Javan".into(), to: "Djavan".into(), gain: -4.12 }],
+            ..Default::default()
         };
         assert_eq!(
             fields(&named, named.doubtful()),

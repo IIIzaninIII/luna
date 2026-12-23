@@ -44,10 +44,11 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 {"transcricao": true, "final": true, "parte": 1, "texto": "Toca aquela música do... como que é o nome? Do Djavan.", "confianca": 0.94, "nomes": [{"de": "Javan", "para": "Djavan", "ganho": -3.5}], "stt_ms": 716, ...}
 ```
 
-- `"duvidoso": true` marks what is probably noise. The text still comes, and who receives it decides.
+- `"duvidoso": true` marks what is probably noise, or a text that the model, in a loop, never finished. The text still
+  comes, and who receives it decides.
 - Long speech comes in pieces (`"final": false`), and the last line has all of it in `texto_completo`. In that line
   `texto` and `confianca` are of the last piece alone, `duvidoso` means that no piece was clear, and
-  `partes_com_erro` says how many are missing.
+  `partes_com_erro` says how many are missing or were cut in a loop.
 - **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line, saved as UTF-8. Git ignores the file.
 - The 50 newest commands (500 MB at most) are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav`
   keeps none. Files with other names in that folder are never deleted.
