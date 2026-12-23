@@ -20,6 +20,13 @@ jobs:
         shell: powershell
         run: .\install.ps1 -Model cohere-nano-int8
 
+      # cargo writes to stderr, and that ended the script in 5.1. Nothing is downloaded this time
+      - name: Install again, with the output in a file
+        shell: powershell
+        run: |
+          .\install.ps1 -Model cohere-nano-int8 *> install.log
+          if (-not (Select-String -Quiet "^Ready" install.log)) { throw "install.ps1 did not get to the end" }
+
       - name: Unit tests
         working-directory: engine
         run: cargo test --release --locked
