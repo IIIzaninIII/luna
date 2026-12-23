@@ -189,7 +189,7 @@ fn by_name(names: &[String], part: &str) -> Option<(usize, Option<String>)> {
 pub fn list() -> Result<(), String> {
     let host = cpal::default_host();
     let default = host.default_input_device().and_then(|d| d.id().ok());
-    crate::send(&format!("Microphones (host {:?}):", host.id()))?;
+    luna_common::send(&format!("Microphones (host {:?}):", host.id()))?;
     for (i, d) in devices()?.iter().enumerate() {
         let mark = if d.id().ok().is_some() && d.id().ok() == default { "*" } else { " " };
         let cfg = match d.default_input_config() {
@@ -197,9 +197,9 @@ pub fn list() -> Result<(), String> {
             Err(e) => format!("(no configuration: {e})"),
         };
         let name = name_of(d).unwrap_or("(no name)".into());
-        crate::send(&format!("{mark}[{i}] {name}  — {cfg}"))?;
+        luna_common::send(&format!("{mark}[{i}] {name}  — {cfg}"))?;
     }
-    crate::send("(* = Windows default; use --mic N or --mic \"part of the name\")")
+    luna_common::send("(* = Windows default; use --mic N or --mic \"part of the name\")")
 }
 
 /// Whether it is an index that does not exist: probably a typo. Any other error may pass.

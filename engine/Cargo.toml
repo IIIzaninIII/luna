@@ -7,6 +7,7 @@ description = "Luna's ear, 24/7: the \"ei luna\" wake word, the command after it
 
 [dependencies]
 cpal = "0.18"
+luna_common = { path = "../common" }
 ort.workspace = true
 # Silero VAD + Smart Turn (--comando, --cascata)
 luna_vad = { path = "../vad" }

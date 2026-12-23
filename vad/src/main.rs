@@ -5,25 +5,20 @@
 //!   luna_vad --stdin            raw 16 kHz mono int16 on stdin, JSON lines on stdout as they happen
 //!                               (--continuo: starts listening again after every command)
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use luna_vad::json::text as json_text;
+use luna_common::files::part_file;
+use luna_common::onnx::{environment, open_session};
+use luna_common::{note, round_to, send};
+use luna_vad::lines::Lines;
 use luna_vad::{Comando, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
-use ort::session::Session;
 
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
 const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
 /// 20 ms blocks, the same as luna_engine --protocol.
 const BLOCK: usize = 320;
-
-/// `eprintln!`, except that it does not end the program if nobody reads stderr anymore.
-macro_rules! note {
-    ($($text:tt)*) => {{
-        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{}\n", format_args!($($text)*)).as_bytes());
-    }};
-}
 
 enum Mode {
     Wav(PathBuf),
@@ -93,7 +88,7 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let o = read_options(std::env::args().skip(1).collect())?;
-    let env = ort_environment(&o)?;
+    let env = environment("luna_vad", o.ort.clone())?;
     let vad = SileroVad::open(open_session(&env, &o.vad_model)?)?;
     let turn = SmartTurn::open(open_session(&env, &o.turn_model)?)?;
     let cmd = Comando::new(vad, turn, o.params.clone());
@@ -110,8 +105,8 @@ fn read_options(args: Vec<String>) -> Result<Options, String> {
     let mut o = Options {
         mode: Mode::Stdin,
         ort: None,
-        vad_model: default_file(DEFAULT_VAD_MODEL),
-        turn_model: default_file(DEFAULT_TURN_MODEL),
+        vad_model: part_file("vad", DEFAULT_VAD_MODEL),
+        turn_model: part_file("vad", DEFAULT_TURN_MODEL),
         out_dir: Some(PathBuf::from("comandos")),
         keep: 50,
         params: Params::default(),
@@ -218,76 +213,11 @@ fn unused(mode: &Mode, used: &[String]) -> Result<Vec<String>, String> {
     Ok(ignored)
 }
 
-// ---------------------------------------------------------------- files and ONNX Runtime
-
-fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
-}
-
-/// Repository root when running from target/<profile>/luna_vad.exe.
-fn repo_dir() -> Option<PathBuf> {
-    exe_dir().and_then(|d| d.ancestors().nth(2).map(Path::to_path_buf))
-}
-
-/// A file next to the exe if it is there, otherwise in the repository.
-fn default_file(rel: &str) -> PathBuf {
-    for dir in [exe_dir(), repo_dir(), repo_dir().map(|r| r.join("vad"))].iter().flatten() {
-        let p = dir.join(rel);
-        if p.exists() {
-            return p;
-        }
-    }
-    PathBuf::from(rel)
-}
-
-/// The full path of a DLL that exists: by its name alone, Windows would load its own old one, in System32.
-/// `given`: the option or variable that says where it is, and what it says.
-fn ort_path(given: Option<(&str, PathBuf)>) -> Result<PathBuf, String> {
-    let beside = |p: &Path| exe_dir().map(|d| d.join(p)).filter(|p| p.is_file());
-    if let Some((option, p)) = given {
-        let found = beside(&p).or_else(|| std::path::absolute(&p).ok().filter(|p| p.is_file()));
-        return found.ok_or_else(|| format!("onnxruntime.dll not found: {option} says {}", p.display()));
-    }
-    let name = Path::new("onnxruntime.dll");
-    let in_repo = || repo_dir().map(|r| r.join(name)).filter(|p| p.is_file());
-    beside(name).or_else(in_repo).ok_or_else(|| {
-        let dir = exe_dir().unwrap_or_default();
-        format!("onnxruntime.dll not found in {}: run install.ps1, or say where it is with --ort", dir.display())
-    })
-}
-
-fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String> {
-    let variable = || std::env::var_os("ORT_DYLIB_PATH").filter(|p| !p.is_empty()).map(|p| ("ORT_DYLIB_PATH", p.into()));
-    let dll = ort_path(o.ort.clone().map(|p| ("--ort", p)).or_else(variable))?;
-    ort::init_from(&dll)
-        .map_err(|e| format!("load {}: {e}", dll.display()))?
-        .with_name("luna_vad")
-        .with_telemetry(false) // on by default in the DLL for Windows
-        .build()
-        .map_err(|e| format!("create ORT environment: {e}"))
-}
-
-/// A session with the economical settings: 1 thread, no spinning, no memory arena.
-fn open_session(env: &ort::environment::Environment, model: &Path) -> Result<Session, String> {
-    if !model.exists() {
-        return Err(format!("model not found: {}", model.display()));
-    }
-    let f = |e: ort::Error<ort::session::builder::SessionBuilder>| format!("session options: {e}");
-    let mut session = Session::builder(env)
-        .map_err(|e| format!("create session: {e}"))?
-        .with_intra_threads(1)
-        .map_err(f)?
-        .with_inter_threads(1)
-        .map_err(f)?
-        .with_intra_op_spinning(false)
-        .map_err(f)?
-        .with_inter_op_spinning(false)
-        .map_err(f)?
-        .with_config_entry("mlas.disable_kleidiai", "1")
-        .map_err(f)?
-        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
-        .map_err(f)?;
-    session.commit_from_file(model).map_err(|e| format!("open {}: {e}", model.display()))
+/// The lines of the events. The WAVs are named after `stem` and the position.
+fn output(o: &Options, stem: String) -> Result<Lines, String> {
+    let folder = o.out_dir.as_ref().map(|d| wav::Folder::open(d, o.keep)).transpose()?;
+    let name = move |c: &Cut| format!("{stem}_{:07}ms", c.start * 1000 / RATE as u64);
+    Ok(Lines::new(folder, name, |text| note!("warning: {text}")))
 }
 
 // ---------------------------------------------------------------- modes
@@ -308,11 +238,11 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
     audio.truncate(audio.len() - trim);
     audio.extend(std::iter::repeat_n(0i16, (o.tail_s.max(0.0) * RATE as f32) as usize));
     let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut out = CommandOut::new(o, stem)?;
+    let mut out = output(o, stem)?;
     let mut spent = Duration::ZERO;
     let mut done = false;
     for ev in cmd.trigger(0, false)? {
-        send(&out.line(ev))?;
+        send(&out.line(&ev))?;
     }
     for block in audio.chunks_exact(BLOCK) {
         let t0 = Instant::now();
@@ -320,14 +250,14 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
         spent += t0.elapsed();
         for ev in evs {
             done |= matches!(ev, Event::Command { .. });
-            send(&out.line(ev))?;
+            send(&out.line(&ev))?;
         }
         if done {
             break;
         }
     }
     if let Some(ev) = cmd.end(Reason::End) {
-        send(&out.line(ev))?;
+        send(&out.line(&ev))?;
     }
     let dur = cmd.pos as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
@@ -343,10 +273,10 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
 
 fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let mut out = CommandOut::new(o, format!("stdin_{start}-{}", std::process::id()))?;
+    let mut out = output(o, format!("stdin_{start}-{}", std::process::id()))?;
     send("{\"pronto\": true}")?;
     for ev in cmd.trigger(0, false)? {
-        send(&out.line(ev))?;
+        send(&out.line(&ev))?;
     }
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
@@ -354,7 +284,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     loop {
         if let Err(e) = input.read_exact(&mut bytes) {
             if let Some(ev) = cmd.end(Reason::End) {
-                send(&out.line(ev))?;
+                send(&out.line(&ev))?;
             }
             return if e.kind() == std::io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(format!("stdin: {e}")) };
         }
@@ -364,7 +294,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
         let mut done = false;
         for ev in cmd.feed(&block)? {
             done |= matches!(ev, Event::Command { .. });
-            send(&out.line(ev))?;
+            send(&out.line(&ev))?;
         }
         if done {
             if !o.continuo {
@@ -372,96 +302,10 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
             }
             let pos = cmd.pos;
             for ev in cmd.trigger(pos, false)? {
-                send(&out.line(ev))?;
+                send(&out.line(&ev))?;
             }
         }
     }
-}
-
-// ---------------------------------------------------------------- output
-
-fn send(line: &str) -> Result<(), String> {
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
-}
-
-/// Turns events into JSON lines and writes the command WAVs.
-struct CommandOut {
-    folder: Option<wav::Folder>,
-    /// The last WAV could not be written, and stderr already says so.
-    failing: bool,
-    stem: String,
-}
-
-impl CommandOut {
-    fn new(o: &Options, stem: String) -> Result<Self, String> {
-        let folder = o.out_dir.as_ref().map(|d| wav::Folder::open(d, o.keep)).transpose()?;
-        Ok(CommandOut { folder, failing: false, stem })
-    }
-
-    fn line(&mut self, ev: Event) -> String {
-        let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
-        match ev {
-            Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
-            Event::Dropped { start, end } => {
-                format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
-            }
-            Event::Joined { at } => format!("{{\"gatilho_no_comando\": true, \"t\": {:?}}}", s(at)),
-            Event::Command { reason, trigger, cut: None } => {
-                format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
-            }
-            Event::Partial { trigger, cut: c } => {
-                let wav = self.save(&c);
-                format!(
-                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, {wav}}}",
-                    c.part,
-                    s(c.start),
-                    s(c.end),
-                    round_to((c.end - c.start) as f64 / RATE as f64, 3),
-                    s(trigger)
-                )
-            }
-            Event::Command { reason, trigger, cut: Some(c) } => {
-                let wav = self.save(&c);
-                let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
-                format!(
-                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, {wav}}}",
-                    c.part,
-                    s(c.start),
-                    s(c.end),
-                    round_to((c.end - c.start) as f64 / RATE as f64, 3),
-                    s(c.decision),
-                    reason.name(),
-                    s(trigger)
-                )
-            }
-        }
-    }
-
-    /// Writes the piece's WAV (when there is an --out folder) and returns what the line says about it. A WAV that
-    /// cannot be written must not stop the listening.
-    fn save(&mut self, c: &Cut) -> String {
-        let Some(folder) = &mut self.folder else { return "\"wav\": null".into() };
-        match folder.save(&format!("{}_{:07}ms", self.stem, c.start * 1000 / RATE as u64), c.part, &c.audio) {
-            Ok(path) => {
-                self.failing = false;
-                format!("\"wav\": {}", json_text(&path.to_string_lossy()))
-            }
-            Err(e) => {
-                if !self.failing {
-                    note!("warning: the command WAVs cannot be written: {e}");
-                    self.failing = true;
-                }
-                format!("\"wav\": null, \"erro\": {}", json_text(&e))
-            }
-        }
-    }
-}
-
-/// Rounds like Python's `round(x, n)` (for ordinary values).
-fn round_to(x: f64, places: i32) -> f64 {
-    let m = 10f64.powi(places);
-    (x * m).round() / m
 }
 
 #[cfg(test)]
@@ -481,14 +325,5 @@ mod tests {
         assert_eq!(ignored(Mode::Stdin, &["--stdin", "--tail-s"]), ["--tail-s does nothing without --wav"]);
         assert_eq!(ignored(Mode::Stdin, &["--stdin", "--no-wav", "--keep"]), ["--keep does nothing with --no-wav"]);
         assert!(ignored(Mode::Wav("a".into()), &["--wav", "--tail-s", "--trim-end-ms", "--keep"]).is_empty());
-    }
-
-    #[test]
-    fn the_dll_of_windows_is_never_used() {
-        // the tests run in a folder without the DLL, but Windows has one that LoadLibrary would find
-        let e = ort_path(Some(("--ort", "onnxruntime.dll".into()))).unwrap_err();
-        assert_eq!(e, "onnxruntime.dll not found: --ort says onnxruntime.dll");
-        let found = ort_path(Some(("--ort", "Cargo.toml".into()))).unwrap();
-        assert!(found.is_absolute() && found.ends_with("Cargo.toml"));
     }
 }

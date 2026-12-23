@@ -14,6 +14,7 @@ name = "luna_stt"
 path = "src/main.rs"
 
 [dependencies]
+luna_common = { path = "../common" }
 ort.workspace = true
 rustfft.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }

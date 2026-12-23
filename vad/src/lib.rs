@@ -10,9 +10,10 @@
 //! - [`SmartTurn`]: Smart Turn v3.2 CPU (BSD-2): P(turn finished) from the last 8 s.
 //! - [`Comando`]: the state machine LISTENING → TRIGGERED → RECORDING → command.
 //! - [`VadLight`]: Silero as an always-on light detector (e.g. in front of a wake-word model).
+//! - [`lines`]: the events as JSON lines, with the WAVs they name.
 //! - [`wav`] and [`resample`]: a minimal mono int16 WAV reader/writer and a streaming resampler to 16 kHz.
 
-pub mod json;
+pub mod lines;
 pub mod resample;
 pub mod wav;
 

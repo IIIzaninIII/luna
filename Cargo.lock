@@ -518,10 +518,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "luna_common"
+version = "0.1.0"
+dependencies = [
+ "ort",
+]
+
+[[package]]
 name = "luna_engine"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "luna_common",
  "luna_stt",
  "luna_vad",
  "ort",
@@ -532,6 +540,7 @@ dependencies = [
 name = "luna_stt"
 version = "0.1.0"
 dependencies = [
+ "luna_common",
  "ort",
  "rustfft",
  "serde_json",
@@ -542,6 +551,7 @@ dependencies = [
 name = "luna_vad"
 version = "0.1.0"
 dependencies = [
+ "luna_common",
  "ort",
  "rustfft",
 ]

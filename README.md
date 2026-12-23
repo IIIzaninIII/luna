@@ -117,11 +117,12 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 | `engine/` | the program. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
 | `wakeword/` | the "ei luna" model, how it was trained and tested |
 | `vad/` | where the command starts and ends: library, small program and the two models |
+| `common/` | what the three programs share: finding their files, ONNX Runtime, JSON lines |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
 | `scripts/` | what the release package needs: the license notices of the crates and its README |
 
-Until 2026-12-22 the last three were repositories of their own (luna-wakeword, luna-vad and luna-stt); their history
+Until 2026-12-22 `wakeword/`, `vad/` and `stt/` were repositories of their own (luna-wakeword, luna-vad and luna-stt); their history
 came along.
 
 ## License

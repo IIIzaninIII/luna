@@ -1,4 +1,4 @@
-//! Minimal reader for mono int16 PCM WAV (the same as luna-vad's).
+//! Minimal reader for mono int16 PCM WAV.
 
 use std::path::Path;
 
@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn a_file_cut_anywhere_is_an_error_or_shorter() {
-        let path = std::env::temp_dir().join(format!("luna_stt_cut_{}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!("luna_common_cut_{}.wav", std::process::id()));
         let mut whole = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x08\0\0\0".to_vec();
         whole.extend([7, 0].repeat(4));
         for n in 0..whole.len() {

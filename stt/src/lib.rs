@@ -12,7 +12,8 @@
 
 pub mod mel;
 pub mod names;
-pub mod wav;
+
+pub use luna_common::wav;
 
 use std::ops::Range;
 use std::path::Path;

@@ -4,10 +4,13 @@
 //!   luna_stt --events              reads the JSON lines of luna_vad / luna_engine --comando on stdin and writes
 //!                                  them again, with the text in each one that has a "wav"
 
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use luna_common::files::near;
+use luna_common::onnx::environment;
+use luna_common::{note, send};
 use luna_stt::{Options, Pieces, RATE, Stt, Transcript, names, wav};
 use serde_json::{Map, Value, json};
 
@@ -34,13 +37,6 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
 
 const VERSION: &str = concat!("luna_stt ", env!("CARGO_PKG_VERSION"));
 
-/// `eprintln!`, except that it does not end the program if nobody reads stderr anymore.
-macro_rules! note {
-    ($($text:tt)*) => {{
-        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{}\n", format_args!($($text)*)).as_bytes());
-    }};
-}
-
 struct Arguments {
     wavs: Vec<PathBuf>,
     events: bool,
@@ -58,13 +54,7 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let a = arguments()?;
-    let dll = ort_path(a.ort)?;
-    let env = ort::init_from(&dll)
-        .map_err(|e| format!("load {}: {e}", dll.display()))?
-        .with_name("luna_stt")
-        .with_telemetry(false) // on by default in the DLL for Windows
-        .build()
-        .map_err(|e| format!("create ORT environment: {e}"))?;
+    let env = environment("luna_stt", a.ort)?;
     let start = Instant::now();
     let mut stt = Stt::open(&env, &model_folder(&a.model), a.options)?;
     note!("ready in {:.1} s", start.elapsed().as_secs_f64());
@@ -115,39 +105,12 @@ fn arguments() -> Result<Arguments, String> {
 
 // ---------------------------------------------------------------- files
 
-fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
-}
-
-/// Repository root when running from target/<profile>/luna_stt.exe.
-fn repo_dir() -> Option<PathBuf> {
-    exe_dir().and_then(|d| d.ancestors().nth(2).map(Path::to_path_buf))
-}
-
-/// A file next to the exe or in the repository, if it exists.
-fn near(rel: &str) -> Option<PathBuf> {
-    [exe_dir(), repo_dir()].into_iter().flatten().map(|d| d.join(rel)).find(|p| p.exists())
-}
-
 fn model_folder(model: &Path) -> PathBuf {
     if model.is_dir() {
         return model.to_path_buf();
     }
     let name = model.to_string_lossy();
     near(&format!("models/{name}")).unwrap_or(model.to_path_buf())
-}
-
-/// A whole path to a file that exists: for a bare name Windows also looks in System32, where there may be another version.
-fn ort_path(given: Option<PathBuf>) -> Result<PathBuf, String> {
-    let dll = match given.or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from)) {
-        Some(dll) if dll.is_file() => dll,
-        // a relative path may also be from the exe folder
-        Some(dll) => near(&dll.to_string_lossy())
-            .ok_or_else(|| format!("{}: no such file (--ort or ORT_DYLIB_PATH)", dll.display()))?,
-        None => near("onnxruntime.dll")
-            .ok_or("onnxruntime.dll is not next to luna_stt.exe nor in the repository: run install.ps1, or use --ort DLL")?,
-    };
-    std::path::absolute(&dll).map_err(|e| format!("{}: {e}", dll.display()))
 }
 
 // ---------------------------------------------------------------- transcription
@@ -272,11 +235,6 @@ fn ascii(json: &str) -> String {
     out
 }
 
-fn send(line: &str) -> Result<(), String> {
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,13 +261,6 @@ mod tests {
         };
         events(lines, fake, send).unwrap();
         out
-    }
-
-    #[test]
-    fn a_missing_dll_is_not_looked_for_in_system32() {
-        let gone = ort_path(Some("kernel32.dll".into())).unwrap_err(); // Windows would find this one
-        assert!(gone.contains("no such file"), "{gone}");
-        assert!(ort_path(Some("Cargo.toml".into())).unwrap().is_absolute());
     }
 
     #[test]

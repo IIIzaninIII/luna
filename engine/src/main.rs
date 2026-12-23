@@ -16,29 +16,24 @@
 //!          --texto  (--comando, and what was said in each command: ../stt)
 //!          --cascata  (Silero always on; the wake-word model only runs while there is speech)
 
-/// `eprintln!`, except that it does not end the program if nobody reads stderr anymore.
-macro_rules! note {
-    ($($text:tt)*) => {{
-        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{}\n", format_args!($($text)*)).as_bytes());
-    }};
-}
-
 mod capture;
 mod detector;
 mod mining;
 mod process;
 mod text;
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use ort::session::Session;
-
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
+use luna_common::files::{near, part_file};
+use luna_common::json::text as json_text;
+use luna_common::onnx::{environment, open_session};
+use luna_common::{note, round_to, send};
 /// Silero VAD + Smart Turn and the command state machine live in ../vad.
-use luna_vad::json::text as json_text;
+use luna_vad::lines::Lines;
 use luna_vad::{self as turno, resample, wav};
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
@@ -368,34 +363,10 @@ fn read_options(args: Vec<String>) -> Result<Options, String> {
     Ok(o)
 }
 
-/// Folder of the executable.
-fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
-}
-
-/// Repository root when running from target/<profile>/luna_engine.exe.
-fn repo_dir() -> Option<PathBuf> {
-    exe_dir().and_then(|d| d.ancestors().nth(2).map(Path::to_path_buf))
-}
-
-/// A file next to the exe or in the repository, if it exists.
-fn near(rel: &str) -> Option<PathBuf> {
-    [exe_dir(), repo_dir()].into_iter().flatten().map(|d| d.join(rel)).find(|p| p.exists())
-}
-
-fn default_file(rel: &str) -> PathBuf {
-    near(rel).unwrap_or(rel.into())
-}
-
-/// A model that comes with a part of this repository: next to the exe (the release package) or in the part's folder.
-fn part_file(part: &str, rel: &str) -> PathBuf {
-    let p = default_file(rel);
-    if p.exists() { p } else { default_file(&format!("{part}/{rel}")) }
-}
-
 /// The folder of a speech model: as given, or its name in models/, next to the exe or in this repository.
 fn stt_folder(model: &Path) -> PathBuf {
-    if model.is_dir() { model.to_path_buf() } else { default_file(&format!("models/{}", model.to_string_lossy())) }
+    let named = || near(&format!("models/{}", model.to_string_lossy()));
+    Some(model.to_path_buf()).filter(|m| m.is_dir()).or_else(named).unwrap_or(model.to_path_buf())
 }
 
 /// The list of names for --texto: --names, or a nomes.txt if there is one.
@@ -404,59 +375,8 @@ fn read_names(o: &Options) -> Result<Vec<String>, String> {
     luna_stt::names::read_file(&file)
 }
 
-/// Always the path of a file that exists: with a bare name Windows would look for it by itself, and find the old one
-/// in System32.
-fn ort_path(o: &Options) -> Result<PathBuf, String> {
-    let given = o.ort.clone().or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from));
-    let Some(p) = given else {
-        let missing = "onnxruntime.dll is not next to luna_engine.exe nor in this repository: run install.ps1, or use --ort";
-        return near("onnxruntime.dll").ok_or(missing.into());
-    };
-    // a relative path may start at the exe folder too, as in ort
-    let found = exe_dir().map(|d| d.join(&p)).filter(|f| f.is_file()).or_else(|| std::path::absolute(&p).ok());
-    let missing = || format!("ONNX Runtime not found: {} (from --ort or ORT_DYLIB_PATH)", p.display());
-    found.filter(|f| f.is_file()).ok_or_else(missing)
-}
-
-/// ONNX Runtime with 1 thread and no busy spinning (same as the comparison harness's
-/// economical ONNX settings).
-fn ort_environment(o: &Options) -> Result<ort::environment::Environment, String> {
-    let dll = ort_path(o)?;
-    ort::init_from(&dll)
-        .map_err(|e| format!("load {}: {e}", dll.display()))?
-        .with_name("luna_engine")
-        .with_telemetry(false) // on by default in the DLL for Windows
-        .build()
-        .map_err(|e| format!("create ORT environment: {e}"))
-}
-
 fn open_detector(env: &ort::environment::Environment, model: &Path) -> Result<Livekit, String> {
     Livekit::open(open_session(env, model)?, model)
-}
-
-/// A session with the economical settings: 1 thread, no spinning, no memory arena.
-fn open_session(env: &ort::environment::Environment, model: &Path) -> Result<Session, String> {
-    if !model.exists() {
-        return Err(format!("model not found: {}", model.display()));
-    }
-    let f = |e: ort::Error<ort::session::builder::SessionBuilder>| format!("session options: {e}");
-    let mut session = Session::builder(env)
-        .map_err(|e| format!("create session: {e}"))?
-        .with_intra_threads(1)
-        .map_err(f)?
-        .with_inter_threads(1)
-        .map_err(f)?
-        .with_intra_op_spinning(false)
-        .map_err(f)?
-        .with_inter_op_spinning(false)
-        .map_err(f)?
-        // same as livekit's session_options() (only affects arm64)
-        .with_config_entry("mlas.disable_kleidiai", "1")
-        .map_err(f)?
-        // no memory arena: ~2 MB less private memory, same speed
-        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
-        .map_err(f)?;
-    session.commit_from_file(model).map_err(|e| format!("open {}: {e}", model.display()))
 }
 
 fn open_vad(env: &ort::environment::Environment, o: &Options) -> Result<turno::SileroVad, String> {
@@ -505,29 +425,20 @@ fn new_comando(o: &Options, env: &ort::environment::Environment) -> Result<Optio
     Ok(Some(turno::Comando::new(vad, turn, o.params.clone())))
 }
 
-/// One line on stdout, whole: the text thread writes there too.
-fn send(line: &str) -> Result<(), String> {
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
-}
-
 /// The JSON line of a detection.
 fn detection(d: &detector::Detection) -> String {
     format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2))
 }
 
-/// Turns --comando events into JSON lines and writes the command WAVs.
+/// Where the --comando events go: a line on stdout and, with --texto, the thread that writes what was said.
 struct CommandOut {
-    folder: Option<wav::Folder>,
-    /// The last WAV could not be written, and stderr already says so.
-    failing: bool,
-    /// --wav: names the WAVs after the input file and the position (reproducible); otherwise the time
-    stem: Option<String>,
+    lines: Lines,
     /// --texto
     text: Option<text::Writer>,
 }
 
 impl CommandOut {
+    /// `stem` (--wav): names the WAVs after the input file and the position (reproducible); otherwise, the time.
     fn new(o: &Options, env: &ort::environment::Environment, stem: Option<String>) -> Result<Self, String> {
         let folder = o.out_dir.as_ref().map(|d| wav::Folder::open(d, o.keep)).transpose()?;
         let text = if o.texto {
@@ -542,12 +453,17 @@ impl CommandOut {
         } else {
             None
         };
-        Ok(CommandOut { folder, failing: false, stem, text })
+        let name = move |c: &turno::Cut| match &stem {
+            Some(st) => format!("{st}_{:07}ms", c.start * 1000 / RATE as u64),
+            None => process::stamp(),
+        };
+        let lines = Lines::new(folder, name, |text| note!("{} {text}", process::now()));
+        Ok(CommandOut { lines, text })
     }
 
     /// The event's line, and then its audio to the text thread.
     fn emit(&mut self, ev: turno::Event) -> Result<(), String> {
-        send(&self.line(&ev))?;
+        send(&self.lines.line(&ev))?;
         if let Some(t) = &self.text {
             t.event(ev);
         }
@@ -560,74 +476,6 @@ impl CommandOut {
             t.wait();
         }
     }
-
-    fn line(&mut self, ev: &turno::Event) -> String {
-        let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
-        match *ev {
-            turno::Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
-            turno::Event::Dropped { start, end } => {
-                format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
-            }
-            turno::Event::Joined { at } => format!("{{\"gatilho_no_comando\": true, \"t\": {:?}}}", s(at)),
-            turno::Event::Command { reason, trigger, cut: None } => {
-                format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
-            }
-            turno::Event::Partial { trigger, cut: ref c } => {
-                let wav = self.save(c);
-                format!(
-                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, {wav}}}",
-                    c.part,
-                    s(c.start),
-                    s(c.end),
-                    round_to((c.end - c.start) as f64 / RATE as f64, 3),
-                    s(trigger)
-                )
-            }
-            turno::Event::Command { reason, trigger, cut: Some(ref c) } => {
-                let wav = self.save(c);
-                let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
-                format!(
-                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, {wav}}}",
-                    c.part,
-                    s(c.start),
-                    s(c.end),
-                    round_to((c.end - c.start) as f64 / RATE as f64, 3),
-                    s(c.decision),
-                    reason.name(),
-                    s(trigger)
-                )
-            }
-        }
-    }
-
-    /// Writes the piece's WAV (when there is an --out folder) and returns what the line says about it. A WAV that
-    /// cannot be written must not stop the assistant: --texto does not even need it.
-    fn save(&mut self, c: &turno::Cut) -> String {
-        let Some(folder) = &mut self.folder else { return "\"wav\": null".into() };
-        let name = match &self.stem {
-            Some(st) => format!("{st}_{:07}ms", c.start * 1000 / RATE as u64),
-            None => process::stamp(),
-        };
-        match folder.save(&name, c.part, &c.audio) {
-            Ok(path) => {
-                self.failing = false;
-                format!("\"wav\": {}", json_text(&path.to_string_lossy()))
-            }
-            Err(e) => {
-                if !self.failing {
-                    note!("{} the command WAVs cannot be written: {e}", process::now());
-                    self.failing = true;
-                }
-                format!("\"wav\": null, \"erro\": {}", json_text(&e))
-            }
-        }
-    }
-}
-
-/// Rounds like Python's `round(x, n)` (for ordinary values).
-fn round_to(x: f64, places: i32) -> f64 {
-    let m = 10f64.powi(places);
-    (x * m).round() / m
 }
 
 // ---------------------------------------------------------------- --wav
@@ -665,7 +513,7 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
         audio = y.into_iter().map(resample::to_i16).collect();
         note!("(resampled from {rate} Hz to 16 kHz)");
     }
-    let env = ort_environment(o)?;
+    let env = environment("luna_engine", o.ort.clone())?;
     if o.comando {
         return wav_command_mode(o, &env, file, audio);
     }
@@ -831,7 +679,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
             note!("warning: {e}");
         }
     }
-    let env = ort_environment(o)?;
+    let env = environment("luna_engine", o.ort.clone())?;
     let mut trigger = new_trigger(o, &env, true)?;
     let mut cmd = new_comando(o, &env)?;
     if o.eco {
@@ -954,7 +802,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
             note!("warning: {e}");
         }
     }
-    let env = ort_environment(o)?;
+    let env = environment("luna_engine", o.ort.clone())?;
     let mut trigger = new_trigger(o, &env, false)?;
     let mut cmd = new_comando(o, &env)?;
     let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
