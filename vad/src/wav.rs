@@ -20,7 +20,7 @@ pub fn read(path: &Path) -> Result<(Vec<i16>, u32), String> {
         let body = pos + 8;
         let end = (body + size).min(bytes.len());
         match id {
-            b"fmt " if size >= 16 => {
+            b"fmt " if end - body >= 16 => {
                 let c = &bytes[body..end];
                 let u16_ = |i: usize| u16::from_le_bytes([c[i], c[i + 1]]);
                 let u32_ = |i: usize| u32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
@@ -234,6 +234,18 @@ mod tests {
         let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_file_cut_anywhere_is_an_error_or_shorter() {
+        let path = std::env::temp_dir().join(format!("luna_vad_cut_{}.wav", std::process::id()));
+        write(&path, &[7; 4]).unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        for n in 0..whole.len() {
+            std::fs::write(&path, &whole[..n]).unwrap();
+            assert_eq!(read(&path).ok(), (n >= 44).then(|| (vec![7; (n - 44) / 2], 16_000)), "{n} bytes");
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
