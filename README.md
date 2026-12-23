@@ -38,6 +38,7 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 ```powershell
 .\engine\target\release\luna_engine.exe --list              # the microphones
 .\engine\target\release\luna_engine.exe --mic --texto       # the default one; --mic A50 picks by name
+.\engine\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
 ```
 
 Say "ei luna" and a command. The text is in the `transcricao` line:
