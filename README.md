@@ -19,7 +19,9 @@ One program, `luna_engine` (Rust), listens 24 hours a day:
 
 ## Install
 
-You need Windows 10 or 11 (x64) and [Rust](https://rustup.rs).
+You need Windows 10 or 11 (x64), [Rust](https://rustup.rs) with the Visual C++ build tools it asks for, and the
+[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64, 14.44 or newer).
+Most computers already have the last one; the script below looks for it, and warns if it is missing or old.
 
 ```powershell
 git clone https://github.com/IIIzaninIII/luna

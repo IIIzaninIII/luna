@@ -137,6 +137,17 @@ if ($build) {
     if ($LASTEXITCODE -ne 0) { throw "the build failed ($LASTEXITCODE)" }
     $exe = "engine\target\release\luna_engine.exe"
 }
+
+# Both the engine and ONNX Runtime 1.31.1 (built with 14.44) need it, and without it the engine may end saying nothing
+$old = "msvcp140", "msvcp140_1", "vcruntime140", "vcruntime140_1" | Where-Object {
+    $file = Get-Item -LiteralPath "$env:windir\System32\$_.dll" -ErrorAction SilentlyContinue
+    -not $file -or $file.VersionInfo.FileVersionRaw -lt [version]"14.44"
+}
+if ($old) {
+    Write-Warning ("The Visual C++ Redistributable (x64) is missing or older than 14.44 ($($old -join ', ')), and " +
+        "luna_engine may not open. Get it at https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist")
+}
+
 $options = switch ($Model) {
     "cohere-2b-int8" { "--texto" }
     "none" { "--comando" }
