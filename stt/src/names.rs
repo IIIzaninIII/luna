@@ -2,6 +2,7 @@
 //! list could be; whether the audio supports it is for the model to say (see `Stt::transcribe`).
 
 use std::ops::Range;
+use std::path::Path;
 
 /// A stretch of the text that sounds or looks like a name of the list.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +86,49 @@ pub fn candidates(text: &str, names: &[String]) -> Vec<Candidate> {
     found
 }
 
+/// The list in a file, in UTF-8 or as Windows PowerShell 5.1 writes it, in UTF-16. A name in any other encoding is left
+/// out, with a warning: guessing would write it wrong.
+pub fn read_file(file: &Path) -> Result<Vec<String>, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("read {}: {e}", file.display()))?;
+    let (names, unreadable): (Vec<_>, Vec<_>) = read_list(&decode(&bytes)).into_iter().partition(|n| !n.contains('\u{fffd}'));
+    if !unreadable.is_empty() {
+        let n = unreadable.len();
+        eprintln!("warning: {}: {n} name(s) not in UTF-8 left out; save the file as UTF-8", file.display());
+    }
+    Ok(names)
+}
+
+/// `>>` does not look at what is in the file: Windows PowerShell 5.1 adds UTF-16, and the other shells UTF-8. Nor does it
+/// end a last line that had no end.
+fn decode(bytes: &[u8]) -> String {
+    let utf16 = |b: &[u8], unit: fn([u8; 2]) -> u16| {
+        String::from_utf16_lossy(&b.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect::<Vec<_>>())
+    };
+    let (mut wide, mut rest) = match bytes {
+        [0xfe, 0xff, rest @ ..] => return utf16(rest, u16::from_be_bytes),
+        [0xff, 0xfe, rest @ ..] => (true, rest),
+        _ => (false, bytes),
+    };
+    // the second byte of a letter in UTF-16, up to U+08FF: names in UTF-8 have none of these
+    let high = |b: &u8| *b < 9;
+    let mut text = String::new();
+    while !rest.is_empty() {
+        let end = if wide {
+            // an end of line with none beside it is in UTF-8, which starts after the last one before it
+            let alone = |&i: &usize| rest[i] == b'\n' && !high(&rest[i - 1]) && !rest.get(i + 1).is_some_and(high);
+            let line = (1..rest.len()).find(alone);
+            line.map_or(rest.len(), |i| rest[..i].iter().rposition(high).map_or(0, |last| last + 1))
+        } else {
+            rest.iter().position(high).map_or(rest.len(), |second| second.saturating_sub(1))
+        };
+        let part = &rest[..end];
+        text += &if wide { utf16(part, u16::from_le_bytes) } else { String::from_utf8_lossy(part).into_owned() };
+        text.push('\n');
+        (wide, rest) = (!wide, &rest[end..]);
+    }
+    text
+}
+
 /// One name per line; empty lines and lines starting with # do not count.
 pub fn read_list(text: &str) -> Vec<String> {
     text.trim_start_matches('\u{feff}')
@@ -134,5 +178,42 @@ mod tests {
     #[test]
     fn list_skips_comments() {
         assert_eq!(read_list("\u{feff}# cantores\nDjavan\n\n  Marisa Monte \n"), ["Djavan", "Marisa Monte"]);
+    }
+
+    #[test]
+    fn list_is_read_as_windows_writes_it() {
+        let list = "Djavan\r\nÉrica\r\n";
+        let little: Vec<u8> = list.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let big: Vec<u8> = list.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for bytes in [
+            list.as_bytes().to_vec(),
+            [b"\xef\xbb\xbf", list.as_bytes()].concat(),
+            [b"\xff\xfe", &little[..]].concat(),
+            [b"\xfe\xff", &big[..]].concat(),
+        ] {
+            assert_eq!(read_list(&decode(&bytes)), ["Djavan", "Érica"], "{bytes:x?}");
+        }
+        // `>>` in PowerShell 5.1, on a UTF-8 file: with an end in its last line, or not
+        for sao in ["São\r\n", "São\n", "São"].map(str::as_bytes) {
+            assert_eq!(read_list(&decode(&[sao, &little].concat())), ["São", "Djavan", "Érica"]);
+            assert_eq!(read_list(&decode(&[sao, &little[16..]].concat())), ["São", "Érica"]);
+        }
+        let far: Vec<u8> = "Łukasz\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(read_list(&decode(&[b"Gal\n", &far[..]].concat())), ["Gal", "Łukasz"]);
+        // and in the others, on a file of PowerShell 5.1, by turns
+        for (end, other) in [(little.len(), "São\r\nGal\r\n"), (little.len() - 4, "São\nGal\n")] {
+            let turns = [b"\xff\xfe", &little[..end], other.as_bytes(), &little, other.as_bytes()].concat();
+            assert_eq!(read_list(&decode(&turns)), ["Djavan", "Érica", "São", "Gal", "Djavan", "Érica", "São", "Gal"]);
+        }
+        assert_eq!(read_list(&decode(b"\xff\xfeGal\r\n")), ["Gal"]);
+    }
+
+    #[test]
+    fn a_name_in_another_encoding_is_left_out() {
+        let file = std::env::temp_dir().join(format!("luna_stt_names_{}.txt", std::process::id()));
+        std::fs::write(&file, b"Djavan\r\n\xc9rica\r\nMarisa Monte").unwrap(); // Set-Content in PowerShell 5.1
+        assert_eq!(read_file(&file).unwrap(), ["Djavan", "Marisa Monte"]);
+        std::fs::remove_file(&file).unwrap();
+        assert!(read_file(&file).is_err());
     }
 }

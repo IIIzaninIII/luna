@@ -26,10 +26,14 @@ each one that has a `wav`:
 ```
 {"comando":true,"parte":1,"dur_s":5.392,"motivo":"silencio","wav":"...","texto":"Toca aquela música do... Como que é o nome? Do Djavan.","confianca":0.952,"nomes":[{"de":"Javan","para":"Djavan","ganho":-4.1}],"stt_ms":849.0}
 ```
-`duvidoso` marks what is probably not a command; the text still comes, and who receives it decides. The last piece
-of a long speech also brings `texto_completo`.
+`duvidoso` marks what is probably not a command, or a text that the model, in a loop, never finished. The text
+still comes, and who receives it decides. Less than 0.2 s of audio, or only zeros, does not go to the model and has
+no text. The last piece of a long speech also brings `texto_completo`, with all of them. There, `texto` and
+`confianca` are of the last piece alone, `duvidoso` means that no piece was clear, and `partes_com_erro` says how
+many are missing or were cut in a loop.
 
-Names go in `nomes.txt`, one per line, in the root of the repository (git ignores it) or wherever `--names` says.
+Names go in `nomes.txt`, one per line, saved as UTF-8, in the root of the repository (git ignores it) or wherever
+`--names` says.
 `--model cohere-nano-int8` is the light option. Every option: `luna_stt --help`.
 
 As a library: `Stt::open(&environment, folder, Options::default())`, then `transcribe(&samples)`. It uses the same
@@ -59,4 +63,5 @@ them: expect somewhat less elsewhere.
 
 ## License
 
-Apache 2.0 (see `../LICENSE` and `NOTICE`). Audio, transcripts and model weights are never in this repository.
+Apache 2.0 (see `../LICENSE` and `NOTICE`). Audio, transcripts and model weights are never in this repository; the
+one exception is the public-domain speech that the CI runs on (see `../NOTICE`).

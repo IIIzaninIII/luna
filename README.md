@@ -29,6 +29,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 The script downloads the speech model and ONNX Runtime into this folder (3.2 GB), checks each file, and builds the engine.
 With `-Model cohere-nano-int8` it is 0.8 GB, and with `-Model none` there is no text, only the cut command.
+Run it again after a `git pull`: it checks what is already here and downloads only what is missing or wrong.
 
 ## Use
 
@@ -44,10 +45,14 @@ Say "ei luna" and a command. The text is in the `transcricao` line:
 {"transcricao": true, "final": true, "parte": 1, "texto": "Toca aquela música do... como que é o nome? Do Djavan.", "confianca": 0.94, "nomes": [{"de": "Javan", "para": "Djavan", "ganho": -3.5}], "stt_ms": 716, ...}
 ```
 
-- `"duvidoso": true` marks what is probably noise. The text still comes, and who receives it decides.
-- Long speech comes in pieces (`"final": false`), and the last line has all of it in `texto_completo`.
-- **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line. Git ignores the file.
-- The 50 newest commands are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav` keeps none.
+- `"duvidoso": true` marks what is probably noise, or a text that the model, in a loop, never finished. The text still
+  comes, and who receives it decides.
+- Long speech comes in pieces (`"final": false`), and the last line has all of it in `texto_completo`. In that line
+  `texto` and `confianca` are of the last piece alone, `duvidoso` means that no piece was clear, and
+  `partes_com_erro` says how many are missing or were cut in a loop.
+- **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line, saved as UTF-8. Git ignores the file.
+- The 50 newest commands (500 MB at most) are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav`
+  keeps none. Files with other names in that folder are never deleted.
 - `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.
   `--help` shows everything.
 
@@ -62,6 +67,7 @@ folder of each step and in [`engine/REPORT.md`](engine/REPORT.md).
 | false alarms in 16.4 h of Portuguese speech | 0.06 per hour |
 | commands with hesitations cut in the middle | 0 of 60 |
 | end of speech → command closed | median 0.26 s, mean 0.87 s |
+| command closed within a minute with a TV talking, as loud as it was / 10 dB lower (some of the TV may come along) | 18 of 24 / 24 of 24 |
 | command closed → text | 0.4 to 0.7 s |
 | words wrong, over 540 clips clean and with noise | 2.2% |
 | commands with no error, in the same clips | 89% |
@@ -85,6 +91,6 @@ came along.
 
 ## License
 
-Apache 2.0 (see `LICENSE` and `NOTICE`, which lists the models and what is downloaded, with their licenses). The "ei luna" model was
-trained partly with synthetic voices from XTTS-v2, whose license does not allow commercial use. No recording, name
-or transcript of the owner is in this repository.
+Apache 2.0 (see `LICENSE` and `NOTICE`, which lists the models, the speech that the CI runs on and what is downloaded,
+with their licenses). The "ei luna" model was trained partly with synthetic voices from XTTS-v2, whose license does not
+allow commercial use. No recording, name or transcript of the owner is in this repository.

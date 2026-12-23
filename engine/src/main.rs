@@ -8,7 +8,7 @@
 //!   luna_engine --protocol             raw int16 on stdin, JSON lines on stdout
 //!                                      (the protocol of the comparison harness's Python workers)
 //! Options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --json out.json  --record a.wav
-//!          --no-eco (no lower priority, no EcoQoS, no memory trimming)  --verbose
+//!          --no-eco (no EcoQoS, no memory trimming, the priority it was started with)  --verbose
 //!          --mine DIR [--collect 0.3]  (phase C: saves audio and score of every near trigger; see mining.rs)
 //!          --micro X_micro_audio.onnx [--suspect 0.1]  (phase F: always-on micro → standard cascade)
 //!          --comando  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: ../vad)
@@ -21,7 +21,6 @@ mod mining;
 mod process;
 mod resample;
 mod text;
-mod wav;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +31,7 @@ use ort::session::Session;
 
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
 /// Silero VAD + Smart Turn and the command state machine live in ../vad.
-use luna_vad as turno;
+use luna_vad::{self as turno, wav};
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
 /// and loud TV (see wakeword/train/ei_luna_r2/RESULTS.md).
@@ -97,7 +96,7 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav)
-  --no-eco          does not lower the priority, turn on EcoQoS or trim memory
+  --no-eco          no EcoQoS and no memory trimming; keeps the priority it was started with
   --verbose         (--mic) prints the max score every 10 s
   --mine DIR        (--mic, --wav) saves 3 s before + 1 s after every score >= --collect
                     in DIR\\*.wav and DIR\\events.jsonl (phase C, false-alarm mining)
@@ -108,7 +107,7 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
                     JSON lines {\"fala_inicio\"...} and {\"comando\": true, \"motivo\": ..., \"wav\": ...}
                     (--protocol, --mic, --wav)
     --out DIR       folder for the command WAVs (default: comandos); --no-wav writes none
-    --keep N        keeps the N newest WAVs in --out (default 50)
+    --keep N        keeps the N newest commands in --out (default 50), up to 500 MB; other WAVs there are not touched
     --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
     --pause-ms MS        silence that asks Smart Turn (default 250)
     --reask-ms A,B       further asks in the same pause (default 500; \"none\" for none)
@@ -119,13 +118,18 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
     --story-silence-ms MS ends a story without Smart Turn after this silence (default 3000)
     --min-speech-ms MS   speech that opens the command (default 100)
     --min-command-ms MS  a command with less speech than this waits: more speech joins it, else it is
-                         delivered after --long-silence-ms (default 450; 0 turns it off)
+                         delivered after --long-silence-ms (default 450; 0 turns it off). A piece of a long
+                         speech also waits for this much speech after it
     --pre-pad-ms MS      margin kept before the speech in the WAV (default 300)
     --turn-pre-ms MS     audio before the speech that Smart Turn sees (default 100)
     --wait-s S           no speech this long after the trigger: gives up (default 4)
     --max-s S            longest command (default 0: no limit)
-    --piece-s S          long speech comes in pieces: from S into a piece, the next pause cuts it (default 15)
-    --piece-max-s S      with no pause, cuts at the quietest moment by S (default 25)
+    --piece-s S          long speech comes in pieces: from S into a piece, the next pause of --pause-ms cuts it,
+                         if speech goes on after it (default 15)
+    --piece-max-s S      with no pause, cuts at the quietest moment by S; in a silence, up to 5 s later (default 25)
+    --far-db DB          voices this much weaker than the command's own (its loudest in the first 3 s) are only
+                         background, like a TV: they do not keep it open (default 12; 0 turns this off)
+    --far-s S            nothing but background, or silence, for this long ends the command (default 5; 0 turns this off)
     --vad-threshold P    speech threshold (default 0.5; leaves speech below P - 0.15)
     --vad-model X / --turn-model X   (default models/silero_vad_16k_op15.onnx,
                     models/smart-turn-v3.2-cpu.onnx)
@@ -134,10 +138,12 @@ usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --p
     --trim-end-ms MS (--wav) drops the end of the file (e.g. the click of the key that stopped it)
   --texto           --comando, and after each piece a JSON line with what was said, from Cohere Transcribe 2
                     on the CPU: {\"transcricao\": true, \"final\": .., \"texto\": .., \"confianca\": ..}
-                    (\"duvidoso\": probably noise; \"texto_completo\": all the pieces of a long speech)
+                    (\"duvidoso\": probably noise, or a text that the model, in a loop, never finished; in the last
+                    line of a long speech, \"texto_completo\" has all its pieces and \"partes_com_erro\" how many
+                    are missing or were cut in a loop)
     --stt-model M        folder of the model, or its name in models\\ (default cohere-2b-int8; cohere-nano-int8 is lighter)
-    --names FILE         names the text may have, one per line (default: nomes.txt next to the exe or in this
-                         repository, if there is one)
+    --names FILE         names the text may have, one per line, in UTF-8 (default: nomes.txt next to the exe or in
+                         this repository, if there is one)
   --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
                     speech (1 s replayed on waking); cannot be used with --micro";
 
@@ -258,6 +264,8 @@ fn read_options() -> Result<Options, String> {
             "--max-s" => o.params.max_s = number(value(&mut a, "--max-s")?, "--max-s")?,
             "--piece-s" => o.params.piece_s = number(value(&mut a, "--piece-s")?, "--piece-s")?,
             "--piece-max-s" => o.params.piece_max_s = number(value(&mut a, "--piece-max-s")?, "--piece-max-s")?,
+            "--far-db" => o.params.far_db = number(value(&mut a, "--far-db")?, "--far-db")?,
+            "--far-s" => o.params.far_s = number(value(&mut a, "--far-s")?, "--far-s")?,
             "--vad-threshold" => {
                 o.params.threshold = number(value(&mut a, "--vad-threshold")?, "--vad-threshold")?;
                 o.params.neg_threshold = (o.params.threshold - 0.15).max(0.01);
@@ -319,8 +327,7 @@ fn stt_folder(model: &Path) -> PathBuf {
 fn read_names(o: &Options) -> Result<Vec<String>, String> {
     let default = || Some(default_file("nomes.txt")).filter(|p| p.exists());
     let Some(file) = o.names.clone().or_else(default) else { return Ok(Vec::new()) };
-    let list = std::fs::read_to_string(&file).map_err(|e| format!("read {}: {e}", file.display()))?;
-    Ok(luna_stt::names::read_list(&list))
+    luna_stt::names::read_file(&file)
 }
 
 fn ort_path(o: &Options) -> PathBuf {
@@ -426,10 +433,11 @@ fn send(line: &str) -> Result<(), String> {
     writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| format!("stdout: {e}"))
 }
 
-/// Turns --comando events into JSON lines and writes the command WAVs (keeping the newest --keep).
+/// Turns --comando events into JSON lines and writes the command WAVs.
 struct CommandOut {
-    dir: Option<PathBuf>,
-    keep: usize,
+    folder: Option<wav::Folder>,
+    /// The last WAV could not be written, and stderr already says so.
+    failing: bool,
     /// --wav: names the WAVs after the input file and the position (reproducible); otherwise the time
     stem: Option<String>,
     /// --texto
@@ -438,27 +446,25 @@ struct CommandOut {
 
 impl CommandOut {
     fn new(o: &Options, env: &ort::environment::Environment, stem: Option<String>) -> Result<Self, String> {
-        if let Some(d) = &o.out_dir {
-            std::fs::create_dir_all(d).map_err(|e| format!("create {}: {e}", d.display()))?;
-        }
+        let folder = o.out_dir.as_ref().map(|d| wav::Folder::open(d, o.keep)).transpose()?;
         let text = if o.texto {
             let options = luna_stt::Options { names: read_names(o)?, ..Default::default() };
             let eco = o.eco && stem.is_none(); // --wav never calls economize()
-            let folder = stt_folder(&o.stt_model);
-            if !folder.is_dir() {
+            let model = stt_folder(&o.stt_model);
+            if !model.is_dir() {
                 let name = o.stt_model.display();
                 return Err(format!("speech model not found: {name} (install.ps1 -Model {name} downloads it)"));
             }
-            Some(text::Writer::start(env, &folder, options, eco)?)
+            Some(text::Writer::start(env, &model, options, eco)?)
         } else {
             None
         };
-        Ok(CommandOut { dir: o.out_dir.clone(), keep: o.keep, stem, text })
+        Ok(CommandOut { folder, failing: false, stem, text })
     }
 
     /// The event's line, and then its audio to the text thread.
-    fn emit(&self, ev: turno::Event) -> Result<(), String> {
-        send(&self.line(&ev)?)?;
+    fn emit(&mut self, ev: turno::Event) -> Result<(), String> {
+        send(&self.line(&ev))?;
         if let Some(t) = &self.text {
             t.event(ev);
         }
@@ -472,9 +478,9 @@ impl CommandOut {
         }
     }
 
-    fn line(&self, ev: &turno::Event) -> Result<String, String> {
+    fn line(&mut self, ev: &turno::Event) -> String {
         let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
-        Ok(match *ev {
+        match *ev {
             turno::Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
             turno::Event::Dropped { start, end } => {
                 format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
@@ -483,9 +489,9 @@ impl CommandOut {
                 format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
             }
             turno::Event::Partial { trigger, cut: ref c } => {
-                let wav = self.save(c)?;
+                let wav = self.save(c);
                 format!(
-                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -494,10 +500,10 @@ impl CommandOut {
                 )
             }
             turno::Event::Command { reason, trigger, cut: Some(ref c) } => {
-                let wav = self.save(c)?;
+                let wav = self.save(c);
                 let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
                 format!(
-                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, \"wav\": {wav}}}",
+                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -507,35 +513,29 @@ impl CommandOut {
                     s(trigger)
                 )
             }
-        })
-    }
-
-    /// Writes the piece's WAV (when there is an --out folder) and returns its path as JSON.
-    fn save(&self, c: &turno::Cut) -> Result<String, String> {
-        let Some(d) = &self.dir else { return Ok("null".into()) };
-        let name = match &self.stem {
-            Some(st) => format!("{st}_{:07}ms.wav", c.start * 1000 / RATE as u64),
-            None => format!("{}.wav", process::stamp()),
-        };
-        let path = d.join(name);
-        wav::Recorder::create(&path)?.write(&c.audio)?;
-        self.prune(d);
-        Ok(json_text(&path.to_string_lossy()))
-    }
-
-    /// Deletes the oldest WAVs beyond --keep (names sort by time).
-    fn prune(&self, dir: &Path) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut wavs: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
-            .collect();
-        if wavs.len() <= self.keep {
-            return;
         }
-        wavs.sort();
-        for p in &wavs[..wavs.len() - self.keep] {
-            let _ = std::fs::remove_file(p);
+    }
+
+    /// Writes the piece's WAV (when there is an --out folder) and returns what the line says about it. A WAV that
+    /// cannot be written must not stop the assistant: --texto does not even need it.
+    fn save(&mut self, c: &turno::Cut) -> String {
+        let Some(folder) = &mut self.folder else { return "\"wav\": null".into() };
+        let name = match &self.stem {
+            Some(st) => format!("{st}_{:07}ms", c.start * 1000 / RATE as u64),
+            None => process::stamp(),
+        };
+        match folder.save(&name, c.part, &c.audio) {
+            Ok(path) => {
+                self.failing = false;
+                format!("\"wav\": {}", json_text(&path.to_string_lossy()))
+            }
+            Err(e) => {
+                if !self.failing {
+                    eprintln!("{} the command WAVs cannot be written: {e}", process::now());
+                    self.failing = true;
+                }
+                format!("\"wav\": null, \"erro\": {}", json_text(&e))
+            }
         }
     }
 }
@@ -626,7 +626,7 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
     if scores.is_empty() {
         return Err("audio shorter than 80 ms".into());
     }
-    if let Some(m) = &miner {
+    if let Some(m) = miner.as_mut() {
         m.status()?;
     }
     let dur = audio.len() as f64 / RATE as f64;
@@ -691,7 +691,7 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         cmd.trace_vad();
     }
     let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let out = CommandOut::new(o, env, Some(stem))?;
+    let mut out = CommandOut::new(o, env, Some(stem))?;
     let (mut spent_wake, mut spent_cmd) = (Duration::ZERO, Duration::ZERO);
     if o.no_trigger {
         for ev in cmd.trigger(0)? {
@@ -724,6 +724,10 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
         }
         out.finish(); // offline the audio does not wait: the text goes right after its command
     }
+    if let Some(ev) = cmd.end(turno::Reason::End) {
+        out.emit(ev)?;
+        out.finish();
+    }
     let dur = audio.len() as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
     let asks = cmd.turn_asks.max(1);
@@ -751,7 +755,9 @@ fn wav_command_mode(o: &Options, env: &ort::environment::Environment, file: &Pat
 fn protocol_mode(o: &Options) -> Result<(), String> {
     const BLOCK: usize = 320; // 20 ms, like the harness's workers
     if o.eco {
-        process::economize()?;
+        if let Err(e) = process::economize() {
+            eprintln!("warning: {e}");
+        }
     }
     let env = ort_environment(o)?;
     let mut trigger = new_trigger(o, &env, true)?;
@@ -760,16 +766,17 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
         process::trim_memory();
     }
     // after the trim: the pages of the speech model must stay in memory
-    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
+    let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
     send("{\"pronto\": true}")?;
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
     let mut block = [0i16; BLOCK];
     let (mut pos, mut spent, mut spent_cmd) = (0u64, Duration::ZERO, Duration::ZERO);
     let mut next_status = 10 * RATE as u64;
-    loop {
-        if input.read_exact(&mut bytes).is_err() {
-            break; // end of input (or an incomplete block)
+    let ended = loop {
+        if let Err(e) = input.read_exact(&mut bytes) {
+            // the normal end leaves nothing to read, or an incomplete block
+            break if e.kind() == std::io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(format!("stdin: {e}")) };
         }
         for (s, b) in block.iter_mut().zip(bytes.chunks_exact(2)) {
             *s = i16::from_le_bytes([b[0], b[1]]);
@@ -778,7 +785,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
         let t0 = Instant::now();
         let (_, det) = trigger.process(&block)?;
         spent += t0.elapsed();
-        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
             let t1 = Instant::now();
             let evs = c.feed(&block)?;
             spent_cmd += t1.elapsed();
@@ -788,7 +795,7 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
         }
         if let Some(d) = det {
             send(&format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2)))?;
-            if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+            if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                 let t1 = Instant::now();
                 let evs = c.trigger(d.pos)?;
                 spent_cmd += t1.elapsed();
@@ -808,14 +815,25 @@ fn protocol_mode(o: &Options) -> Result<(), String> {
                 send(&format!("{{\"status\": true, \"ms_por_s\": {:?}}}", round_to(ms, 2)))?;
             }
         }
-    }
-    if let Some(w) = &cmd_out {
+    };
+    if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
+        if let Some(ev) = c.end(turno::Reason::End) {
+            w.emit(ev)?;
+        }
         w.finish();
     }
-    Ok(())
+    ended
 }
 
 // ---------------------------------------------------------------- --mic
+
+/// --record: an error ends the recording, not the listening.
+fn record(recorder: &mut Option<wav::Recorder>, block: &[i16]) {
+    if let Some(Err(e)) = recorder.as_mut().map(|g| g.write(block)) {
+        eprintln!("{} --record stopped: {e}", process::now());
+        *recorder = None;
+    }
+}
 
 fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
     if o.eco {
@@ -826,7 +844,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
     let env = ort_environment(o)?;
     let mut trigger = new_trigger(o, &env, false)?;
     let mut cmd = new_comando(o, &env)?;
-    let cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
+    let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
     eprintln!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
@@ -860,12 +878,6 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         }
         let mut res = (cap.rate as usize != RATE).then(|| resample::Resampler::new(cap.rate));
         trigger.reset();
-        if let Some(c) = cmd.as_mut() {
-            c.cancel();
-        }
-        if let Some(t) = cmd_out.as_ref().and_then(|w| w.text.as_ref()) {
-            t.forget();
-        }
         let (mut window_max, mut window_samples) = (0f32, 0usize);
         let mut samples_since_open = 0usize;
         loop {
@@ -879,11 +891,9 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                     block.clear();
                     block.extend(audio16.iter().map(|&v| resample::to_i16(v)));
                     let (score, det) = trigger.process(&block)?;
-                    if let Some(g) = recorder.as_mut() {
-                        g.write(&block)?;
-                    }
-                    if let Some(m) = miner.as_mut() {
-                        m.feed(&block, score)?;
+                    record(&mut recorder, &block);
+                    if let Some(Err(e)) = miner.as_mut().map(|m| m.feed(&block, score)) {
+                        eprintln!("{} --mine could not write: {e}", process::now());
                     }
                     // 2 s after opening the microphone, give back the pages used only while loading
                     // (model, ORT, WASAPI): the working set drops from ~46 to ~19 MB and stays there.
@@ -894,14 +904,14 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                             process::trim_memory();
                         }
                     }
-                    if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+                    if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                         for ev in c.feed(&block)? {
                             w.emit(ev)?;
                         }
                     }
                     if let Some(d) = det {
                         println!("{} detection score={:.2} (t={:.2} s)", process::now(), d.score, d.pos as f64 / RATE as f64);
-                        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_ref()) {
+                        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
                             for ev in c.trigger(d.pos)? {
                                 w.emit(ev)?;
                             }
@@ -934,6 +944,12 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+        // the audio has a gap here: the command in progress ends with what was already said
+        if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
+            if let Some(ev) = c.end(turno::Reason::Lost) {
+                w.emit(ev)?;
+            }
+        }
         drop(cap);
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -949,5 +965,25 @@ fn main() {
     if let Err(e) = r {
         eprintln!("error: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_ends_only_the_recording() {
+        let path = std::env::temp_dir().join(format!("luna_record_{}.wav", std::process::id()));
+        let mut recorder = Some(wav::Recorder::create(&path).unwrap());
+        record(&mut recorder, &[1; 160]);
+        assert!(recorder.is_some());
+        let other = std::fs::File::open(&path).unwrap();
+        other.lock().unwrap(); // as another program could: writing to the file is now an error
+        record(&mut recorder, &[2; 160]);
+        assert!(recorder.is_none());
+        drop(other);
+        assert_eq!(wav::read(&path).unwrap().0, [1; 160]);
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -5,6 +5,7 @@ __pycache__/
 
 # Never in this repository: model weights, the owner's voice, and what was transcribed from it
 /stt_bench/data/
+/stt_bench/data.*
 /stt_bench/out/
 *.wav
 *.flac

@@ -1,7 +1,9 @@
-//! Minimal reader for mono int16 PCM WAV. Other sample rates are accepted too (the caller resamples
-//! them, through the same path as the microphone).
+//! Minimal reader and writer for mono int16 PCM WAV, and the folder of the command WAVs. The reader accepts other
+//! sample rates too (the caller resamples them, through the same path as the microphone).
 
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Returns (samples, rate).
 pub fn read(path: &Path) -> Result<(Vec<i16>, u32), String> {
@@ -54,11 +56,13 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn create(path: &Path) -> Result<Self, String> {
-        let mut g = Recorder {
-            file: std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?,
-            bytes: 0,
-        };
-        g.header().map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::File::create(path).and_then(Self::on).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// In a file that was just created.
+    fn on(file: std::fs::File) -> std::io::Result<Self> {
+        let mut g = Recorder { file, bytes: 0 };
+        g.header()?;
         Ok(g)
     }
 
@@ -90,5 +94,288 @@ impl Recorder {
         self.file.write_all(&data).map_err(|e| format!("write wav: {e}"))?;
         self.bytes += data.len() as u32;
         self.header().map_err(|e| format!("write wav: {e}"))
+    }
+}
+
+/// All the command WAVs together stay below this (about 4 h of speech): one command may go on for hours.
+const MOST_BYTES: u64 = 500_000_000;
+
+/// The folder of the command WAVs, where only the newest commands stay. It only ever deletes files with a name the
+/// programs give (see [`command_of`]): the folder may have other recordings.
+pub struct Folder {
+    dir: PathBuf,
+    keep: usize,
+    most_bytes: u64,
+    /// The name of the command being written.
+    last: String,
+    /// The commands in the folder and their last change, oldest first, in the order this run found them. Dates are not
+    /// enough to tell the newest: the clock may go back.
+    order: Vec<(String, SystemTime)>,
+}
+
+impl Folder {
+    /// Creates the folder if it is not there. `keep`: how many commands stay in it.
+    pub fn open(dir: &Path, keep: usize) -> Result<Self, String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let (dir, keep) = (dir.to_path_buf(), keep.max(1));
+        Ok(Folder { dir, keep, most_bytes: MOST_BYTES, last: String::new(), order: Vec::new() })
+    }
+
+    /// Writes a piece of a command and returns its path. `name` is for the first piece; the others get that same
+    /// name and their number, because a command is kept or deleted whole.
+    pub fn save(&mut self, name: &str, part: u32, audio: &[i16]) -> Result<PathBuf, String> {
+        let file = if part > 1 && !self.last.is_empty() {
+            format!("{}_{part}.wav", self.last)
+        } else {
+            self.last = name.into();
+            format!("{name}.wav")
+        };
+        let path = self.dir.join(file);
+        if write(&path, audio).is_err() {
+            // someone may have deleted or renamed the folder since the last command
+            let _ = std::fs::create_dir_all(&self.dir);
+            write(&path, audio)?;
+        }
+        if part <= 1 {
+            // a file heard again gives the same names: the other pieces of the last time are not of this command
+            let _ = (2..).try_for_each(|n| std::fs::remove_file(self.dir.join(format!("{name}_{n}.wav"))));
+        }
+        self.prune();
+        Ok(path)
+    }
+
+    /// Deletes the oldest commands beyond `keep` and [`MOST_BYTES`], never the last one.
+    fn prune(&mut self) {
+        let Ok(files) = std::fs::read_dir(&self.dir) else { return };
+        // of each command: last change, bytes and files
+        let mut commands: BTreeMap<String, (SystemTime, u64, Vec<PathBuf>)> = BTreeMap::new();
+        for file in files.flatten() {
+            let (Some(name), Ok(data)) = (command_of(&file.file_name().to_string_lossy()), file.metadata()) else { continue };
+            let c = commands.entry(name).or_insert((SystemTime::UNIX_EPOCH, 0, Vec::new()));
+            c.0 = c.0.max(data.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+            c.1 += data.len();
+            c.2.push(file.path());
+        }
+        // what is new here, or changed, is from another run: older than the last command, and only than that one
+        let last = self.last.to_lowercase();
+        self.order.retain(|(name, date)| *name != last && commands.get(name).is_some_and(|c| c.0 == *date));
+        let known: HashSet<&String> = self.order.iter().map(|(name, _)| name).collect();
+        let mut new: Vec<_> = commands.iter().map(|(name, c)| (name.clone(), c.0)).collect();
+        new.retain(|(name, _)| !known.contains(name));
+        new.sort_by_key(|(name, date)| (*name == last, *date));
+        self.order.extend(new);
+        let mut total = 0;
+        for (i, (name, _)) in self.order.iter().rev().enumerate() {
+            let Some((_, bytes, files)) = commands.get(name) else { continue };
+            total += bytes;
+            if i >= self.keep || (i > 0 && total > self.most_bytes) {
+                for file in files {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
+        }
+    }
+}
+
+/// A whole 16 kHz WAV, or none: what is left of one that failed is deleted.
+fn write(path: &Path, audio: &[i16]) -> Result<(), String> {
+    fill(std::fs::File::create(path), path, audio)
+}
+
+/// The same, but never over another file: false if there is one with this name.
+pub fn write_new(path: &Path, audio: &[i16]) -> Result<bool, String> {
+    match std::fs::File::create_new(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        file => fill(file, path, audio).map(|()| true),
+    }
+}
+
+fn fill(file: std::io::Result<std::fs::File>, path: &Path, audio: &[i16]) -> Result<(), String> {
+    let error = |e| format!("{}: {e}", path.display());
+    let file = file.map_err(error)?; // a file that is there and cannot be replaced is left alone
+    let done = Recorder::on(file).map_err(error).and_then(|mut wav| wav.write(audio));
+    if done.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    done
+}
+
+/// The command a WAV belongs to, if the programs wrote it: `20261222_101530_123.wav` (live; the clips of --mine have
+/// four digits in the end) or `<file>_0000724ms.wav` (--wav, --stdin), with `_2`, `_3`... in the pieces after the first.
+fn command_of(file: &str) -> Option<String> {
+    let file = file.to_lowercase();
+    let name = file.strip_suffix(".wav")?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let first = |name: &str| {
+        let parts: Vec<&str> = name.split('_').collect();
+        let live = parts.iter().map(|s| s.len()).eq([8, 6, 3]) && parts.iter().all(|s| digits(s));
+        let position = name.strip_suffix("ms").and_then(|n| n.rsplit_once('_'));
+        live || position.is_some_and(|(_, at)| at.len() >= 7 && digits(at))
+    };
+    match name.rsplit_once('_') {
+        Some((command, part)) if digits(part) && first(command) => Some(command.into()),
+        _ => first(name).then(|| name.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty folder of its own for each test.
+    fn empty(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("luna_vad_{test}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn only_the_names_the_programs_give_are_commands() {
+        let of = |file: &str| command_of(file);
+        assert_eq!(of("20261222_101530_123.wav").as_deref(), Some("20261222_101530_123"));
+        assert_eq!(of("20261222_101530_123_2.wav").as_deref(), Some("20261222_101530_123"));
+        assert_eq!(of("Minha fala_0000724ms.WAV").as_deref(), Some("minha fala_0000724ms"));
+        assert_eq!(of("a_b_12345678ms_13.wav").as_deref(), Some("a_b_12345678ms"));
+        for other in [
+            "20261222_101530_0001.wav", // --mine
+            "20261222_101530.wav",
+            "20261222_101530_123_.wav",
+            "20261222_101530_123.flac",
+            "20261222_101530_abc.wav",
+            "recording_724ms.wav",
+            "ms.wav",
+            "0000724ms.wav",
+            "_2.wav",
+            ".wav",
+            "luna 1.wav",
+        ] {
+            assert_eq!(of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn old_commands_go_whole_and_nothing_else_goes() {
+        let dir = empty("prune");
+        for other in ["luna.wav", "zz.wav", "20261222_101530_0001.wav"] {
+            std::fs::write(dir.join(other), b"mine").unwrap();
+        }
+        // from before this run, though their dates are still to come: these only tell which of the two is older
+        for (name, s) in [("zz_0000000ms.wav", 1_000_000), ("yy_0000000ms.wav", 2_000_000)] {
+            std::fs::write(dir.join(name), b"old").unwrap();
+            let old = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
+            old.set_modified(SystemTime::now() + std::time::Duration::from_secs(s)).unwrap();
+        }
+        let ours = |dir: &Path| names(dir).into_iter().filter(|n| command_of(n).is_some()).collect::<Vec<_>>();
+        let mut folder = Folder::open(&dir, 2).unwrap();
+        folder.save("20261222_101530_100", 1, &[1; 160]).unwrap();
+        assert_eq!(ours(&dir), ["20261222_101530_100.wav", "yy_0000000ms.wav"]);
+        for (name, part) in [("", 2), ("", 3), ("20261222_101531_200", 1)] {
+            let path = folder.save(name, part, &[1; 160]).unwrap();
+            assert!(path.exists());
+        }
+        assert_eq!(
+            ours(&dir),
+            ["20261222_101530_100.wav", "20261222_101530_100_2.wav", "20261222_101530_100_3.wav", "20261222_101531_200.wav"]
+        );
+        // the clock went back: the newest is still the last one written
+        assert!(folder.save("20250101_000000_000", 1, &[1; 160]).unwrap().exists());
+        assert_eq!(ours(&dir), ["20250101_000000_000.wav", "20261222_101531_200.wav"]);
+        // one deleted by hand does not take a place
+        std::fs::remove_file(dir.join("20250101_000000_000.wav")).unwrap();
+        folder.save("20261222_101532_300", 1, &[1; 160]).unwrap();
+        assert_eq!(ours(&dir), ["20261222_101531_200.wav", "20261222_101532_300.wav"]);
+        // the same one again, in fewer pieces: a file heard twice with other options
+        for (name, part) in [("", 2), ("", 3), ("20261222_101532_300", 1)] {
+            folder.save(name, part, &[1; 160]).unwrap();
+        }
+        assert_eq!(ours(&dir), ["20261222_101531_200.wav", "20261222_101532_300.wav"]);
+        assert_eq!(names(&dir).len(), 5);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_last_command_may_be_larger_than_the_limit() {
+        let dir = empty("bytes");
+        let mut folder = Folder { most_bytes: 1000, ..Folder::open(&dir, 50).unwrap() };
+        for name in ["20261222_101530_100", "20261222_101531_100", "20261222_101532_100"] {
+            folder.save(name, 1, &[1; 160]).unwrap(); // 364 bytes
+        }
+        assert_eq!(names(&dir), ["20261222_101531_100.wav", "20261222_101532_100.wav"]);
+        folder.save("", 2, &[1; 1600]).unwrap();
+        assert_eq!(names(&dir), ["20261222_101532_100.wav", "20261222_101532_100_2.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_commands_of_another_run_are_as_new_as_they_are() {
+        let dir = empty("two_runs");
+        let (mut live, mut file) = (Folder::open(&dir, 2).unwrap(), Folder::open(&dir, 2).unwrap());
+        let save = |folder: &mut Folder, name, part| {
+            folder.save(name, part, &[1; 160]).unwrap();
+            names(&dir)
+        };
+        save(&mut live, "20261222_101530_100", 1);
+        save(&mut live, "20261222_101531_100", 1);
+        assert_eq!(save(&mut file, "Luna_0000724ms", 1), ["20261222_101531_100.wav", "Luna_0000724ms.wav"]);
+        assert_eq!(save(&mut live, "20261222_101532_100", 1), ["20261222_101532_100.wav", "Luna_0000724ms.wav"]);
+        assert_eq!(save(&mut file, "Luna_0009000ms", 1), ["20261222_101532_100.wav", "Luna_0009000ms.wav"]);
+        // the command in progress is the newest one, whatever came from the other run since its first piece
+        save(&mut live, "20261222_101532_100", 2);
+        assert_eq!(
+            save(&mut live, "20261222_101533_100", 1),
+            ["20261222_101532_100.wav", "20261222_101532_100_2.wav", "20261222_101533_100.wav"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_another_run_is_still_writing_is_new() {
+        let dir = empty("still_writing");
+        let (mut live, mut file) = (Folder::open(&dir, 2).unwrap(), Folder::open(&dir, 2).unwrap());
+        live.save("20261222_101530_100", 1, &[1; 160]).unwrap();
+        file.save("luna_0000724ms", 1, &[1; 160]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50)); // the dates of files change 64 times a second
+        live.save("", 2, &[1; 160]).unwrap();
+        file.save("luna_0009000ms", 1, &[1; 160]).unwrap();
+        assert_eq!(names(&dir), ["20261222_101530_100.wav", "20261222_101530_100_2.wav", "luna_0009000ms.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_folder_comes_back() {
+        let dir = empty("gone");
+        let mut folder = Folder::open(&dir, 50).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let path = folder.save("20261222_101530_123", 1, &[7; 160]).unwrap();
+        assert_eq!(read(&path).unwrap(), (vec![7; 160], 16_000));
+        std::fs::remove_dir_all(&dir).unwrap();
+        // a file where the folder should be: an error, and nothing is left behind
+        std::fs::write(&dir, b"").unwrap();
+        assert!(folder.save("20261222_101531_123", 1, &[7; 160]).is_err());
+        std::fs::remove_file(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_protected_file_with_the_name_of_a_command_stays_as_it_is() {
+        let dir = empty("protected");
+        let path = dir.join("20261222_101530_123.wav");
+        std::fs::write(&path, b"mine").unwrap();
+        let free = std::fs::metadata(&path).unwrap().permissions();
+        let mut protected = free.clone();
+        protected.set_readonly(true);
+        std::fs::set_permissions(&path, protected).unwrap();
+        let mut folder = Folder::open(&dir, 50).unwrap();
+        assert!(folder.save("20261222_101530_123", 1, &[7; 160]).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+        assert!(folder.save("20261222_101531_123", 1, &[7; 160]).is_ok());
+        std::fs::set_permissions(&path, free).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

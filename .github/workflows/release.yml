@@ -45,6 +45,15 @@ jobs:
           .\luna_engine.exe --wav silence.wav --comando --no-wav
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
           Remove-Item silence.wav
+          # speech with a pause in the middle of a sentence, the same as in ci.yml
+          $lines = .\luna_engine.exe --wav ..\..\.github\speech.wav --no-trigger --comando --no-wav
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine failed on speech ($LASTEXITCODE)" }
+          $lines
+          $c = @($lines | ConvertFrom-Json | Where-Object comando)
+          if ($c.Count -ne 1 -or $c.motivo -ne "turno" -or
+              [Math]::Abs($c.inicio_s - 0.2) -gt 0.15 -or [Math]::Abs($c.fim_s - 11) -gt 0.2) {
+            throw "the speech should be one command, from 0.2 to 11 s, ended by Smart Turn"
+          }
 
       - name: Zip
         shell: pwsh

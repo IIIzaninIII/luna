@@ -33,9 +33,14 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco  --ve
 ```
 
 - **Mining (phase C, `src\mining.rs`):** with `--mine DIR`, every time the score goes above `--collect` (default 0.3)
-  the engine writes 3 s before and 1 s after to `DIR\<session>_<n>.wav` and a line to `DIR\events.jsonl` (max score,
+  the engine writes 3 s before and 1 s after to `DIR\<date_time>_<n>.wav` and a line to `DIR\events.jsonl` (max score,
   whether it fired at the threshold). Every 5 min a status line is added with the audio time heard, to compute FA/h.
-  The clips are labeled with `mining\label.py` (plays each one and asks correct/false).
+  The clips are labeled with `mining\label.py` (plays each one and asks correct/false). Several runs may share the
+  folder: a clip never replaces another, and each run counts its audio in a `session` of its own.
+- **A file that cannot be written does not stop `--mic`.** The engine says so on stderr and keeps listening: `--record`
+  ends there, and `--mine` loses that clip only (its WAV is whole or deleted, and gets a line after that). If the mining
+  folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
+  the program.
 
 - The model is an argument (`--model`, default `models\ei_luna_r2.onnx` with `--threshold` 0.45
   since the evening of 2026-12-19 (before that r1, at 0.4 and 0.45; see `train\ei_luna_r2\RESULTS.md`); before
@@ -67,7 +72,7 @@ Only the part around the model was rewritten in Rust:
 | The model | a `.onnx` file | the same file: `ei_luna_r2.onnx` was trained and exported with livekit-wakeword |
 | The streaming loop (`_Stream` in `model.py`) | Python | ported to Rust: 1280-sample (80 ms) blocks, `int16 / 32768`, state fed back through `<name>_out`, starts from zeros warmed up with 2 s of silence |
 | Trigger rule | threshold + 2 s minimum interval | the same |
-| Around it | none | microphone capture (WASAPI) and 48→16 kHz resampling, reconnection when the microphone drops, low priority and EcoQoS, the micro → standard cascade, trigger mining (`--mine`), the stdin/JSON protocol |
+| Around it | none | microphone capture (WASAPI) and 48→16 kHz resampling, reconnection when the microphone drops, EcoQoS, the micro → standard cascade, trigger mining (`--mine`), the stdin/JSON protocol |
 
 Measured on the four old T4 recordings, the per-frame difference from livekit in Python is at most 2.9e-8,
 and the detections are identical at 10 thresholds from 0.1 to 0.95 (below). From the microphone at 48 kHz,
@@ -90,8 +95,9 @@ format; a new format would need the engine updated.
 
 `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Verifier`, `Gate`,
 `Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
-(priority/EcoQoS), `src\wav.rs`, `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper log-mel, Smart Turn and
-the command state machine are the `luna_vad` crate ([`vad/`](../vad)). Scripts: `parity.py`, `measure.py`.
+(priority/EcoQoS), `src\text.rs` (`--texto`), `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper
+log-mel, Smart Turn, the command state machine and the WAV files are the `luna_vad` crate ([`vad/`](../vad)).
+Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)
 
@@ -184,8 +190,14 @@ whole process tree summed; `results\side_by_side.py`):
   (~10 ms, ~100×/s) and does not let us change it. The callback only averages the channels and gathers
   80 ms; the model thread wakes 12.5×/s (every 80 ms). Hence the ~119 context switches/s. Going lower would
   need our own WASAPI in polling mode (no event), reading every 80 ms: a possible improvement, outside cpal.
-- **Process:** `BELOW_NORMAL` priority + EcoQoS (`SetProcessInformation(ProcessPowerThrottling)`
+- **Process:** normal priority + EcoQoS (`SetProcessInformation(ProcessPowerThrottling)`
   with `EXECUTION_SPEED` and `IGNORE_TIMER_RESOLUTION`); no `timeBeginPeriod`. `--no-eco` turns it off.
+  Windows 10 has no `IGNORE_TIMER_RESOLUTION` and refuses the whole request because of it: the engine then asks for
+  `EXECUTION_SPEED` alone, and a failure is only a warning (simulated, not tested on a real Windows 10).
+  The priority was `BELOW_NORMAL`, and other programs using every core left the engine deaf: tied to 1, 2 and 4 cores
+  that other processes kept at 100%, it got less than 0.1 s of CPU in half a minute and heard 0 of 8 "ei luna".
+  At normal priority it heard all 8, and the commands came out 0.1 to 1.3 s after they were decided. It asks for the
+  normal priority because a process inherits a low one from whatever starts it, and Task Scheduler's is `BELOW_NORMAL`.
 - **EcoQoS caused audio loss.** With the whole process in EcoQoS, WASAPI flagged discontinuities
   (`DATA_DISCONTINUITY`, lost samples) 2–3 times per minute; without EcoQoS, none. Fix: the cpal capture
   thread leaves EcoQoS (`SetThreadInformation` in the first callback) and the WASAPI buffer went up to
@@ -357,14 +369,49 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   (`--story-silence-ms`). The 60 hesitation commands have at most 5.3 s of speech, so they do not change
   (0 cut, 866 ms), nor does the noise comparison (T6). The cost is about 1 s more to notice the end of a
   long speech.
-- **Pieces (since 2026-12-21).** Once a piece is 15 s long (`--piece-s`), the next pause cuts it in the
-  middle of the pause when speech comes back. With no pause by 25 s (`--piece-max-s`), it is cut at the
-  quietest block since 15 s. Each piece is a `{"parcial": true, "parte": n, ..}` line with its own WAV, and
-  the next one starts at the exact sample where it ended. The end of the command is the usual `comando`
-  line, carrying the last piece. Smart Turn still sees the last 8 s, across pieces. Memory holds only the
-  current piece, so speech can go on for hours. A `novo_gatilho` after pieces drops only the piece in
-  progress. Tested on 60 s of the user's continuous speech: the pieces put together are the original
-  audio, sample for sample, and Python cuts at the same points.
+- **Pieces (since 2026-12-21).** Once a piece is 15 s long (`--piece-s`), the next pause of 250 ms or more
+  (`--pause-ms`) cuts it in the middle of the pause, when 450 ms of speech (`--min-command-ms`) have followed
+  it. With no such pause by 25 s (`--piece-max-s`), it is cut at the quietest block since 15 s; if a silence
+  is going on, the cut waits up to 5 s for it to end, or for the end of the command. Each piece is a
+  `{"parcial": true, "parte": n, ..}` line with its own WAV, and the next one starts at the exact sample
+  where it ended. The end of the command is the usual `comando` line, carrying the last piece. Smart Turn
+  still sees the last 8 s, across pieces. Memory holds only the current piece, so speech can go on for hours.
+  A `novo_gatilho` after pieces drops only the piece in progress. Tested on 60 s of the user's continuous
+  speech: the pieces put together are the original audio, sample for sample.
+  Until 2026-12-22 the gap between two words was enough to cut a piece, a click in the last pause became one, and
+  speech that stopped just before the 25 s left an empty one. In 200 dictations of 15 to 60 s, the cuts in gaps of
+  up to 128 ms went from 59 of 361 to 2 of 328. With a household sound in the last pause of each, the last piece
+  was that sound alone in 8 of the 200, and is now in none.
+- **TV in the background (since 2026-12-23).** The people on TV are speech to the VAD too, and kept the command
+  open for as long as they talked. The command's own voice is known by how loud it gets in its first 3 s (the
+  loudest block with speech). After 5 s (`--far-s`) with no speech within 12 dB of that (`--far-db`; 0 in either turns
+  the rule off), the command ends (`fundo`), with the audio up to 2 s after that voice was last heard. A short command
+  kept aside keeps its own voice, and a new trigger starts over. Silence counts in the 5 s too: a longer
+  `--story-silence-ms` needs a longer `--far-s`. A piece is only cut with that voice after the cut and in the last
+  second, so a TV 12 dB weaker is never a piece by itself, and a piece can get to 35 s waiting for the voice.
+
+  | 24 real commands over a real recording of the house, still open 62 s later | before | now |
+  |---|---|---|
+  | TV on, as loud as it was | 18 | 6 |
+  | the same TV, 10 dB lower | 12 | 0 (all closed within 5 s) |
+  | no TV | 1 | 0 |
+
+  With the TV as loud as it was, the 13 commands that end this way still take some of it along: 10 s or more in half
+  of them, and words of it at the end of the text in 10. With the TV 10 dB lower it is 2 s, and words in 1 of 13.
+
+  What it costs, against the same program without it:
+  - The 60 hesitation commands end exactly where they did, in 8 alignments with the blocks of the VAD. So do 299
+    of their 300 versions with noise (the other one never ended).
+  - A voice that stays more than 12 dB below its own start for 5 s is taken for the TV, and from 2 s on it is lost.
+    That cut 2 of 240 dictations of 15 to 60 s (4 of 200 with Smart Turn off, when nothing ends them sooner), 1 of 85
+    other long speeches and none of 1080 short commands (but 8 of them, with the voice made to fall by 15 or 20 dB,
+    lost their last 0.4 to 1.6 s).
+  - The same goes for what follows a shout or a bang in the first 3 s. Of 40 sentences of 7 to 13 s, with Smart Turn
+    off, 16 lost their end to a bang 12 dB above the voice, and 31 at 15 dB; 14 to a first word 9 dB above the rest,
+    and 25 at 12 dB; 8 when the voice fell 10 dB along the sentence. No sound of the house was that loud in 38 min of
+    recordings, nor were 60 clicks of a key.
+  - It does little when the TV is as loud as the voice, as with a microphone far away: with the voice 6 dB lower, 35
+    of 40 commands stayed open before, and 33 now.
 - **Noise defaults (on since 2026-12-21; `vad_bench\RESULTADOS.md`, T6).** With noise at 10 and 5 dB they
   take the commands cut from 17 to 11 of 300 (none closed before the user speaks) and the WAVs missing the
   start of speech from 12 to 1. Clean audio is unchanged.
@@ -379,10 +426,15 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   - `--min-speech-ms` (100) sets the speech that opens a command. Raising it to 150–200 ms changed nothing.
 - **New trigger.** A detection in the middle of a command starts over (`novo_gatilho`): the "command" was
   the wake word said again.
+- **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
+  (`fim`). The same goes for a microphone that drops (`microfone`), because the audio has a gap there. Before any
+  speech, the line has no WAV, like `sem_fala`.
 - **Output.** JSON lines `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s",
   "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte", "inicio_s", "fim_s", "dur_s", "decisao_s",
   "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default
-  `comandos`), which keeps the newest 50.
+  `comandos`), which keeps the newest 50 commands, up to 500 MB. A command is kept or deleted whole: its later pieces
+  have the name of the first one and `_2`, `_3`... Files with any other kind of name are never deleted. If a WAV cannot
+  be written, the line has `"wav": null` and `erro`, and the engine goes on.
 - **Log-mel.** This is `WhisperFeatureExtractor(chunk_length=8, do_normalize=True)` in f64, with
   `rustfft`. The `ort` session settings are the same economical ones as the wake-word model.
 
@@ -418,13 +470,21 @@ crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accu
 
 - **Output.** The `--comando` lines do not change. The text comes in a line of its own when it is ready:
   `{"transcricao": true, "final", "parte", "inicio_s", "gatilho_s", "texto", "confianca", "stt_ms"}`, with
-  `duvidoso` (probably noise), `nomes` (what the list of names changed) and `erro` when they apply. `final` is
-  false for the pieces of a speech that is still going on; the last one brings `texto_completo`. A command that
-  is given up (`novo_gatilho`) also drops the pieces before it.
+  `duvidoso` (probably noise, or a loop), `nomes` (what the list changed) and `erro` when they apply. `final` is
+  false for the pieces of a speech that is still going on; the last one brings `texto_completo`. There, `duvidoso`
+  means that no piece was clear, and `partes_com_erro` counts the ones lost to an error or cut in a loop. A command
+  that is given up (`novo_gatilho`) also drops the pieces before it.
 - **The engine keeps listening.** Transcription runs on its own thread, fed from memory (no WAV is needed).
-  EcoQoS is off only while it works: with EcoQoS and low priority the same model took 520 ms instead of 455.
+  EcoQoS is off only while it works: with it on, and the low priority of that time, the same model took 520 ms
+  instead of 455.
 - **Memory is not trimmed** after the model loads: Windows would move its 3 GB out, and the next command would
   wait for them (656 ms instead of 454 in a test).
+- **Something said twice is not a loop (since 2026-12-23).** The decoder used to stop when 8 tokens came twice in
+  a row, so a command said twice and followed by another lost the other, with a confidence of 0.93 or more: in 4
+  of 60 recordings put together that way with the Nano, and in 4 of 13, picked around those, with the 2B. Now only
+  a text that reaches the limit of tokens (12 per second of audio) is cut, and it is `duvidoso`; none of those
+  recordings loses anything. A real loop runs to the limit: with 30 s of audio it takes 5.2 to 6.6 s on the 2B,
+  against 3.6 to 5.2 s for speech of that length.
 
 Test: 8 real "ei luna", each followed by a real command (both recorded before, put together in one file). All 8
 were detected, cut and written, with one word wrong ("Abra" for "Abre") and one "hã" kept as "hum". In real time through `--protocol`, with 3 of them:

@@ -73,11 +73,21 @@ class Vram:
         return max(self.used) - self.start
 
 
+def wav_path(wav: str) -> Path:
+    """A clip of the lists: its name in data/ or, in the lists of an older prepare.py, a full path that may be gone."""
+    for name in (wav, wav.replace("\\", "/").rpartition("/data/")[2]):
+        if (path := DATA / name).is_file():
+            return path
+    raise SystemExit(f"{wav} is not in data/: run prepare.py again")
+
+
 def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
     """Runs one list; returns the load line plus the CPU time and peak memory of the process."""
     weights, engine = CANDIDATES[candidate]
     out.parent.mkdir(parents=True, exist_ok=True)
-    part = out.with_suffix(".part")
+    part, full = out.with_suffix(".part"), out.with_suffix(".list")  # full: the list with the whole paths
+    rows = [{**r, "wav": str(wav_path(r["wav"]))} for r in map(json.loads, open(list_, encoding="utf-8"))]
+    full.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     command, env = [str(RUNNER), "--ort", str(ORT)], None
     if candidate.startswith("whisper"):
         command = WHISPER
@@ -88,9 +98,9 @@ def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
     if candidate.startswith("luna-stt"):
         process = subprocess.Popen([str(LUNA), "--events", "--model", str(MODELS / weights), "--ort", str(ORT),
                                     "--names", str(ROOT / "names.txt"), *options],
-                                   stdin=open(list_, "rb"), stdout=open(part, "wb"), stderr=subprocess.DEVNULL)
+                                   stdin=open(full, "rb"), stdout=open(part, "wb"), stderr=subprocess.DEVNULL)
     else:
-        process = subprocess.Popen([*command, *engine, "--model", str(MODELS / weights), "--list", str(list_),
+        process = subprocess.Popen([*command, *engine, "--model", str(MODELS / weights), "--list", str(full),
                                     "--out", str(part), *options], env=env)
     watched, cpu, peak = psutil.Process(process.pid), 0.0, 0
     while process.poll() is None:
@@ -109,6 +119,7 @@ def run(candidate: str, list_: Path, out: Path, *options: str) -> dict:
                                        "names": e.get("nomes", [])} for e in events]
         part.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     part.replace(out)
+    full.unlink()
     return {**json.loads(out.read_text(encoding="utf-8").splitlines()[0]), "cpu_s": cpu, "peak_mb": peak / 1e6}
 
 

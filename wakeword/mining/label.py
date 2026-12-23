@@ -5,6 +5,8 @@ Run (in PowerShell, from the mining folder):
     ..\..\openwakeword\.venv\Scripts\python.exe -I -X utf8 label.py --summary   (summary only)
 Options: --dir D (default: captures, next to this file), --all (also the clips that did not fire;
 by default only the firings, which are what matters for false alarms).
+The summary also gives the false alarms per hour at other thresholds. There is no number for a threshold with
+unlabeled clips above it (--all labels them too), nor below the engine's --collect, where nothing was saved.
 
 For every clip (3 s before and 1 s after the high score) it plays the audio and asks:
   c = correct (you said "ei luna")   f = false (you did not)   r = repeat   s = skip   q = quit
@@ -15,8 +17,6 @@ import sys
 import wave
 from collections import defaultdict
 from pathlib import Path
-
-import numpy as np
 
 HERE = Path(__file__).resolve().parent
 
@@ -50,14 +50,21 @@ def summary(folder):
     f_fired = sum(labels.get(e["file"]) == "false" for e in fired)
     if hours > 0:
         print(f"Labeled false alarms: {f_fired} in {hours:.2f} h = {f_fired / hours:.2f} per hour")
-    # false alarms per threshold, from the max score of every clip labeled false
-    false = sorted((e["max_score"] for e in ev if labels.get(e["file"]) == "false"), reverse=True)
-    if false and hours > 0:
-        print("At threshold:", "  ".join(f"{t}: {sum(n >= t for n in false) / hours:.2f}/h"
-                                       for t in (0.35, 0.4, 0.45, 0.5, 0.55, 0.6)))
+    # false alarms per threshold, only where the count is whole: every clip above it was saved and has a label
+    collect = max((l["collect"] for l in lines if l.get("start")), default=0)
+
+    def false_alarms(threshold):
+        if threshold < collect:
+            return "below --collect"
+        found = [labels.get(e["file"], "skip") for e in ev if e["max_score"] >= threshold]
+        return f"{found.count('skip')} unlabeled" if "skip" in found else f"{found.count('false') / hours:.2f}/h"
+
+    if ev and hours > 0:
+        print("At threshold:", "  ".join(f"{t}: {false_alarms(t)}" for t in (0.35, 0.4, 0.45, 0.5, 0.55, 0.6)))
 
 
 def play(path):
+    import numpy as np
     import sounddevice as sd
     with wave.open(str(path), "rb") as w:
         a = np.frombuffer(w.readframes(w.getnframes()), np.int16)
