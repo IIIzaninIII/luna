@@ -38,6 +38,7 @@ use ort::session::Session;
 
 use detector::{Cascade, Detector, FRAME, Gate, Livekit, RATE, Trigger};
 /// Silero VAD + Smart Turn and the command state machine live in ../vad.
+use luna_vad::json::text as json_text;
 use luna_vad::{self as turno, resample, wav};
 
 /// Model and threshold in use since 2026-12-19 (evening): r2 at 0.45, trained with real recordings
@@ -617,21 +618,6 @@ impl CommandOut {
 fn round_to(x: f64, places: i32) -> f64 {
     let m = 10f64.powi(places);
     (x * m).round() / m
-}
-
-fn json_text(s: &str) -> String {
-    let mut r = String::with_capacity(s.len() + 2);
-    r.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => r.push_str("\\\""),
-            '\\' => r.push_str("\\\\"),
-            c if (c as u32) < 0x20 => r.push_str(&format!("\\u{:04x}", c as u32)),
-            c => r.push(c),
-        }
-    }
-    r.push('"');
-    r
 }
 
 // ---------------------------------------------------------------- --wav

@@ -12,6 +12,7 @@
 //! - [`VadLight`]: Silero as an always-on light detector (e.g. in front of a wake-word model).
 //! - [`wav`] and [`resample`]: a minimal mono int16 WAV reader/writer and a streaming resampler to 16 kHz.
 
+pub mod json;
 pub mod resample;
 pub mod wav;
 

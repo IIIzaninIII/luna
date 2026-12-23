@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use luna_vad::json::text as json_text;
 use luna_vad::{Comando, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
 use ort::session::Session;
 
@@ -460,21 +461,6 @@ impl CommandOut {
 fn round_to(x: f64, places: i32) -> f64 {
     let m = 10f64.powi(places);
     (x * m).round() / m
-}
-
-fn json_text(s: &str) -> String {
-    let mut r = String::with_capacity(s.len() + 2);
-    r.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => r.push_str("\\\""),
-            '\\' => r.push_str("\\\\"),
-            c if (c as u32) < 0x20 => r.push_str(&format!("\\u{:04x}", c as u32)),
-            c => r.push(c),
-        }
-    }
-    r.push('"');
-    r
 }
 
 #[cfg(test)]

@@ -43,7 +43,8 @@ Output, one JSON line per event:
 `motivo` is `turno`, `silencio`, `fundo`, `max`, `sem_fala`, `novo_gatilho` or `fim` (the audio ended, and this is
 what was said until then). Long speech also sends `{"parcial": true, ...}` for each piece before the last one, and a
 short command that waits sends `{"curto_em_espera": true, "inicio_s": ..., "fim_s": ...}` (a `comando` still comes
-after it). If a WAV cannot be written, the line has `"wav": null` and `erro`.
+after it). If a WAV cannot be written, the line has `"wav": null` and `erro`. In a pipe or a file, accents come as
+`\u00e9`, the same text to any reader of JSON.
 
 It needs `onnxruntime.dll` (1.31 or newer), which it looks for in `--ort`, `ORT_DYLIB_PATH`, the exe folder and the
 folder of this repository, and never in the folders of Windows. As a library: `luna_vad::Comando`
