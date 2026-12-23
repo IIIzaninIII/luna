@@ -29,7 +29,10 @@ usage: luna_stt (--wav FILE.wav... | --events) [options]
                     this repository, if there is one)
   --name-margin N   how much less likely than the original the text with the name may be (default 6)
   --threads N       default 4
-  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)";
+  --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
+  --version         writes the version and ends";
+
+const VERSION: &str = concat!("luna_stt ", env!("CARGO_PKG_VERSION"));
 
 /// `eprintln!`, except that it does not end the program if nobody reads stderr anymore.
 macro_rules! note {
@@ -92,6 +95,10 @@ fn arguments() -> Result<Arguments, String> {
             "--ort" => o.ort = Some(value()?.into()),
             "-h" | "--help" => {
                 send(HELP)?;
+                std::process::exit(0);
+            }
+            "--version" => {
+                send(VERSION)?;
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
