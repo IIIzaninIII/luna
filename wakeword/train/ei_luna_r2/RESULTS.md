@@ -57,4 +57,4 @@
   - the held-out ambient with TV is only 2 min (30 chunks of 4 s), too little to measure false alarms with the TV on for hours. That was left to mining (phase C).
 
 ## In use
-Since the evening of 2026-12-19, at the user's request, it is the engine's default model with threshold **0.45** (`DEFAULT_MODEL`/`DEFAULT_THRESHOLD` in `engine\src\main.rs`). Checked with the rebuilt engine: 21/21 on both live script recordings, 20/20 on the old T4's `perto.wav` and 17/20 on its `tv.wav` and, among the confusables, only utterance 1 (the "ei luna" said by mistake).
+Since the evening of 2026-12-19, at the user's request, it is the engine's default model with threshold **0.45** (`DEFAULT_MODEL`/`DEFAULT_THRESHOLD` in `engine\src\options.rs`). Checked with the rebuilt engine: 21/21 on both live script recordings, 20/20 on the old T4's `perto.wav` and 17/20 on its `tv.wav` and, among the confusables, only utterance 1 (the "ei luna" said by mistake).

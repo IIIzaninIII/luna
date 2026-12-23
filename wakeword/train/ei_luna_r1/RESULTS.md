@@ -47,7 +47,7 @@ Caveats:
 
 ## In use
 From 2026-12-19 (late afternoon), at the user's request, it was the engine's default model with threshold **0.45**
-(`DEFAULT_MODEL`/`DEFAULT_THRESHOLD` in `engine\src\main.rs`). Checked with the rebuilt engine:
+(`DEFAULT_MODEL`/`DEFAULT_THRESHOLD` in `engine\src\options.rs`). Checked with the rebuilt engine:
 - `live_2.wav`: 10 detections, the same 9 as v2_tts at 0.7 plus sentence 9 (82.8 s);
 - `live_3_v2_tts.wav`: 10 detections, the same as v2_tts; the first "ei luna" alone (22.1 s, score 0.43) stays below the threshold;
 - no firing outside the utterances with "ei luna". Scores in `engine\results\live_*_scores_r1.json`.
