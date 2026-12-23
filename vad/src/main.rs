@@ -311,7 +311,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
     let mut out = CommandOut::new(o, stem)?;
     let mut spent = Duration::ZERO;
     let mut done = false;
-    for ev in cmd.trigger(0)? {
+    for ev in cmd.trigger(0, false)? {
         send(&out.line(ev))?;
     }
     for block in audio.chunks_exact(BLOCK) {
@@ -345,7 +345,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut out = CommandOut::new(o, format!("stdin_{start}-{}", std::process::id()))?;
     send("{\"pronto\": true}")?;
-    for ev in cmd.trigger(0)? {
+    for ev in cmd.trigger(0, false)? {
         send(&out.line(ev))?;
     }
     let mut input = std::io::stdin().lock();
@@ -371,7 +371,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
                 return Ok(());
             }
             let pos = cmd.pos;
-            for ev in cmd.trigger(pos)? {
+            for ev in cmd.trigger(pos, false)? {
                 send(&out.line(ev))?;
             }
         }
@@ -406,6 +406,7 @@ impl CommandOut {
             Event::Dropped { start, end } => {
                 format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
             }
+            Event::Joined { at } => format!("{{\"gatilho_no_comando\": true, \"t\": {:?}}}", s(at)),
             Event::Command { reason, trigger, cut: None } => {
                 format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
             }

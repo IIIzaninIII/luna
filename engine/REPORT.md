@@ -412,7 +412,7 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   `{"parcial": true, "parte": n, ..}` line with its own WAV, and the next one starts at the exact sample
   where it ended. The end of the command is the usual `comando` line, carrying the last piece. Smart Turn
   still sees the last 8 s, across pieces. Memory holds only the current piece, so speech can go on for hours.
-  A `novo_gatilho` after pieces drops only the piece in progress. Tested on 60 s of the user's continuous
+  Tested on 60 s of the user's continuous
   speech: the pieces put together are the original audio, sample for sample.
   Until 2026-12-22 the gap between two words was enough to cut a piece, a click in the last pause became one, and
   speech that stopped just before the 25 s left an empty one. In 200 dictations of 15 to 60 s, the cuts in gaps of
@@ -422,7 +422,7 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   open for as long as they talked. The command's own voice is known by how loud it gets in its first 3 s (the
   loudest block with speech). After 5 s (`--far-s`) with no speech within 12 dB of that (`--far-db`; 0 in either turns
   the rule off), the command ends (`fundo`), with the audio up to 2 s after that voice was last heard. A short command
-  kept aside keeps its own voice, and a new trigger starts over. Silence counts in the 5 s too: a longer
+  kept aside keeps its own voice, and a new command starts over. Silence counts in the 5 s too: a longer
   `--story-silence-ms` needs a longer `--far-s`. A piece is only cut with that voice after the cut and in the last
   second, so a TV 12 dB weaker is never a piece by itself, and a piece can get to 35 s waiting for the voice.
 
@@ -460,8 +460,18 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
     speech 150–290 ms late. What Smart Turn sees keeps its own margin (`--turn-pre-ms`, 100), because
     300 ms there changes its answers.
   - `--min-speech-ms` (100) sets the speech that opens a command. Raising it to 150–200 ms changed nothing.
-- **New trigger.** A detection in the middle of a command starts over (`novo_gatilho`): the "command" was
-  the wake word said again.
+- **"ei luna" in the middle of a command.** It never starts over: it is a part of the command, which goes on with all that
+  was said before it, with a pause or not (`{"gatilho_no_comando": true, "t"}`). The text keeps the "ei luna". A pause right
+  after it lasts up to `--wait-s` (4 s), as after the first one, and Smart Turn is not asked there, because "ei luna"
+  sounds like an end. So a command that ends in "ei luna" takes 4 s to come. The detector does not fire twice in 2 s, but
+  it still tells the command of a wake word in that time, so this line may come with no `det` before it; if the command
+  had just ended, another one starts. If little more
+  than the wake word was said before, or it is said again and again, the command waits as if it had just been triggered.
+  Only a trigger with nothing said after it starts over (`novo_gatilho`). Another command has to wait for the end of
+  the one in progress, or comes in the same text.
+  Until 2026-12-23 any detection in the middle of a command dropped what was said before. Measured with "ei luna" put
+  inside 24 recorded commands, with 0 to 1.5 s before it and 0.06 to 1 s after it: nothing was dropped, and 286 of 288
+  came out as one command.
 - **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
   (`fim`). The same goes for a microphone that drops or a computer that sleeps (`microfone`), because the audio has a
   gap there. Before any speech, the line has no WAV, like `sem_fala`.
@@ -512,8 +522,7 @@ crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accu
   `{"transcricao": true, "final", "parte", "inicio_s", "gatilho_s", "texto", "confianca", "stt_ms"}`, with
   `duvidoso` (probably noise, or a loop), `nomes` (what the list changed) and `erro` when they apply. `final` is
   false for the pieces of a speech that is still going on; the last one brings `texto_completo`. There, `duvidoso`
-  means that no piece was clear, and `partes_com_erro` counts the ones lost to an error or cut in a loop. A command
-  that is given up (`novo_gatilho`) also drops the pieces before it.
+  means that no piece was clear, and `partes_com_erro` counts the ones lost to an error or cut in a loop.
 - **The engine keeps listening.** Transcription runs on its own thread, fed from memory (no WAV is needed).
   EcoQoS is off only while it works: with it on, and the low priority of that time, the same model took 520 ms
   instead of 455.

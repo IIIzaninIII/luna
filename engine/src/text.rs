@@ -43,7 +43,7 @@ impl Writer {
             Event::Partial { trigger, cut } => piece(cut, trigger, false),
             Event::Command { trigger, cut: Some(cut), .. } => piece(cut, trigger, true),
             Event::Command { cut: None, .. } => Job::Forget,
-            Event::SpeechStart { .. } | Event::Dropped { .. } => return,
+            Event::SpeechStart { .. } | Event::Dropped { .. } | Event::Joined { .. } => return,
         };
         let _ = self.jobs.send(job);
     }
