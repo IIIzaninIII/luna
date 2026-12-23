@@ -125,14 +125,25 @@ pub struct Capture {
     pub id: Option<cpal::DeviceId>,
 }
 
-/// Which microphone to open. After the first opening by index, it reopens by device ID:
+/// Which microphone to open. After the first opening by index or name, it reopens by device ID:
 /// if the (wireless) headset turns off, the indices change and the old index would be another mic.
 pub enum Selector {
     Default,
     Index(usize),
     /// The microphone whose name contains the text (case-insensitive); see `by_name`.
     Name(String),
+    /// The device ID and the full name, for when a new driver gives the microphone another ID.
     Id(cpal::DeviceId, String),
+}
+
+/// The position of the microphone with this ID or, with no such ID, of the only one with exactly this name.
+fn by_id<T: PartialEq>(ids: &[Option<T>], id: &T, names: impl FnOnce() -> Vec<String>, name: &str) -> Option<usize> {
+    if let Some(i) = ids.iter().position(|x| x.as_ref() == Some(id)) {
+        return Some(i);
+    }
+    let names = names();
+    let mut same = (0..names.len()).filter(|&i| names[i] == name);
+    same.next().filter(|_| same.next().is_none())
 }
 
 fn devices() -> Result<Vec<cpal::Device>, String> {
@@ -205,9 +216,13 @@ pub fn open(selector: &Selector) -> Result<Capture, String> {
             doubt = warning;
             all.swap_remove(i)
         }
-        Selector::Id(id, name) => cpal::default_host()
-            .device_by_id(id)
-            .ok_or_else(|| format!("{name} is not available"))?,
+        Selector::Id(id, name) => {
+            let mut all = devices()?;
+            let ids: Vec<_> = all.iter().map(|d| d.id().ok()).collect();
+            let names = || all.iter().map(|d| name_of(d).unwrap_or_default()).collect();
+            let i = by_id(&ids, id, names, name).ok_or_else(|| format!("{name} is not available"))?;
+            all.swap_remove(i)
+        }
     };
     let name = name_of(&device).unwrap_or_else(|| match selector {
         Selector::Id(_, name) => name.clone(),
@@ -320,6 +335,17 @@ mod tests {
         let (i, doubt) = by_name(&names, "mic").unwrap(); // several inputs: the first of all, as before
         assert!(i == 1 && doubt.is_some());
         assert_eq!(by_name(&names, "usb"), None);
+    }
+
+    #[test]
+    fn a_microphone_with_a_new_id_is_found_by_its_whole_name() {
+        let find = |ids: [u8; 3], names: [&str; 3]| {
+            by_id(&ids.map(Some), &7, || names.map(String::from).to_vec(), "Mic (A50)")
+        };
+        assert_eq!(find([5, 7, 6], ["Mic (A50)", "x", "y"]), Some(1)); // the ID, whatever the name
+        assert_eq!(find([5, 6, 8], ["x", "Mic (A50) 2", "Mic (A50)"]), Some(2));
+        assert_eq!(find([5, 6, 8], ["x", "Mic (A50)", "Mic (A50)"]), None); // which one?
+        assert_eq!(find([5, 6, 8], ["x", "Mic (A50) 2", "y"]), None);
     }
 
     #[test]

@@ -908,7 +908,7 @@ fn mic_mode(o: &Options, selector: Option<capture::Selector>) -> Result<(), Stri
         if let Some(doubt) = &cap.doubt {
             note!("{} warning: {doubt}", process::now());
         }
-        if let (capture::Selector::Index(_) | capture::Selector::Name(_), Some(id)) = (&selector, &cap.id) {
+        if let (false, Some(id)) = (matches!(selector, capture::Selector::Default), &cap.id) {
             selector = capture::Selector::Id(id.clone(), cap.name.clone());
         }
         // only now: a microphone that does not open must not leave an empty file, in the way of the next try
