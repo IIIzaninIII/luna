@@ -647,7 +647,7 @@ fn wav_mode(o: &Options, file: &Path) -> Result<(), String> {
         return Err("audio shorter than 80 ms".into());
     }
     if let Some(m) = miner.as_mut() {
-        m.status()?;
+        m.finish()?;
     }
     let dur = audio.len() as f64 / RATE as f64;
     let ms_per_s = round_to(1000.0 * spent.as_secs_f64() / dur, 2);

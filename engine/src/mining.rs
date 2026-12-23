@@ -140,8 +140,14 @@ impl Miner {
         saved
     }
 
-    /// Status line (also called on a normal exit).
-    pub fn status(&mut self) -> Result<(), String> {
+    /// The end of the audio: saves the clip still open, with less than 1 s after the trigger, and the status.
+    pub fn finish(&mut self) -> Result<(), String> {
+        let saved = self.event.take().map_or(Ok(()), |ev| self.save(ev));
+        saved.and(self.status())
+    }
+
+    /// Status line, with the audio heard so far.
+    fn status(&mut self) -> Result<(), String> {
         self.check()?;
         line(
             &self.dir,
@@ -253,6 +259,21 @@ mod tests {
         let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
         assert!(log.starts_with("{\"start\": true"));
         assert!(log.ends_with("\"audio_s\": 1.0}\n"), "only what was heard since the folder came back: {log}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_end_of_the_audio_keeps_the_open_clip() {
+        let dir = folder("end");
+        let mut m = miner(&dir);
+        m.feed(&[1; RATE], 0.0).unwrap();
+        m.feed(&[2; RATE / 2], 0.9).unwrap();
+        m.finish().unwrap();
+        let files = values(&dir, "file");
+        assert_eq!(files.len(), 1);
+        assert_eq!(wav::read(&dir.join(&files[0])).unwrap().0, [vec![1; RATE], vec![2; RATE / 2]].concat());
+        let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        assert!(log.ends_with("\"audio_s\": 1.5}\n"), "{log}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
