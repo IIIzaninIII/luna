@@ -12,18 +12,18 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   package:
+    needs: ci
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install (everything but the speech model, which install.ps1 downloads on the user's side) and test
+      - name: Install (everything but the speech model, which install.ps1 downloads on the user's side)
         shell: powershell
-        run: |
-          .\install.ps1 -Model none
-          Set-Location engine
-          cargo test --release --locked
-          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+        run: .\install.ps1 -Model none
 
       - name: Assemble the package
         shell: pwsh
