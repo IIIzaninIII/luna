@@ -110,7 +110,14 @@ fn read_options() -> Result<Options, String> {
         continuo: false,
     };
     let value = |a: &mut std::iter::Skip<std::env::Args>, op: &str| a.next().ok_or_else(|| format!("{op} needs a value"));
-    let number = |s: String, op: &str| s.parse::<f32>().map_err(|_| format!("{op} must be a number"));
+    let number = |s: String, op: &str| {
+        let n = s.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+        n.ok_or_else(|| format!("{op} must be a number, 0 or more"))
+    };
+    let keep = |s: String| {
+        let n = s.parse().ok().filter(|&n| n > 0);
+        n.ok_or("--keep must be a whole number, 1 or more (--no-wav keeps none)")
+    };
     let list = |s: String, op: &str| -> Result<Vec<u32>, String> {
         if s == "none" {
             return Ok(Vec::new());
@@ -130,7 +137,7 @@ fn read_options() -> Result<Options, String> {
             "--turn-model" => o.turn_model = value(&mut a, "--turn-model")?.into(),
             "--out" => o.out_dir = Some(value(&mut a, "--out")?.into()),
             "--no-wav" => o.out_dir = None,
-            "--keep" => o.keep = number(value(&mut a, "--keep")?, "--keep")?.max(1.0) as usize,
+            "--keep" => o.keep = keep(value(&mut a, "--keep")?)?,
             "--turn-threshold" => p.turn_threshold = number(value(&mut a, "--turn-threshold")?, "--turn-threshold")?,
             "--pause-ms" => p.pause_ms = number(value(&mut a, "--pause-ms")?, "--pause-ms")? as u32,
             "--reask-ms" => p.reasks_ms = list(value(&mut a, "--reask-ms")?, "--reask-ms")?,
@@ -155,7 +162,7 @@ fn read_options() -> Result<Options, String> {
                 p.threshold = number(value(&mut a, "--vad-threshold")?, "--vad-threshold")?;
                 p.neg_threshold = (p.threshold - 0.15).max(0.01);
             }
-            "--tail-s" => o.tail_s = number(value(&mut a, "--tail-s")?, "--tail-s")?,
+            "--tail-s" => o.tail_s = number(value(&mut a, "--tail-s")?, "--tail-s")?.min(3600.0),
             "--trim-end-ms" => o.trim_end_ms = number(value(&mut a, "--trim-end-ms")?, "--trim-end-ms")? as u32,
             "-h" | "--help" => {
                 println!("{HELP}");
@@ -165,6 +172,7 @@ fn read_options() -> Result<Options, String> {
         }
     }
     o.mode = mode.ok_or_else(|| HELP.to_string())?;
+    o.params.check()?;
     Ok(o)
 }
 

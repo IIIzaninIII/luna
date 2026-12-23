@@ -385,6 +385,29 @@ impl Default for Params {
 }
 
 impl Params {
+    /// Says which value makes no sense, by the name of its option, if there is one.
+    pub fn check(&self) -> Result<(), String> {
+        let most = f32::MAX; // not infinity, and not NaN
+        for (option, value, from, to) in [
+            ("--vad-threshold", self.threshold, 0.01, 1.0),
+            ("--turn-threshold", self.turn_threshold, 0.0, most), // above 1: never
+            ("--wait-s", self.wait_s, 0.0, most),
+            ("--story-after-s", self.story_after_s, 0.0, most),
+            ("--max-s", self.max_s, 0.0, most),
+            ("--piece-s", self.piece_s, 0.0, most),
+            ("--far-db", self.far_db, 0.0, most),
+            // the audio of these two stays in memory
+            ("--piece-max-s", self.piece_max_s, 1.0, 3600.0),
+            ("--far-s", self.far_s, 0.0, 3600.0),
+        ] {
+            if !(from..=to).contains(&value) {
+                let to = if to == most { "up".to_string() } else { format!("to {to}") };
+                return Err(format!("{option} {value}: it goes from {from} {to}"));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the background ends a command.
     fn far(&self) -> bool {
         self.far_db > 0.0 && self.far_s > 0.0
@@ -1005,6 +1028,21 @@ mod tests {
             assert_eq!(cut.audio.len() as u64, cut.end - cut.start);
             assert!(cmd.end(Reason::End).is_none()); // only once
         }
+    }
+
+    #[test]
+    fn a_value_that_makes_no_sense_is_refused() {
+        let refused = |change: fn(&mut Params)| {
+            let mut p = Params::default();
+            change(&mut p);
+            p.check().err()
+        };
+        assert_eq!(refused(|_| ()), None);
+        assert_eq!(refused(|p| (p.turn_threshold, p.story_after_s, p.far_s) = (1.1, 1e9, 0.0)), None);
+        assert_eq!(refused(|p| p.far_s = f32::INFINITY).unwrap(), "--far-s inf: it goes from 0 to 3600");
+        assert_eq!(refused(|p| p.wait_s = -1.0).unwrap(), "--wait-s -1: it goes from 0 up");
+        assert!(refused(|p| p.piece_max_s = 0.0).is_some() && refused(|p| p.max_s = f32::NAN).is_some());
+        assert!(refused(|p| p.threshold = 0.0).is_some() && refused(|p| p.threshold = 1.5).is_some());
     }
 
     #[test]
