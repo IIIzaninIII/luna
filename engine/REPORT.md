@@ -45,7 +45,8 @@ The `--help` has all the options, with the defaults. `--texto` needs a speech mo
 - **A file that cannot be written does not stop `--mic`.** The engine says so on stderr and keeps listening: `--record`
   ends there, and `--mine` loses that clip only (its WAV is whole or deleted, and gets a line after that). If the mining
   folder is deleted, it is created again, and the audio heard counts from then on. At the start, these errors still end
-  the program, and so does a `--record` file that is already there: it is never replaced.
+  the program, and so does a `--record` file that is already there: it is never replaced. Before 4 GB, after some 37 h,
+  a recording goes on in `<name>_2.wav`, `_3`...
 
 - **Options that do nothing** in the mode chosen get a warning on stderr. `--record`, `--mine` and `--json`, which should
   leave a file, are an error then, except in `--protocol`, which accepts all that it did.
@@ -110,9 +111,10 @@ format; a new format would need the engine updated.
 
 ### Files
 
-`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs` (cpal), `src\resample.rs` (resampler), `src\process.rs`
+`src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs` (cpal), `src\process.rs`
 (priority/EcoQoS), `src\text.rs` (`--texto`), `src\mining.rs`, `src\main.rs` (modes). Silero VAD, the Whisper
-log-mel, Smart Turn, the command state machine and the WAV files are the `luna_vad` crate ([`vad/`](../vad)).
+log-mel, Smart Turn, the command state machine, the resampler and the WAV files are the `luna_vad` crate
+([`vad/`](../vad)).
 Scripts: `parity.py`, `measure.py`.
 
 ## Parity with Python (criterion 2)
@@ -329,8 +331,8 @@ fastest) and used 13 MB of RAM against 79 MB.
 
 ## Vectorized resampler (2026-12-20)
 
-`src\resample.rs` took 3.6 ms per second of 48 kHz audio, almost half of what r2 costs (7.5 ms/s). Its
-filter is the same, but the dot product now runs over contiguous slices in 8 independent lanes, which the
+The resampler (now `vad\src\resample.rs`) took 3.6 ms per second of 48 kHz audio, almost half of what r2 costs
+(7.5 ms/s). Its filter is the same, but the dot product now runs over contiguous slices in 8 independent lanes, which the
 compiler turns into SIMD (plain SSE2, no `unsafe`). Benchmark of the filter alone, 80 ms blocks:
 
 | resampler | ms per second of 48 kHz audio | filter |

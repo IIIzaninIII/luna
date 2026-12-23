@@ -106,7 +106,7 @@ leave a file, are then an error (not in --protocol).
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
   --json OUT        (--wav) writes a summary and the per-frame scores
   --record FILE.wav (--mic) records the 16 kHz audio the model hears (to analyze later with --wav); a file
-                    that is already there is an error
+                    that is already there is an error, and after some 37 h it goes on in FILE_2.wav
   --no-eco          no EcoQoS and no memory trimming; keeps the priority it was started with
   --verbose         (--mic) prints the max score every 10 s
   --mine DIR        (--mic, --wav) saves 3 s before + 1 s after every score >= --collect
