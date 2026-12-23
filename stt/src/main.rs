@@ -69,7 +69,7 @@ fn run() -> Result<(), String> {
         fill(&mut line, &t, t.doubtful(), ms);
         send(&Value::Object(line).to_string())?;
     }
-    if a.events { events(std::io::stdin().lock().lines(), |file| listen(&mut stt, file), send) } else { Ok(()) }
+    if a.events { events(std::io::stdin().lock().split(b'\n'), |file| listen(&mut stt, file), send) } else { Ok(()) }
 }
 
 fn arguments() -> Result<Arguments, String> {
@@ -172,13 +172,15 @@ fn fill(line: &mut Map<String, Value>, t: &Transcript, doubtful: bool, ms: f64) 
 }
 
 fn events(
-    lines: impl Iterator<Item = std::io::Result<String>>,
+    lines: impl Iterator<Item = std::io::Result<Vec<u8>>>,
     mut listen: impl FnMut(&Path) -> Result<(Transcript, f64), String>,
     mut send: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut pieces = Pieces::default();
     for line in lines {
         let line = line.map_err(|e| format!("stdin: {e}"))?;
+        // a byte that is not UTF-8 only spoils its own line
+        let line = String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(&line));
         // what is not an event (a log line) goes through as it came
         let Ok(Value::Object(mut event)) = serde_json::from_str::<Value>(&line) else {
             send(&line)?;
@@ -232,6 +234,10 @@ mod tests {
 
     /// What comes out for these lines, when a WAV says its own name; one called "noise" is unclear.
     fn heard(lines: &[&str]) -> Vec<Value> {
+        heard_bytes(&lines.iter().map(|line| line.as_bytes()).collect::<Vec<_>>())
+    }
+
+    fn heard_bytes(lines: &[&[u8]]) -> Vec<Value> {
         let listen = |file: &Path| {
             let name = file.to_str().unwrap();
             let confidence = if name == "noise" { 0.3 } else { 0.9 };
@@ -239,7 +245,7 @@ mod tests {
             if name == "gone" { Err(name.into()) } else { Ok((heard, 1.0)) }
         };
         let mut out = Vec::new();
-        let lines = lines.iter().map(|line| Ok(line.to_string()));
+        let lines = lines.iter().map(|line| Ok(line.to_vec()));
         let send = |line: &str| {
             out.push(serde_json::from_str(line).unwrap_or(json!(line)));
             Ok(())
@@ -289,6 +295,12 @@ mod tests {
         let last = json!({"comando": true, "parte": 2, "wav": "gone", "erro": "gone",
             "texto_completo": "noise", "duvidoso": true, "partes_com_erro": 1});
         assert_eq!(out[1], last);
+    }
+
+    #[test]
+    fn a_byte_that_is_not_utf8_does_not_end_the_program() {
+        let out = heard_bytes(&[b"{\"wav\": \"\xe1\"}\r", b"\xff", b"{\"wav\": \"next\"}"]);
+        assert_eq!((&out[0]["texto"], &out[1], &out[2]["texto"]), (&json!("\u{fffd}"), &json!("\u{fffd}"), &json!("next")));
     }
 
     #[test]
