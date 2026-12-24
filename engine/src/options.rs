@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use luna_common::files::part_file;
-use luna_common::{note, send};
+use luna_common::{note, send, settings};
 use luna_vad::Params;
+use serde_json::{Map, Value};
 
 use crate::capture;
 
@@ -58,6 +59,8 @@ const HELP: &str = "\
 usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --protocol) [options]
 An option that does nothing with the others given only gets a warning, but --record, --mine and --json, which should
 leave a file, are then an error (not in --protocol). So are two of --list, --mic and --wav, and --out with --no-wav.
+--mic starts from settings.json, if there is one (luna_config writes it), and the options given here win.
+  --no-settings     (--mic) as if there were no settings.json
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
                     exe, or in wakeword/ in this repository)
   --threshold T     trigger threshold (default 0.45); minimum interval of 2 s between triggers
@@ -117,11 +120,13 @@ leave a file, are then an error (not in --protocol). So are two of --list, --mic
                     speech (1 s replayed on waking); cannot be used with --micro
   --version         prints the version";
 
+const MODES: [&str; 4] = ["--list", "--mic", "--wav", "--protocol"];
+
 /// Where the option works, if it does nothing with the others given.
 fn needs(o: &Options, option: &str) -> Option<&'static str> {
     let (mic, wav) = (matches!(o.mode, Mode::Mic(_)), matches!(o.mode, Mode::Wav(_)));
     let only = match option {
-        "--record" | "--verbose" if !mic => "with --mic",
+        "--record" | "--verbose" | "--no-settings" if !mic => "with --mic",
         "--no-eco" if !mic && !matches!(o.mode, Mode::Protocol) => "with --mic or --protocol",
         "--json" if !wav || o.command => "with --wav, without --command",
         "--mine" | "--collect" if !mic && (!wav || o.command) => "with --mic, or with --wav without --command",
@@ -168,11 +173,8 @@ fn check_options(o: &Options, given: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn read(args: Vec<String>) -> Result<Options, String> {
-    let mut a = args.into_iter().peekable();
-    let mut given = Vec::new();
-    let mut mode = None;
-    let mut o = Options {
+fn defaults() -> Options {
+    Options {
         mode: Mode::List,
         model: part_file("wakeword", DEFAULT_MODEL),
         ort: None,
@@ -198,7 +200,57 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
         params: Params::default(),
         tail_s: 3.0,
         trim_end_ms: 0,
-    };
+    }
+}
+
+/// The command line and, for --mic, settings.json before it: what the command line says wins.
+pub fn read(args: Vec<String>) -> Result<Options, String> {
+    let file = settings::path();
+    read_with(args, || {
+        let map = settings::read(&file)?;
+        if map.is_some() {
+            note!("settings: {}", file.display());
+        }
+        Ok(map)
+    })
+}
+
+fn read_with(args: Vec<String>, saved: impl FnOnce() -> Result<Option<Map<String, Value>>, String>) -> Result<Options, String> {
+    let mut o = defaults();
+    let given = apply(&mut o, args.clone())?;
+    if matches!(o.mode, Mode::Mic(_)) && !given.iter().any(|g| g == "--no-settings") {
+        if let Some(map) = saved()? {
+            let (options, unknown) = settings::options(&map);
+            if !unknown.is_empty() {
+                note!("warning: settings.json: unknown: {}; ignored", unknown.join(", "));
+            }
+            o = defaults();
+            apply(&mut o, options).map_err(|e| format!("settings.json: {e}"))?;
+            o.params.check().map_err(|e| format!("settings.json: {e}"))?;
+            apply(&mut o, args)?;
+            if let (Mode::Mic(mic @ None), Some(name)) = (&mut o.mode, map.get("mic").and_then(Value::as_str)) {
+                *mic = Some(name).filter(|n| !n.is_empty()).map(|n| capture::Selector::Name(n.into()));
+            }
+        }
+    }
+    o.params.check()?;
+    if !given.iter().any(|g| MODES.contains(&g.as_str())) {
+        return Err(HELP.to_string());
+    }
+    if o.cascade && o.micro.is_some() {
+        return Err("--cascade and --micro are two different cascades: use one".into());
+    }
+    if o.no_trigger && !(o.command && matches!(o.mode, Mode::Wav(_))) {
+        return Err("--no-trigger only works with --wav --command".into());
+    }
+    check_options(&o, &given)?;
+    Ok(o)
+}
+
+/// Changes `o` as the options say, and returns their names.
+fn apply(o: &mut Options, args: Vec<String>) -> Result<Vec<String>, String> {
+    let mut a = args.into_iter().peekable();
+    let mut given = Vec::new();
     let value = |a: &mut std::iter::Peekable<std::vec::IntoIter<String>>, op: &str| {
         a.next().ok_or_else(|| format!("{op} needs a value"))
     };
@@ -213,7 +265,7 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
     while let Some(arg) = a.next() {
         given.push(arg.clone());
         match arg.as_str() {
-            "--list" => mode = Some(Mode::List),
+            "--list" => o.mode = Mode::List,
             "--mic" => {
                 let sel = match a.peek() {
                     Some(s) if !s.starts_with("--") => {
@@ -225,10 +277,10 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
                     }
                     _ => None,
                 };
-                mode = Some(Mode::Mic(sel));
+                o.mode = Mode::Mic(sel);
             }
-            "--wav" => mode = Some(Mode::Wav(value(&mut a, "--wav")?.into())),
-            "--protocol" => mode = Some(Mode::Protocol),
+            "--wav" => o.mode = Mode::Wav(value(&mut a, "--wav")?.into()),
+            "--protocol" => o.mode = Mode::Protocol,
             "--model" => o.model = value(&mut a, "--model")?.into(),
             "--ort" => o.ort = Some(value(&mut a, "--ort")?.into()),
             "--threshold" => o.threshold = number(value(&mut a, "--threshold")?, "--threshold")?,
@@ -302,6 +354,7 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
             }
             "--tail-s" => o.tail_s = number(value(&mut a, "--tail-s")?, "--tail-s")?.min(3600.0),
             "--trim-end-ms" => o.trim_end_ms = number(value(&mut a, "--trim-end-ms")?, "--trim-end-ms")? as u32,
+            "--no-settings" => {}
             "--verbose" => o.verbose = true,
             "-h" | "--help" => {
                 send(HELP)?;
@@ -314,16 +367,7 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
             other => return Err(format!("unknown argument: {other}\n{HELP}")),
         }
     }
-    o.mode = mode.ok_or_else(|| HELP.to_string())?;
-    o.params.check()?;
-    if o.cascade && o.micro.is_some() {
-        return Err("--cascade and --micro are two different cascades: use one".into());
-    }
-    if o.no_trigger && !(o.command && matches!(o.mode, Mode::Wav(_))) {
-        return Err("--no-trigger only works with --wav --command".into());
-    }
-    check_options(&o, &given)?;
-    Ok(o)
+    Ok(given)
 }
 
 #[cfg(test)]
@@ -370,5 +414,47 @@ mod tests {
         for op in below("--text") {
             assert!(needs(&command, op).is_some(), "{op}");
         }
+    }
+
+    fn with(line: &str, saved: &str) -> Result<Options, String> {
+        read_with(line.split(' ').map(String::from).collect(), || Ok(Some(serde_json::from_str(saved).unwrap())))
+    }
+
+    /// What luna_config shows as the default is what the engine does without the option.
+    #[test]
+    fn the_defaults_of_the_settings_are_these() {
+        let all = settings::SETTINGS.iter().filter(|(key, _)| *key != "mic");
+        let args = all.flat_map(|(key, kind)| match kind.default() {
+            Value::Bool(_) => vec![],
+            Value::String(s) => vec![format!("--{key}"), s],
+            n => vec![format!("--{key}"), n.to_string()],
+        });
+        let (mut o, d) = (defaults(), defaults());
+        assert!(apply(&mut o, args.collect()).unwrap().len() > 20);
+        assert_eq!(format!("{:?}", o.params), format!("{:?}", d.params));
+        assert_eq!((o.threshold, o.keep, o.stt_model, o.out_dir), (d.threshold, d.keep, d.stt_model, d.out_dir));
+        assert!(d.eco && !d.verbose);
+        // and every one is an option
+        for (key, kind) in &settings::SETTINGS {
+            let args = [Some(format!("--{key}")), (!matches!(kind, settings::Kind::Flag(_))).then(|| "1".into())];
+            assert!(apply(&mut defaults(), args.into_iter().flatten().collect()).is_ok(), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_command_line_wins_over_the_settings() {
+        let saved = r#"{"mic": "7", "threshold": 0.6, "keep": 9, "no-wav": true}"#;
+        let o = with("--mic --keep 3", saved).unwrap();
+        assert!(matches!(&o.mode, Mode::Mic(Some(capture::Selector::Name(n))) if n == "7"));
+        assert!(o.text && o.command && o.out_dir.is_none());
+        assert_eq!((o.threshold, o.keep), (0.6, 3));
+        assert!(matches!(with("--mic 2", saved).unwrap().mode, Mode::Mic(Some(capture::Selector::Index(2)))));
+        assert!(with("--mic --out d", saved).unwrap().out_dir.is_some());
+        assert!(!with("--mic", r#"{"text": false}"#).unwrap().text);
+        // what is measured with a file does not change with the settings
+        for line in ["--wav a.wav", "--protocol", "--mic --no-settings"] {
+            assert_eq!(with(line, saved).unwrap().threshold, 0.45, "{line}");
+        }
+        assert!(with("--mic", r#"{"piece-max-s": 0}"#).err().unwrap().starts_with("settings.json: --piece-max-s"));
     }
 }

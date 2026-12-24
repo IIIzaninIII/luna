@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Downloads what Luna needs (the speech model and ONNX Runtime) and builds the engine.
+  Downloads what Luna needs (the speech model and ONNX Runtime) and builds the engine and its settings window.
 
     powershell -ExecutionPolicy Bypass -File install.ps1
     powershell -ExecutionPolicy Bypass -File install.ps1 -Model cohere-nano-int8
@@ -130,12 +130,12 @@ foreach ($file in $new) {
     catch { throw "$file cannot be replaced; close luna_engine if it is open and run this again: $_" }
 }
 
-$exe = "luna_engine.exe"
+$folder = ""
 if ($build) {
-    Push-Location -LiteralPath "$here\engine"
-    try { Invoke-Native { cargo build --release --locked } } finally { Pop-Location }
+    Push-Location -LiteralPath $here
+    try { Invoke-Native { cargo build --release --locked --package luna_engine --package luna_config } } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "the build failed ($LASTEXITCODE)" }
-    $exe = "target\release\luna_engine.exe"
+    $folder = "target\release\"
 }
 
 # Both the engine and ONNX Runtime 1.31.1 (built with 14.44) need it, and without it the engine may end saying nothing
@@ -153,4 +153,4 @@ $options = switch ($Model) {
     "none" { "--command" }
     default { "--text --stt-model $Model" }
 }
-Write-Host "`nReady. Say `"ei luna`" and a command:`n  .\$exe --mic $options"
+Write-Host "`nReady. Say `"ei luna`" and a command:`n  .\${folder}luna_engine.exe --mic $options`n`nTo change the settings:`n  .\${folder}luna_config.exe"
