@@ -1,0 +1,280 @@
+//! luna_engine, open behind the window: starting it, ending it and understanding its lines.
+
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+
+use serde_json::Value;
+
+use crate::win;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Status {
+    #[default]
+    Stopped,
+    Loading,
+    Listening,
+    /// After "ei luna".
+    Hearing,
+    /// The command ended, and its text is on the way.
+    Writing,
+    NoMicrophone,
+    AlreadyRunning,
+    /// The engine ended by itself, and why.
+    Failed(String),
+}
+
+/// A command, and what it said or, without the text, how long it was.
+#[derive(Debug, PartialEq)]
+pub struct Entry {
+    pub time: String,
+    pub text: Result<String, f64>,
+    pub doubtful: bool,
+}
+
+/// What the lines of the engine say.
+#[derive(Default)]
+pub struct Heard {
+    pub status: Status,
+    pub microphone: String,
+    /// Nothing but zeros comes from the microphone.
+    pub mute: bool,
+    pub entries: VecDeque<Entry>,
+    /// The pieces of a long speech so far.
+    pub partial: String,
+    /// What the engine writes for people, as it is.
+    pub log: VecDeque<String>,
+    with_text: bool,
+    error: Option<String>,
+}
+
+const KEEP: usize = 200;
+
+fn push<T>(list: &mut VecDeque<T>, item: T) {
+    if list.len() == KEEP {
+        list.pop_front();
+    }
+    list.push_back(item);
+}
+
+impl Heard {
+    /// A line of stdout: JSON.
+    pub fn out(&mut self, line: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let is = |key: &str| v[key] == true;
+        if is("det") || is("speech_start") {
+            (self.status, self.mute) = (Status::Hearing, false);
+        } else if is("command") {
+            // a command with no speech has no audio, and no text comes
+            let seconds = v["dur_s"].as_f64();
+            self.status = if self.with_text && seconds.is_some() { Status::Writing } else { Status::Listening };
+            if let (false, Some(s)) = (self.with_text, seconds) {
+                push(&mut self.entries, Entry { time: win::now(), text: Err(s), doubtful: false });
+            }
+            if seconds.is_none() {
+                self.partial.clear();
+            }
+        } else if is("transcript") {
+            let text = v["full_text"].as_str().or(v["text"].as_str()).unwrap_or_default();
+            if is("final") {
+                let text = if text.is_empty() { v["error"].as_str().unwrap_or_default() } else { text };
+                push(&mut self.entries, Entry { time: win::now(), text: Ok(text.into()), doubtful: is("doubtful") });
+                self.partial.clear();
+                if self.status == Status::Writing {
+                    self.status = Status::Listening;
+                }
+            } else if !text.is_empty() {
+                self.partial += if self.partial.is_empty() { "" } else { " " };
+                self.partial += text;
+            }
+        }
+    }
+
+    /// A line of stderr: some of them say how the microphone is.
+    pub fn err(&mut self, line: &str) {
+        push(&mut self.log, line.into());
+        // most of them start with the date and the time
+        let dated = line.len() > 20 && line.as_bytes()[..4].iter().all(u8::is_ascii_digit) && line.is_char_boundary(20);
+        let text = if dated { &line[20..] } else { line };
+        if let Some(name) = text.strip_prefix("listening: ") {
+            self.microphone = name.rsplit_once(" (").map_or(name, |(name, _)| name).into();
+            (self.status, self.mute) = (Status::Listening, false);
+        } else if ["microphone unavailable", "capture error", "no audio for 5 s"].iter().any(|s| text.starts_with(s)) {
+            self.status = Status::NoMicrophone;
+        } else if text.starts_with("only digital silence") {
+            self.mute = true;
+        } else if let Some(e) = text.strip_prefix("error: ") {
+            self.error = Some(e.into());
+        }
+    }
+
+    fn end(&mut self, code: Option<i32>) {
+        self.partial.clear();
+        self.status = match self.error.take() {
+            Some(e) if e.contains("is already running") => Status::AlreadyRunning,
+            Some(e) => Status::Failed(e),
+            None => Status::Failed(format!("luna_engine: {:#x}", code.unwrap_or_default())),
+        };
+    }
+}
+
+enum Line {
+    Out(String),
+    Err(String),
+}
+
+struct Running {
+    child: Child,
+    lines: Receiver<Line>,
+}
+
+#[derive(Default)]
+pub struct Engine {
+    running: Option<Running>,
+    pub heard: Heard,
+}
+
+fn read(from: impl Read + Send + 'static, kind: fn(String) -> Line, to: Sender<Line>, repaint: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut from = BufReader::new(from);
+        let mut bytes = Vec::new();
+        while from.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
+            let line = String::from_utf8_lossy(&bytes).trim_end().to_string();
+            bytes.clear();
+            if to.send(kind(line)).is_err() {
+                break;
+            }
+            repaint();
+        }
+        drop(to);
+        repaint(); // the end is something to show too
+    });
+}
+
+impl Engine {
+    pub fn start(&mut self, program: &Path, home: &Path, args: &[&str], repaint: impl Fn() + Clone + Send + 'static) {
+        self.stop();
+        self.heard.with_text = args.contains(&"--text");
+        self.heard.error = None;
+        let mut command = Command::new(program);
+        command.args(args).current_dir(home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = match win::spawn(&mut command) {
+            Ok(child) => child,
+            Err(e) => return self.heard.status = Status::Failed(format!("{}: {e}", program.display())),
+        };
+        let (send, lines) = channel();
+        read(child.stdout.take().unwrap(), Line::Out, send.clone(), repaint.clone());
+        read(child.stderr.take().unwrap(), Line::Err, send, repaint);
+        self.heard.status = Status::Loading;
+        self.running = Some(Running { child, lines });
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(mut r) = self.running.take() {
+            let _ = r.child.kill();
+            let _ = r.child.wait();
+        }
+        (self.heard.status, self.heard.mute) = (Status::Stopped, false);
+        self.heard.partial.clear();
+    }
+
+    pub fn on(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Takes the lines that came.
+    pub fn update(&mut self) {
+        while let Some(r) = &mut self.running {
+            match r.lines.try_recv() {
+                Ok(Line::Out(line)) => self.heard.out(&line),
+                Ok(Line::Err(line)) => self.heard.err(&line),
+                Err(TryRecvError::Empty) => return,
+                // both were read to the end: it ended
+                Err(TryRecvError::Disconnected) => {
+                    let code = r.child.wait().ok().and_then(|s| s.code());
+                    self.running = None;
+                    self.heard.end(code);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heard(with_text: bool) -> Heard {
+        Heard { with_text, status: Status::Loading, ..Default::default() }
+    }
+
+    #[test]
+    fn a_command_from_the_microphone_to_the_text() {
+        let mut h = heard(true);
+        h.err("2026-12-24 11:44:34 model C:\\é\\ei_luna_r2.onnx loaded; threshold 0.45");
+        assert_eq!(h.status, Status::Loading);
+        h.err("2026-12-24 11:44:35 listening: Microfone (A50 Mic) (48000 Hz, 1 channel(s))");
+        assert_eq!((&h.status, h.microphone.as_str()), (&Status::Listening, "Microfone (A50 Mic)"));
+        h.out(r#"{"det": true, "pos": 103680, "score": 0.45}"#);
+        assert_eq!(h.status, Status::Hearing);
+        h.out(r#"{"transcript": true, "final": false, "part": 1, "text": "Era uma"}"#);
+        h.out(r#"{"transcript": true, "final": false, "part": 2, "error": "x"}"#);
+        h.out(r#"{"transcript": true, "final": false, "part": 3, "text": "vez"}"#);
+        assert_eq!((&h.status, h.partial.as_str()), (&Status::Hearing, "Era uma vez"));
+        h.out(r#"{"command": true, "part": 4, "dur_s": 1.0, "reason": "turn", "wav": null}"#);
+        assert_eq!(h.status, Status::Writing);
+        h.out(r#"{"transcript": true, "final": true, "part": 4, "text": "fim", "full_text": "Era uma vez\u00e9 fim", "doubtful": true}"#);
+        assert_eq!((&h.status, h.partial.as_str()), (&Status::Listening, ""));
+        let e = &h.entries[0];
+        assert_eq!((&e.text, e.doubtful), (&Ok("Era uma vezé fim".into()), true));
+    }
+
+    #[test]
+    fn a_command_with_no_text_to_come() {
+        let mut h = heard(true);
+        h.out(r#"{"det": true, "pos": 1, "score": 0.5}"#);
+        h.out(r#"{"command": true, "part": 1, "reason": "no_speech", "wav": null}"#);
+        assert!(h.status == Status::Listening && h.entries.is_empty());
+        let mut h = heard(false);
+        h.out(r#"{"command": true, "part": 1, "dur_s": 2.5, "reason": "turn", "wav": "a.wav"}"#);
+        assert!(h.status == Status::Listening && h.entries[0].text == Err(2.5));
+    }
+
+    #[test]
+    fn the_microphone_and_the_end() {
+        let mut h = heard(true);
+        h.err("2026-12-24 11:44:34 microphone unavailable: no microphone with \"x\" in its name; retrying in 5 s");
+        assert_eq!(h.status, Status::NoMicrophone);
+        h.err("2026-12-24 11:44:34 only digital silence from x for 10 min: normal");
+        assert!(h.mute);
+        h.err("error: luna_engine --mic --command (or --text) is already running, and both would do every command");
+        h.end(Some(1));
+        assert_eq!(h.status, Status::AlreadyRunning);
+        h.end(Some(-1073741515));
+        assert_eq!(h.status, Status::Failed("luna_engine: 0xc0000135".into()));
+        (0..300).for_each(|i| h.err(&i.to_string()));
+        assert_eq!((h.log.len(), h.log.back().unwrap().as_str()), (KEEP, "299"));
+    }
+
+    #[test]
+    fn a_program_that_ends_or_is_not_there() {
+        let (mut e, here) = (Engine::default(), std::env::temp_dir());
+        e.start(&win::system32("cmd.exe"), &here, &["/c", "echo error: no 1>&2"], || {});
+        assert!(e.on() && e.heard.status == Status::Loading);
+        for _ in 0..500 {
+            e.update();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !e.on() {
+                break;
+            }
+        }
+        assert_eq!(e.heard.status, Status::Failed("no".into()));
+        e.start(Path::new("no such.exe"), &here, &[], || {});
+        assert!(!e.on() && matches!(e.heard.status, Status::Failed(_)));
+        e.start(&win::system32("cmd.exe"), &here, &["/c", "pause"], || {});
+        e.stop();
+        assert!(!e.on() && e.heard.status == Status::Stopped);
+    }
+}

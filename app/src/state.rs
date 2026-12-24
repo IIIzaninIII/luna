@@ -58,6 +58,34 @@ impl State {
         self.values[key].as_str().unwrap_or_default()
     }
 
+    /// As in the file: what the engine reads, and not what is being changed.
+    pub fn saved_flag(&self, key: &str) -> bool {
+        self.saved.0[key].as_bool().unwrap_or_default()
+    }
+
+    pub fn saved_text(&self, key: &str) -> &str {
+        self.saved.0[key].as_str().unwrap_or_default()
+    }
+
+    /// Only this one: the other changes go on waiting to be saved.
+    pub fn save_one(&mut self, key: &str, value: Value) -> Result<(), String> {
+        let mut map = self.saved.0.clone();
+        map.insert(key.into(), value.clone());
+        self.write(&map)?;
+        self.values.insert(key.into(), value);
+        (self.saved.0, self.broken) = (map, false);
+        Ok(())
+    }
+
+    /// Only what is not the default goes to the file, so a better default in a new version is used.
+    fn write(&self, values: &Map<String, Value>) -> Result<(), String> {
+        let is_default = |k: &str, v: &Value| SETTINGS.iter().any(|(key, kind)| *key == k && kind.default() == *v);
+        let map: Map<String, Value> =
+            values.iter().filter(|(k, v)| !is_default(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+        settings::write(&self.folder.join("settings.json"), &(text + "\n"))
+    }
+
     /// The settings, but not the names, which have no default.
     pub fn restore(&mut self) {
         self.values.extend(defaults());
@@ -74,14 +102,9 @@ impl State {
         })
     }
 
-    /// Only what is not the default goes to the file, so a better default in a new version is used.
     pub fn save(&mut self) -> Result<(), String> {
         if self.values != self.saved.0 || self.broken {
-            let is_default = |k: &str, v: &Value| SETTINGS.iter().any(|(key, kind)| *key == k && kind.default() == *v);
-            let map: Map<String, Value> =
-                self.values.iter().filter(|(k, v)| !is_default(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect();
-            let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-            settings::write(&self.folder.join("settings.json"), &(text + "\n"))?;
+            self.write(&self.values)?;
             (self.saved.0, self.broken) = (self.values.clone(), false);
         }
         if self.names != self.saved.1 {
@@ -97,7 +120,7 @@ mod tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("luna_config_{name}_{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("luna_state_{name}_{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
@@ -125,6 +148,12 @@ mod tests {
         assert!(!s.changed());
         let (s, _) = State::open(d.clone());
         assert_eq!((s.names.as_str(), s.text("mic"), &s.values["later"]), ("# artists\nDjavan\nÉrica", "", &1.into()));
+        // a downloaded model does not save what was being changed
+        let (mut s, _) = State::open(d.clone());
+        s.values.insert("keep".into(), 7.into());
+        s.save_one("stt-model", "cohere-nano-int8".into()).unwrap();
+        assert!(s.changed() && s.saved_text("stt-model") == "cohere-nano-int8" && s.text("stt-model") == "cohere-nano-int8");
+        assert!(settings::read(&d.join("settings.json")).unwrap().unwrap().get("keep").is_none());
         std::fs::remove_dir_all(d).unwrap();
     }
 

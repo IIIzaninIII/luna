@@ -19,6 +19,13 @@ impl Language {
     }
 }
 
+impl Language {
+    /// A number already written, with the comma of Portuguese.
+    pub fn number(self, text: String) -> String {
+        if self == Language::Portuguese { text.replace('.', ",") } else { text }
+    }
+}
+
 /// The groups in front, and the settings of each.
 pub const MAIN: [(&str, &str, &[&str]); 5] = [
     ("Microphone and text", "Microfone e texto", &["mic", "text", "stt-model"]),

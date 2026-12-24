@@ -32,7 +32,7 @@ impl CommandOut {
             let model = stt_folder(&o.stt_model);
             if !model.is_dir() {
                 let name = o.stt_model.display();
-                return Err(format!("speech model not found: {name} (install.ps1 -Model {name} downloads it)"));
+                return Err(format!("speech model not found: {name} (Luna.exe downloads it, or install.ps1 -Model {name})"));
             }
             Some(text::Writer::start(env, &model, options, eco)?)
         } else {

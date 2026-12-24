@@ -1,4 +1,4 @@
-//! settings.json: what `luna_config` writes and `luna_engine --mic` reads. Each key is the name of an option of the
+//! settings.json: what `Luna` writes and `luna_engine --mic` reads. Each key is the name of an option of the
 //! engine, without the `--`; one that is not there has its default.
 
 use std::path::{Path, PathBuf};

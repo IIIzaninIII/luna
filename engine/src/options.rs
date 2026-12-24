@@ -59,7 +59,7 @@ const HELP: &str = "\
 usage: luna_engine (--list | --mic [N | part of the name] | --wav FILE.wav | --protocol) [options]
 An option that does nothing with the others given only gets a warning, but --record, --mine and --json, which should
 leave a file, are then an error (not in --protocol). So are two of --list, --mic and --wav, and --out with --no-wav.
---mic starts from settings.json, if there is one (luna_config writes it), and the options given here win.
+--mic starts from settings.json, if there is one (Luna.exe writes it), and the options given here win.
   --no-settings     (--mic) as if there were no settings.json
   --model X.onnx    livekit-wakeword streaming model (default: models/ei_luna_r2.onnx, next to the
                     exe, or in wakeword/ in this repository)
@@ -420,7 +420,7 @@ mod tests {
         read_with(line.split(' ').map(String::from).collect(), || Ok(Some(serde_json::from_str(saved).unwrap())))
     }
 
-    /// What luna_config shows as the default is what the engine does without the option.
+    /// What Luna.exe shows as the default is what the engine does without the option.
     #[test]
     fn the_defaults_of_the_settings_are_these() {
         let all = settings::SETTINGS.iter().filter(|(key, _)| *key != "mic");

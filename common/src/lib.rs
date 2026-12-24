@@ -1,9 +1,9 @@
-//! What `luna_engine`, `luna_vad`, `luna_stt` and `luna_config` share.
+//! What `luna_engine`, `luna_vad`, `luna_stt` and `Luna` share.
 //!
 //! - [`files`]: where the models and onnxruntime.dll are;
 //! - [`onnx`]: ONNX Runtime, and sessions with the economical settings;
 //! - [`json`]: text as a JSON string;
-//! - [`settings`]: settings.json, which `luna_config` writes and `luna_engine` reads;
+//! - [`settings`]: settings.json, which `Luna` writes and `luna_engine` reads;
 //! - [`wav`]: a minimal mono int16 WAV reader;
 //! - [`send`] and [`note!`]: a line on stdout, and one on stderr.
 

@@ -25,7 +25,7 @@ Audio in this repository:
 
 stt/ follows parakeet-rs in how it drives the model; see stt/NOTICE.
 
-install.ps1 downloads the following, which are not in this repository:
+install.ps1 and Luna.exe download the following, which are not in this repository:
 - Cohere Transcribe 2 or 2 Nano, Cohere, Apache License 2.0, in the ONNX export published for parakeet-rs
   (https://huggingface.co/altunenes/parakeet-rs);
 - ONNX Runtime, Copyright (c) Microsoft Corporation, MIT License (https://github.com/microsoft/onnxruntime).
