@@ -8,7 +8,7 @@ It runs [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcrib
 GPU stays with the LLM. The model was chosen in [`stt_bench/`](stt_bench), against six others, on real commands
 with hesitations and household noise. On top of the model it adds:
 - **confidence**: the model writes ordinary sentences even for noise; how sure it was tells most of them apart
-  (`duvidoso`);
+  (`doubtful`);
 - **names**: a list of names it cannot spell. Where the text has something similar ("Javan"), the model scores the
   sentence with the name ("Djavan") on the same audio, and the name only stays if it fits.
 
@@ -18,26 +18,26 @@ with hesitations and household noise. On top of the model it adds:
 cargo build --release
 powershell -ExecutionPolicy Bypass -File ..\install.ps1      (the model, 3.1 GB, and onnxruntime.dll)
 ..\target\release\luna_stt.exe --wav command.wav
-..\target\release\luna_vad.exe --stdin --continuo | ..\target\release\luna_stt.exe --events
+..\target\release\luna_vad.exe --stdin --continuous | ..\target\release\luna_stt.exe --events
 ```
 
-A file that fails gets a line with `erro`; the others go on, and the exit code is 1.
+A file that fails gets a line with `error`; the others go on, and the exit code is 1.
 
-`--events` reads the JSON lines of `luna_vad` (or `luna_engine --comando`) and writes them again, with the text in
+`--events` reads the JSON lines of `luna_vad` (or `luna_engine --command`) and writes them again, with the text in
 each one that has a `wav`:
 ```
-{"comando":true,"parte":1,"dur_s":5.392,"motivo":"silencio","wav":"...","texto":"Quero ouvir um samba... não, um disco da Gal Costa.","confianca":0.952,"nomes":[{"de":"Gau","para":"Gal","ganho":-4.1}],"stt_ms":849.0}
+{"command":true,"part":1,"dur_s":5.392,"reason":"silence","wav":"...","text":"Quero ouvir um samba... não, um disco da Gal Costa.","confidence":0.952,"names":[{"from":"Gau","to":"Gal","gain":-4.1}],"stt_ms":849.0}
 ```
-`duvidoso` marks what is probably not a command, or a text that the model, in a loop, never finished. The text
+`doubtful` marks what is probably not a command, or a text that the model, in a loop, never finished. The text
 still comes, and who receives it decides. Less than 0.2 s of audio, or only zeros, does not go to the model and has
-no text. The last piece of a long speech also brings `texto_completo`, with all of them. There, `texto` and
-`confianca` are of the last piece alone, `duvidoso` means that no piece was clear, and `partes_com_erro` says how
+no text. The last piece of a long speech also brings `full_text`, with all of them. There, `text` and
+`confidence` are of the last piece alone, `doubtful` means that no piece was clear, and `failed_parts` says how
 many are missing or were cut in a loop.
 
 Windows PowerShell 5.1 changes the encoding of what goes from one program to another. So in a pipe or a file the three
 programs write accents as `\u00e9`, which is the same text to any reader of JSON.
 
-Names go in `nomes.txt`, one per line, saved as UTF-8, next to the exe or in the root of the repository (git ignores it),
+Names go in `names.txt`, one per line, saved as UTF-8, next to the exe or in the root of the repository (git ignores it),
 or wherever `--names` says.
 `--model cohere-nano-int8` is the light option. Every option: `luna_stt --help`.
 
@@ -55,8 +55,8 @@ does not show (one speaker, 30 sentences), is in [stt_bench](stt_bench/README.md
 | commands with no error | 89% | 77% |
 | "Djavan" right, with it in the list (of 18) | 18 | 18 |
 | wrong names written, with 18 lookalikes in the list | 0 | 0 (1 in 260 clips of read speech) |
-| noise clips that come out with text and no `duvidoso` (of 100) | 4 | 5 |
-| right commands marked `duvidoso` | 0 | 0 |
+| noise clips that come out with text and no `doubtful` (of 100) | 4 | 5 |
+| right commands marked `doubtful` | 0 | 0 |
 | time per command (median) | 0.5 s | 0.15 s |
 | RAM | 3.8 GB | 0.9 GB |
 | CPU between commands | 0% | 0% |

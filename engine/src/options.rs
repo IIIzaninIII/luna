@@ -13,10 +13,10 @@ use crate::capture;
 /// Before: r1 at 0.4 and 0.45; ei_luna_v2_tts at 0.7; and before that the v1 model at 0.5.
 const DEFAULT_MODEL: &str = "models/ei_luna_r2.onnx";
 const DEFAULT_THRESHOLD: f32 = 0.45;
-/// Voice activity (MIT) and end of turn (BSD-2) for --comando and --cascata, from vad/ (see part_file).
+/// Voice activity (MIT) and end of turn (BSD-2) for --command and --cascade, from vad/ (see part_file).
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
 const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
-/// Speech to text (Apache-2.0) for --texto (see stt_folder).
+/// Speech to text (Apache-2.0) for --text (see stt_folder).
 const DEFAULT_STT_MODEL: &str = "cohere-2b-int8";
 
 pub enum Mode {
@@ -39,12 +39,12 @@ pub struct Options {
     pub collect: f32,
     pub micro: Option<PathBuf>,
     pub suspect: f32,
-    pub comando: bool,
-    pub cascata: bool,
+    pub command: bool,
+    pub cascade: bool,
     pub no_trigger: bool,
     pub vad_model: PathBuf,
     pub turn_model: PathBuf,
-    pub texto: bool,
+    pub text: bool,
     pub stt_model: PathBuf,
     pub names: Option<PathBuf>,
     pub out_dir: Option<PathBuf>,
@@ -72,10 +72,10 @@ leave a file, are then an error (not in --protocol). So are two of --list, --mic
   --collect T       minimum score to save while mining (default 0.3)
   --micro X.onnx    cascade (phase F): the micro model (export_micro_audio.py) is always on and only
                     wakes the standard model when it goes above --suspect (default 0.1)
-  --comando         after each detection, Silero VAD + Smart Turn v3.2 cut the spoken command out:
-                    JSON lines {\"fala_inicio\"...} and {\"comando\": true, \"motivo\": ..., \"wav\": ...}
+  --command         after each detection, Silero VAD + Smart Turn v3.2 cut the spoken command out:
+                    JSON lines {\"speech_start\"...} and {\"command\": true, \"reason\": ..., \"wav\": ...}
                     (--protocol, --mic, --wav); with --mic, only one at a time
-    --out DIR       folder for the command WAVs (default: comandos); --no-wav writes none
+    --out DIR       folder for the command WAVs (default: commands); --no-wav writes none
     --keep N        keeps the N newest commands in --out (default 50), up to 500 MB; other WAVs there are not touched
     --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
     --pause-ms MS        silence that asks Smart Turn (default 250)
@@ -105,15 +105,15 @@ leave a file, are then an error (not in --protocol). So are two of --list, --mic
     --no-trigger    (--wav) starts already triggered, for recordings with no \"ei luna\"
     --tail-s S      (--wav) silence added after the file (default 3)
     --trim-end-ms MS (--wav) drops the end of the file (e.g. the click of the key that stopped it)
-  --texto           --comando, and after each piece a JSON line with what was said, from Cohere Transcribe 2
-                    on the CPU: {\"transcricao\": true, \"final\": .., \"texto\": .., \"confianca\": ..}
-                    (\"duvidoso\": probably noise, or a text that the model, in a loop, never finished; in the last
-                    line of a long speech, \"texto_completo\" has all its pieces and \"partes_com_erro\" how many
+  --text            --command, and after each piece a JSON line with what was said, from Cohere Transcribe 2
+                    on the CPU: {\"transcript\": true, \"final\": .., \"text\": .., \"confidence\": ..}
+                    (\"doubtful\": probably noise, or a text that the model, in a loop, never finished; in the last
+                    line of a long speech, \"full_text\" has all its pieces and \"failed_parts\" how many
                     are missing or were cut in a loop)
     --stt-model M        folder of the model, or its name in models\\ (default cohere-2b-int8; cohere-nano-int8 is lighter)
-    --names FILE         names the text may have, one per line, in UTF-8 (default: nomes.txt next to the exe or in
+    --names FILE         names the text may have, one per line, in UTF-8 (default: names.txt next to the exe or in
                          this repository, if there is one)
-  --cascata         Silero VAD always on in front of the wake-word model, which only runs while there is
+  --cascade         Silero VAD always on in front of the wake-word model, which only runs while there is
                     speech (1 s replayed on waking); cannot be used with --micro
   --version         prints the version";
 
@@ -123,23 +123,23 @@ fn needs(o: &Options, option: &str) -> Option<&'static str> {
     let only = match option {
         "--record" | "--verbose" if !mic => "with --mic",
         "--no-eco" if !mic && !matches!(o.mode, Mode::Protocol) => "with --mic or --protocol",
-        "--json" if !wav || o.comando => "with --wav, without --comando",
-        "--mine" | "--collect" if !mic && (!wav || o.comando) => "with --mic, or with --wav without --comando",
+        "--json" if !wav || o.command => "with --wav, without --command",
+        "--mine" | "--collect" if !mic && (!wav || o.command) => "with --mic, or with --wav without --command",
         "--collect" if o.mine.is_none() => "with --mine",
         "--suspect" if o.micro.is_none() => "with --micro",
-        "--model" | "--threshold" | "--micro" | "--cascata" if o.no_trigger => "without --no-trigger",
-        "--stt-model" | "--names" if !o.texto => "with --texto",
-        "--vad-model" if !o.comando && !o.cascata => "with --comando or --cascata",
+        "--model" | "--threshold" | "--micro" | "--cascade" if o.no_trigger => "without --no-trigger",
+        "--stt-model" | "--names" if !o.text => "with --text",
+        "--vad-model" if !o.command && !o.cascade => "with --command or --cascade",
         "--out" | "--no-wav" | "--keep" | "--turn-threshold" | "--pause-ms" | "--reask-ms" | "--long-silence-ms"
         | "--story-after-s" | "--story-pause-ms" | "--story-reask-ms" | "--story-silence-ms" | "--min-speech-ms"
         | "--min-command-ms" | "--pre-pad-ms" | "--turn-pre-ms" | "--wait-s" | "--max-s" | "--piece-s"
         | "--piece-max-s" | "--far-db" | "--far-s" | "--vad-threshold" | "--turn-model"
-            if !o.comando =>
+            if !o.command =>
         {
-            "with --comando"
+            "with --command"
         }
         "--keep" if o.out_dir.is_none() => "without --no-wav",
-        "--tail-s" | "--trim-end-ms" if !wav || !o.comando => "with --wav --comando",
+        "--tail-s" | "--trim-end-ms" if !wav || !o.command => "with --wav --command",
         _ => return None,
     };
     Some(only)
@@ -185,15 +185,15 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
         collect: 0.3,
         micro: None,
         suspect: 0.1,
-        comando: false,
-        cascata: false,
+        command: false,
+        cascade: false,
         no_trigger: false,
         vad_model: part_file("vad", DEFAULT_VAD_MODEL),
         turn_model: part_file("vad", DEFAULT_TURN_MODEL),
-        texto: false,
+        text: false,
         stt_model: DEFAULT_STT_MODEL.into(),
         names: None,
-        out_dir: Some(PathBuf::from("comandos")),
+        out_dir: Some(PathBuf::from("commands")),
         keep: 50,
         params: Params::default(),
         tail_s: 3.0,
@@ -239,11 +239,11 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
             "--mine" => o.mine = Some(value(&mut a, "--mine")?.into()),
             "--collect" => o.collect = number(value(&mut a, "--collect")?, "--collect")?,
             "--no-eco" => o.eco = false,
-            "--comando" => o.comando = true,
-            "--texto" => (o.comando, o.texto) = (true, true),
+            "--command" => o.command = true,
+            "--text" => (o.command, o.text) = (true, true),
             "--stt-model" => o.stt_model = value(&mut a, "--stt-model")?.into(),
             "--names" => o.names = Some(value(&mut a, "--names")?.into()),
-            "--cascata" => o.cascata = true,
+            "--cascade" => o.cascade = true,
             "--no-trigger" => o.no_trigger = true,
             "--vad-model" => o.vad_model = value(&mut a, "--vad-model")?.into(),
             "--turn-model" => o.turn_model = value(&mut a, "--turn-model")?.into(),
@@ -316,11 +316,11 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
     }
     o.mode = mode.ok_or_else(|| HELP.to_string())?;
     o.params.check()?;
-    if o.cascata && o.micro.is_some() {
-        return Err("--cascata and --micro are two different cascades: use one".into());
+    if o.cascade && o.micro.is_some() {
+        return Err("--cascade and --micro are two different cascades: use one".into());
     }
-    if o.no_trigger && !(o.comando && matches!(o.mode, Mode::Wav(_))) {
-        return Err("--no-trigger only works with --wav --comando".into());
+    if o.no_trigger && !(o.command && matches!(o.mode, Mode::Wav(_))) {
+        return Err("--no-trigger only works with --wav --command".into());
     }
     check_options(&o, &given)?;
     Ok(o)
@@ -338,15 +338,15 @@ mod tests {
     fn what_would_leave_no_file_is_refused() {
         for line in [
             "--wav a.wav --record r.wav",
-            "--wav a.wav --comando --mine d",
-            "--wav a.wav --texto --json j",
+            "--wav a.wav --command --mine d",
+            "--wav a.wav --text --json j",
             "--wav a.wav --wav b.wav",
             "--mic A50 --wav a.wav",
-            "--mic --comando --out d --no-wav",
+            "--mic --command --out d --no-wav",
         ] {
             assert!(options(line).is_err(), "{line}");
         }
-        for line in ["--mic --record r.wav --texto --mine d", "--wav a.wav --mine d --json j", "--mic A50 --no-wav"] {
+        for line in ["--mic --record r.wav --text --mine d", "--wav a.wav --mine d --json j", "--mic A50 --no-wav"] {
             assert!(options(line).is_ok(), "{line}");
         }
         assert!(options("--protocol --record r.wav --mine d --json j --verbose --tail-s 1 --out d --no-wav").is_ok());
@@ -360,15 +360,15 @@ mod tests {
     }
 
     #[test]
-    fn the_options_of_comando_and_texto_say_that_they_need_it() {
-        let (alone, comando) = (options("--wav a.wav").unwrap(), options("--wav a.wav --comando").unwrap());
-        assert!(below("--comando").len() > 20 && below("--texto").len() == 2);
-        for op in below("--comando").into_iter().filter(|&op| op != "--no-trigger") {
+    fn the_options_of_command_and_text_say_that_they_need_it() {
+        let (alone, command) = (options("--wav a.wav").unwrap(), options("--wav a.wav --command").unwrap());
+        assert!(below("--command").len() > 20 && below("--text").len() == 2);
+        for op in below("--command").into_iter().filter(|&op| op != "--no-trigger") {
             assert!(needs(&alone, op).is_some(), "{op}");
-            assert_eq!(needs(&comando, op), None, "{op}");
+            assert_eq!(needs(&command, op), None, "{op}");
         }
-        for op in below("--texto") {
-            assert!(needs(&comando, op).is_some(), "{op}");
+        for op in below("--text") {
+            assert!(needs(&command, op).is_some(), "{op}");
         }
     }
 }

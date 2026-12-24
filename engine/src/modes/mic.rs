@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use luna_common::onnx::environment;
 use luna_common::{note, send};
-use luna_vad::{self as turno, resample, wav};
+use luna_vad::{resample, wav};
 
 use crate::detector::{FRAME, RATE};
-use crate::models::{new_comando, new_trigger};
+use crate::models::{new_cutter, new_trigger};
 use crate::options::Options;
 use crate::output::{CommandOut, detection};
 use crate::{capture, mining, process};
@@ -22,9 +22,9 @@ fn record(recorder: &mut Option<wav::Recorder>, block: &[i16]) {
 }
 
 /// The audio has a gap here: the command in progress, if there is one, ends with what was already said.
-fn lose(cmd: &mut Option<turno::Comando>, out: &mut Option<CommandOut>) -> Result<(), String> {
+fn lose(cmd: &mut Option<luna_vad::Cutter>, out: &mut Option<CommandOut>) -> Result<(), String> {
     if let (Some(c), Some(w)) = (cmd, out) {
-        if let Some(ev) = c.end(turno::Reason::Lost) {
+        if let Some(ev) = c.end(luna_vad::Reason::Lost) {
             w.emit(ev)?;
         }
     }
@@ -55,9 +55,9 @@ impl Mute {
 }
 
 pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
-    // without --comando it only shows or collects detections (--mine), and may run next to the assistant
-    if o.comando && !process::take_name("luna_engine_mic_comando") {
-        return Err("luna_engine --mic --comando (or --texto) is already running, and both would do every command".into());
+    // without --command it only shows or collects detections (--mine), and may run next to the assistant
+    if o.command && !process::take_name("luna_engine_mic_command") {
+        return Err("luna_engine --mic --command (or --text) is already running, and both would do every command".into());
     }
     if o.eco {
         if let Err(e) = process::economize() {
@@ -66,7 +66,7 @@ pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), Strin
     }
     let env = environment("luna_engine", o.ort.clone())?;
     let mut trigger = new_trigger(o, &env, false)?;
-    let mut cmd = new_comando(o, &env)?;
+    let mut cmd = new_cutter(o, &env)?;
     let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
     note!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
     let mut audio16 = Vec::with_capacity(2 * FRAME);
@@ -146,10 +146,10 @@ pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), Strin
                     }
                     // 2 s after opening the microphone, give back the pages used only while loading
                     // (model, ORT, WASAPI): the working set drops from ~46 to ~19 MB and stays there.
-                    // Not with --texto: the 3 GB of the speech model would leave memory too
+                    // Not with --text: the 3 GB of the speech model would leave memory too
                     if samples_since_open < 2 * RATE {
                         samples_since_open += block.len();
-                        if samples_since_open >= 2 * RATE && o.eco && !o.texto {
+                        if samples_since_open >= 2 * RATE && o.eco && !o.text {
                             process::trim_memory();
                         }
                     }

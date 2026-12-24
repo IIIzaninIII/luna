@@ -9,9 +9,9 @@ description = "Luna's ear, 24/7: the \"ei luna\" wake word, the command after it
 cpal = "0.18"
 luna_common = { path = "../common" }
 ort.workspace = true
-# Silero VAD + Smart Turn (--comando, --cascata)
+# Silero VAD + Smart Turn (--command, --cascade)
 luna_vad = { path = "../vad" }
-# Speech to text (--texto)
+# Speech to text (--text)
 luna_stt = { path = "../stt" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

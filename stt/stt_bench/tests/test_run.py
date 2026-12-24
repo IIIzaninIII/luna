@@ -59,9 +59,9 @@ times = iter(range(1000))
 for line in sys.stdin:
     event = json.loads(line)
     if "bad" in event["wav"]:
-        print(json.dumps({**event, "erro": "no such file"}), flush=True)
+        print(json.dumps({**event, "error": "no such file"}), flush=True)
     else:
-        print(json.dumps({**event, "texto": "são", "confianca": 0.9, "stt_ms": next(times)}), flush=True)
+        print(json.dumps({**event, "text": "são", "confidence": 0.9, "stt_ms": next(times)}), flush=True)
 """
 
 

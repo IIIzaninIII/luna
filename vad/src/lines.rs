@@ -26,18 +26,18 @@ impl Lines {
     pub fn line(&mut self, ev: &Event) -> String {
         let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
         match *ev {
-            Event::SpeechStart { at } => format!("{{\"fala_inicio\": true, \"t\": {:?}}}", s(at)),
+            Event::SpeechStart { at } => format!("{{\"speech_start\": true, \"t\": {:?}}}", s(at)),
             Event::Dropped { start, end } => {
-                format!("{{\"curto_em_espera\": true, \"inicio_s\": {:?}, \"fim_s\": {:?}}}", s(start), s(end))
+                format!("{{\"short_waiting\": true, \"start_s\": {:?}, \"end_s\": {:?}}}", s(start), s(end))
             }
-            Event::Joined { at } => format!("{{\"gatilho_no_comando\": true, \"t\": {:?}}}", s(at)),
+            Event::Joined { at } => format!("{{\"trigger_in_command\": true, \"t\": {:?}}}", s(at)),
             Event::Command { reason, trigger, cut: None } => {
-                format!("{{\"comando\": true, \"motivo\": \"{}\", \"gatilho_s\": {:?}}}", reason.name(), s(trigger))
+                format!("{{\"command\": true, \"reason\": \"{}\", \"trigger_s\": {:?}}}", reason.name(), s(trigger))
             }
             Event::Partial { trigger, cut: ref c } => {
                 let wav = self.save(c);
                 format!(
-                    "{{\"parcial\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"gatilho_s\": {:?}, {wav}}}",
+                    "{{\"partial\": true, \"part\": {}, \"start_s\": {:?}, \"end_s\": {:?}, \"dur_s\": {:?}, \"trigger_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -49,7 +49,7 @@ impl Lines {
                 let wav = self.save(c);
                 let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
                 format!(
-                    "{{\"comando\": true, \"parte\": {}, \"inicio_s\": {:?}, \"fim_s\": {:?}, \"dur_s\": {:?}, \"decisao_s\": {:?}, \"motivo\": \"{}\", \"smart_turn\": {st}, \"gatilho_s\": {:?}, {wav}}}",
+                    "{{\"command\": true, \"part\": {}, \"start_s\": {:?}, \"end_s\": {:?}, \"dur_s\": {:?}, \"decision_s\": {:?}, \"reason\": \"{}\", \"smart_turn\": {st}, \"trigger_s\": {:?}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
@@ -63,7 +63,7 @@ impl Lines {
     }
 
     /// Writes the piece's WAV (when there is an --out folder) and returns what the line says about it. A WAV that
-    /// cannot be written must not stop the assistant: --texto does not even need it.
+    /// cannot be written must not stop the assistant: --text does not even need it.
     fn save(&mut self, c: &Cut) -> String {
         let Some(folder) = &mut self.folder else { return "\"wav\": null".into() };
         match folder.save(&(self.name)(c), c.part, &c.audio) {
@@ -76,7 +76,7 @@ impl Lines {
                     (self.warn)(&format!("the command WAVs cannot be written: {e}"));
                     self.failing = true;
                 }
-                format!("\"wav\": null, \"erro\": {}", json_text(&e))
+                format!("\"wav\": null, \"error\": {}", json_text(&e))
             }
         }
     }

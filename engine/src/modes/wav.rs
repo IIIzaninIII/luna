@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use luna_common::json::text as json_text;
 use luna_common::onnx::environment;
 use luna_common::{note, round_to, send};
-use luna_vad::{self as turno, resample, wav};
+use luna_vad::{resample, wav};
 use ort::environment::Environment;
 
 use crate::detector::{Detector, FRAME, RATE};
-use crate::models::{new_comando, new_detector, new_trigger};
+use crate::models::{new_cutter, new_detector, new_trigger};
 use crate::options::Options;
 use crate::output::{CommandOut, detection};
 use crate::mining;
@@ -52,7 +52,7 @@ pub fn run(o: &Options, file: &Path) -> Result<(), String> {
         note!("(resampled from {rate} Hz to 16 kHz)");
     }
     let env = environment("luna_engine", o.ort.clone())?;
-    if o.comando {
+    if o.command {
         return wav_command_mode(o, &env, file, audio);
     }
     let mut det = new_detector(o, &env)?;
@@ -132,7 +132,7 @@ pub fn run(o: &Options, file: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// --wav --comando: the same path as --protocol (20 ms blocks, strict 2 s interval), with JSON lines
+/// --wav --command: the same path as --protocol (20 ms blocks, strict 2 s interval), with JSON lines
 /// on stdout and a summary at the end. LUNA_DUMP_VAD=file writes the VAD probabilities (float32).
 fn wav_command_mode(o: &Options, env: &Environment, file: &Path, mut audio: Vec<i16>) -> Result<(), String> {
     const BLOCK: usize = 320;
@@ -140,7 +140,7 @@ fn wav_command_mode(o: &Options, env: &Environment, file: &Path, mut audio: Vec<
     audio.truncate(audio.len() - trim);
     audio.extend(std::iter::repeat_n(0i16, (o.tail_s.max(0.0) * RATE as f32) as usize));
     let mut trigger = if o.no_trigger { None } else { Some(new_trigger(o, env, true)?) };
-    let mut cmd = new_comando(o, env)?.ok_or("--comando missing")?;
+    let mut cmd = new_cutter(o, env)?.ok_or("--command missing")?;
     let dump = std::env::var_os("LUNA_DUMP_VAD");
     if dump.is_some() {
         cmd.trace_vad();
@@ -182,7 +182,7 @@ fn wav_command_mode(o: &Options, env: &Environment, file: &Path, mut audio: Vec<
         }
         out.finish(); // offline the audio does not wait: the text goes right after its command
     }
-    if let Some(ev) = cmd.end(turno::Reason::End) {
+    if let Some(ev) = cmd.end(luna_vad::Reason::End) {
         out.emit(ev)?;
         out.finish();
     }
@@ -190,7 +190,7 @@ fn wav_command_mode(o: &Options, env: &Environment, file: &Path, mut audio: Vec<
     let (calls, skipped) = cmd.vad_counts();
     let asks = cmd.turn_asks.max(1);
     send(&format!(
-        "{{\"resumo\": true, \"dur_s\": {:?}, \"ms_por_s_gatilho\": {:?}, \"ms_por_s_comando\": {:?}, \"vad_chamadas\": {calls}, \"vad_puladas\": {skipped}, \"consultas_turno\": {}, \"ms_por_consulta\": {:?}}}",
+        "{{\"summary\": true, \"dur_s\": {:?}, \"ms_per_s_trigger\": {:?}, \"ms_per_s_command\": {:?}, \"vad_calls\": {calls}, \"vad_skipped\": {skipped}, \"turn_asks\": {}, \"ms_per_ask\": {:?}}}",
         round_to(dur, 2),
         round_to(1000.0 * spent_wake.as_secs_f64() / dur, 2),
         round_to(1000.0 * spent_cmd.as_secs_f64() / dur, 2),

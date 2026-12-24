@@ -37,24 +37,24 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 
 ```powershell
 .\target\release\luna_engine.exe --list              # the microphones
-.\target\release\luna_engine.exe --mic --texto       # the default one; --mic "A50 Mic" picks by name
-.\target\release\luna_engine.exe --mic --texto --stt-model cohere-nano-int8   # with only the light model installed
+.\target\release\luna_engine.exe --mic --text        # the default one; --mic "A50 Mic" picks by name
+.\target\release\luna_engine.exe --mic --text --stt-model cohere-nano-int8   # with only the light model installed
 ```
 
-Say "ei luna" and a command. The text is in the `transcricao` line:
+Say "ei luna" and a command. The text is in the `transcript` line:
 
 ```
-{"comando": true, "parte": 1, "dur_s": 5.392, "motivo": "silencio", "wav": "comandos\\...", ...}
-{"transcricao": true, "final": true, "parte": 1, "texto": "Quero ouvir um samba... não, um disco da Gal Costa.", "confianca": 0.94, "nomes": [{"de": "Gau", "para": "Gal", "ganho": -3.5}], "stt_ms": 716, ...}
+{"command": true, "part": 1, "dur_s": 5.392, "reason": "silence", "wav": "commands\\...", ...}
+{"transcript": true, "final": true, "part": 1, "text": "Quero ouvir um samba... não, um disco da Gal Costa.", "confidence": 0.94, "names": [{"from": "Gau", "to": "Gal", "gain": -3.5}], "stt_ms": 716, ...}
 ```
 
-- `"duvidoso": true` marks what is probably noise, or a text that the model, in a loop, never finished. The text still
+- `"doubtful": true` marks what is probably noise, or a text that the model, in a loop, never finished. The text still
   comes, and who receives it decides.
-- Long speech comes in pieces (`"final": false`), and the last line has all of it in `texto_completo`. In that line
-  `texto` and `confianca` are of the last piece alone, `duvidoso` means that no piece was clear, and
-  `partes_com_erro` says how many are missing or were cut in a loop.
-- **Names** the model cannot spell go in `nomes.txt`, in this folder, one per line, saved as UTF-8. Git ignores the file.
-- The 50 newest commands (500 MB at most) are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav`
+- Long speech comes in pieces (`"final": false`), and the last line has all of it in `full_text`. In that line
+  `text` and `confidence` are of the last piece alone, `doubtful` means that no piece was clear, and
+  `failed_parts` says how many are missing or were cut in a loop.
+- **Names** the model cannot spell go in `names.txt`, in this folder, one per line, saved as UTF-8. Git ignores the file.
+- The 50 newest commands (500 MB at most) are kept as WAV in `commands\`, in the folder you run it from; `--no-wav`
   keeps none. Files with other names in that folder are never deleted.
 - `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.
   `--help` shows everything.
@@ -67,12 +67,12 @@ off on battery):
 
 ```powershell
 $exe = ".\target\release\luna_engine.exe"     # in the release package: .\luna_engine.exe
-New-Item -ItemType Directory -Force comandos | Out-Null
+New-Item -ItemType Directory -Force commands | Out-Null
 $task = @{
     TaskName  = "Luna"
     Action    = New-ScheduledTaskAction -Execute cmd.exe -WorkingDirectory "$PWD" -Argument (
-        # with only the light model installed: --texto --stt-model cohere-nano-int8
-        "/c $exe --mic --texto >> comandos\luna.jsonl 2>> comandos\luna.log")
+        # with only the light model installed: --text --stt-model cohere-nano-int8
+        "/c $exe --mic --text >> commands\luna.jsonl 2>> commands\luna.log")
     # every minute: if it is already open nothing happens, and if it ended, for whatever reason, it opens again
     Trigger   = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
     Settings  = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit 0 -Priority 5 `
@@ -84,9 +84,9 @@ Register-ScheduledTask @task
 ```
 
 Run the same command by hand first, and see that it writes your commands: a task that fails opens again every minute, and
-the reason is only in `comandos\luna.log`. It opens within a minute, in a window that stays empty. The text goes to `comandos\luna.jsonl`, which keeps **everything
-that was said to Luna** and grows until you delete it, and the messages go to `comandos\luna.log`. In a file, accents come as `\u00e9`; to read it:
-`Get-Content comandos\luna.jsonl | ConvertFrom-Json | Where-Object transcricao | ForEach-Object texto`. To stop it, run
+the reason is only in `commands\luna.log`. It opens within a minute, in a window that stays empty. The text goes to `commands\luna.jsonl`, which keeps **everything
+that was said to Luna** and grows until you delete it, and the messages go to `commands\luna.log`. In a file, accents come as `\u00e9`; to read it:
+`Get-Content commands\luna.jsonl | ConvertFrom-Json | Where-Object transcript | ForEach-Object text`. To stop it, run
 `Disable-ScheduledTask Luna` and close the window (`Enable-ScheduledTask Luna` brings it back); to remove the task,
 `Unregister-ScheduledTask Luna`. Do that before `install.ps1` too: it cannot replace a program that is open.
 

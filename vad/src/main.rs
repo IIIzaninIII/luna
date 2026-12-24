@@ -3,7 +3,7 @@
 //! The listening starts already "triggered" (as if the wake word had just been heard):
 //!   luna_vad --wav file.wav     offline; one JSON line per event and a summary at the end
 //!   luna_vad --stdin            raw 16 kHz mono int16 on stdin, JSON lines on stdout as they happen
-//!                               (--continuo: starts listening again after every command)
+//!                               (--continuous: starts listening again after every command)
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use luna_common::files::part_file;
 use luna_common::onnx::{environment, open_session};
 use luna_common::{note, round_to, send};
 use luna_vad::lines::Lines;
-use luna_vad::{Comando, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
+use luna_vad::{Cutter, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
 
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
 const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
@@ -35,20 +35,20 @@ struct Options {
     params: Params,
     tail_s: f32,
     trim_end_ms: u32,
-    continuo: bool,
+    continuous: bool,
 }
 
 const HELP: &str = "\
 usage: luna_vad (--wav FILE.wav | --stdin) [options]
   Starts already listening for a command (as right after the wake word) and prints JSON lines:
-  {\"fala_inicio\"...}, {\"curto_em_espera\"...}, {\"parcial\"...} (long speech, in pieces) and
-  {\"comando\": true, \"motivo\": \"turno|silencio|fundo|max|sem_fala|fim\", \"wav\": ...}
-  (fundo: only background, like a TV, was left; fim: the audio ended).
+  {\"speech_start\"...}, {\"short_waiting\"...}, {\"partial\"...} (long speech, in pieces) and
+  {\"command\": true, \"reason\": \"turn|silence|background|max|no_speech|end\", \"wav\": ...}
+  (background: only background, like a TV, was left; end: the audio ended).
   --wav FILE        offline (mono int16 WAV; other rates are resampled to 16 kHz); summary at the end
   --stdin           raw 16 kHz mono int16 on stdin
-    --continuo      starts listening again after every command (otherwise stops after the first)
+    --continuous    starts listening again after every command (otherwise stops after the first)
   --ort DLL         onnxruntime.dll (default: ORT_DYLIB_PATH, the exe folder, then this repository)
-  --out DIR         folder for the command WAVs (default: comandos); --no-wav writes none
+  --out DIR         folder for the command WAVs (default: commands); --no-wav writes none
   --keep N          keeps the N newest commands in --out (default 50), up to 500 MB; other WAVs there are not touched
   --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
   --pause-ms MS        silence that asks Smart Turn (default 250)
@@ -64,7 +64,7 @@ usage: luna_vad (--wav FILE.wav | --stdin) [options]
                        speech also waits for this much speech after it
   --pre-pad-ms MS      margin kept before the speech in the WAV (default 300)
   --turn-pre-ms MS     audio before the speech that Smart Turn sees (default 100)
-  --wait-s S           no speech this long: gives up with sem_fala (default 4)
+  --wait-s S           no speech this long: gives up with no_speech (default 4)
   --max-s S            longest command (default 0: no limit)
   --piece-s S          long speech comes in pieces: from S into a piece, the next pause of --pause-ms cuts it,
                        if speech goes on after it (default 15)
@@ -91,7 +91,7 @@ fn run() -> Result<(), String> {
     let env = environment("luna_vad", o.ort.clone())?;
     let vad = SileroVad::open(open_session(&env, &o.vad_model)?)?;
     let turn = SmartTurn::open(open_session(&env, &o.turn_model)?)?;
-    let cmd = Comando::new(vad, turn, o.params.clone());
+    let cmd = Cutter::new(vad, turn, o.params.clone());
     match &o.mode {
         Mode::Wav(f) => wav_mode(&o, cmd, f),
         Mode::Stdin => stdin_mode(&o, cmd),
@@ -107,12 +107,12 @@ fn read_options(args: Vec<String>) -> Result<Options, String> {
         ort: None,
         vad_model: part_file("vad", DEFAULT_VAD_MODEL),
         turn_model: part_file("vad", DEFAULT_TURN_MODEL),
-        out_dir: Some(PathBuf::from("comandos")),
+        out_dir: Some(PathBuf::from("commands")),
         keep: 50,
         params: Params::default(),
         tail_s: 3.0,
         trim_end_ms: 0,
-        continuo: false,
+        continuous: false,
     };
     let value = |a: &mut std::vec::IntoIter<String>, op: &str| a.next().ok_or_else(|| format!("{op} needs a value"));
     let number = |s: String, op: &str| {
@@ -137,7 +137,7 @@ fn read_options(args: Vec<String>) -> Result<Options, String> {
         match arg.as_str() {
             "--wav" => mode = Some(Mode::Wav(value(&mut a, "--wav")?.into())),
             "--stdin" => mode = Some(Mode::Stdin),
-            "--continuo" => o.continuo = true,
+            "--continuous" => o.continuous = true,
             "--ort" => o.ort = Some(value(&mut a, "--ort")?.into()),
             "--vad-model" => o.vad_model = value(&mut a, "--vad-model")?.into(),
             "--turn-model" => o.turn_model = value(&mut a, "--turn-model")?.into(),
@@ -198,8 +198,8 @@ fn unused(mode: &Mode, used: &[String]) -> Result<Vec<String>, String> {
     if has("--out") && has("--no-wav") {
         return Err("--out writes the WAVs and --no-wav does not: choose one".into());
     }
-    if has("--continuo") && matches!(mode, Mode::Wav(_)) {
-        return Err("--continuo needs --stdin: --wav stops after the first command".into());
+    if has("--continuous") && matches!(mode, Mode::Wav(_)) {
+        return Err("--continuous needs --stdin: --wav stops after the first command".into());
     }
     let mut ignored = Vec::new();
     for op in ["--tail-s", "--trim-end-ms"] {
@@ -222,7 +222,7 @@ fn output(o: &Options, stem: String) -> Result<Lines, String> {
 
 // ---------------------------------------------------------------- modes
 
-fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
+fn wav_mode(o: &Options, mut cmd: Cutter, file: &Path) -> Result<(), String> {
     let (mut audio, rate) = wav::read(file)?;
     if rate as usize != RATE {
         let mut r = resample::Resampler::new(rate);
@@ -262,7 +262,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
     let dur = cmd.pos as f64 / RATE as f64;
     let (calls, skipped) = cmd.vad_counts();
     send(&format!(
-        "{{\"resumo\": true, \"dur_s\": {:?}, \"ms_por_s\": {:?}, \"vad_chamadas\": {calls}, \"vad_puladas\": {skipped}, \"consultas_turno\": {}, \"ms_por_consulta\": {:?}}}",
+        "{{\"summary\": true, \"dur_s\": {:?}, \"ms_per_s\": {:?}, \"vad_calls\": {calls}, \"vad_skipped\": {skipped}, \"turn_asks\": {}, \"ms_per_ask\": {:?}}}",
         round_to(dur, 2),
         round_to(1000.0 * spent.as_secs_f64() / dur.max(1e-9), 2),
         cmd.turn_asks,
@@ -271,10 +271,10 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
+fn stdin_mode(o: &Options, mut cmd: Cutter) -> Result<(), String> {
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut out = output(o, format!("stdin_{start}-{}", std::process::id()))?;
-    send("{\"pronto\": true}")?;
+    send("{\"ready\": true}")?;
     for ev in cmd.trigger(0, false)? {
         send(&out.line(&ev))?;
     }
@@ -297,7 +297,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
             send(&out.line(&ev))?;
         }
         if done {
-            if !o.continuo {
+            if !o.continuous {
                 return Ok(());
             }
             let pos = cmd.pos;
@@ -315,10 +315,10 @@ mod tests {
     #[test]
     fn an_option_that_does_nothing_is_not_silent() {
         let read = |line: &str| read_options(line.split(' ').map(String::from).collect());
-        for lost in ["--wav a.wav --continuo", "--wav a.wav --wav b.wav", "--stdin --wav a.wav", "--stdin --no-wav --out x"] {
+        for lost in ["--wav a.wav --continuous", "--wav a.wav --wav b.wav", "--stdin --wav a.wav", "--stdin --no-wav --out x"] {
             assert!(read(lost).is_err(), "{lost}");
         }
-        for fine in ["--wav a.wav --tail-s 1 --out --continuo", "--stdin --continuo --no-wav --keep 9 --tail-s 1"] {
+        for fine in ["--wav a.wav --tail-s 1 --out --continuous", "--stdin --continuous --no-wav --keep 9 --tail-s 1"] {
             assert!(read(fine).is_ok(), "{fine}");
         }
         let ignored = |mode, used: &[&str]| unused(&mode, &used.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();

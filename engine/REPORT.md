@@ -29,13 +29,13 @@ options: --model X.onnx  --threshold 0.45  --ort onnxruntime.dll  --no-eco
          --verbose  --record FILE.wav   (with --mic: the max score every 10 s; the 16 kHz audio the model hears)
          --mine DIR [--collect 0.3]   (phase C; with --mic or --wav)
          --micro X_micro_audio.onnx [--suspect 0.1]   (phase F cascade)
-         --comando [--out DIR | --no-wav] [--keep 50] [--turn-threshold 0.95 ...]   (command cutting; see below)
+         --command [--out DIR | --no-wav] [--keep 50] [--turn-threshold 0.95 ...]   (command cutting; see below)
            with --wav: [--no-trigger] [--tail-s 3] [--trim-end-ms MS]
-         --texto [--stt-model M] [--names FILE]   (--comando, and what was said in each command; see ../stt)
-         --cascata   (Silero VAD always on in front of the wake-word model; off by default)
+         --text [--stt-model M] [--names FILE]   (--command, and what was said in each command; see ../stt)
+         --cascade   (Silero VAD always on in front of the wake-word model; off by default)
 ```
 
-The `--help` has all the options, with the defaults. `--texto` needs a speech model, which `install.ps1` downloads.
+The `--help` has all the options, with the defaults. `--text` needs a speech model, which `install.ps1` downloads.
 
 - **Mining (phase C, `src\mining.rs`):** with `--mine DIR`, every time the score goes above `--collect` (default 0.3)
   the engine writes 3 s before and 1 s after to `DIR\<date_time>_<n>.wav` and a line to `DIR\events.jsonl` (max score,
@@ -50,7 +50,7 @@ The `--help` has all the options, with the defaults. `--texto` needs a speech mo
 
 - **Options that do nothing** in the mode chosen get a warning on stderr. `--record`, `--mine` and `--json`, which should
   leave a file, are an error then, except in `--protocol`, which accepts all that it did.
-- **One assistant at a time.** A second `--mic --comando` (or `--texto`) ends with an error, because both would hear and
+- **One assistant at a time.** A second `--mic --command` (or `--text`) ends with an error, because both would hear and
   do every command. `--mic` without them, as in mining, may run next to it, and so may `--protocol` and `--wav`.
 - **Audio that does not get to the engine (`--mic`).** The capture holds 5 s of audio while the engine cannot take it: a
   processor with no time for it, or text selected in the old console window, which stops the program. What comes after
@@ -76,8 +76,8 @@ The `--help` has all the options, with the defaults. `--texto` needs a speech mo
   index), or by the exact full name if no device has that ID anymore, as after a new driver. A non-existent index at startup is an error; any other failure, such as a microphone that is busy
   or missing (headset off), is tried again every 5 s.
 - `--protocol` accepts `--model` and `--threshold`; it does not take positional `ENGINE THRESHOLD`
-  arguments like the harness's `trabalhador.py`. Its JSON keys (`pronto`, `det`, `nota`, `ms_por_s`) are
-  the harness's protocol and stay in Portuguese.
+  arguments like the harness's `trabalhador.py`. Its JSON keys (`ready`, `det`, `score`, `ms_per_s`) were
+  the harness's own, in Portuguese (`pronto`, `det`, `nota`, `ms_por_s`), until 2026-12-24: it has to read the new ones.
 
 ### How `luna_engine` relates to livekit-wakeword
 
@@ -113,7 +113,7 @@ format; a new format would need the engine updated.
 
 `src\options.rs` (the command line), `src\modes\` (`--mic`, `--wav` and `--protocol`, one file each), `src\models.rs`
 (opens the models), `src\detector.rs` (trait `Detector`, model port, `Cascade`, `Gate`, `Trigger`), `src\capture.rs`
-(cpal), `src\output.rs` (lines and WAVs), `src\text.rs` (`--texto`), `src\process.rs` (priority/EcoQoS),
+(cpal), `src\output.rs` (lines and WAVs), `src\text.rs` (`--text`), `src\process.rs` (priority/EcoQoS),
 `src\mining.rs`. Silero VAD, the Whisper log-mel, Smart Turn, the command state machine, the resampler and the WAV files
 are the `luna_vad` crate ([`vad/`](../vad)); what the three programs share is `luna_common` ([`common/`](../common)).
 Scripts: `parity.py`, `measure.py`.
@@ -146,8 +146,8 @@ Reproduce (in the `engine` folder):
 
 **Protocol.** Raw `perto.wav` on the stdin of `luna_engine --protocol` and of the harness worker's own
 `main()` (`comparar\trabalhador.py`, imported unchanged, only with the model swapped for `ei_luna.onnx`:
-`results\worker_ei_luna.py`): the `pronto` and `det` lines are byte-for-byte identical (15 detections,
-same `pos` and `nota`); only `ms_por_s` varies (`results\protocol_*_perto.txt`).
+`results\worker_ei_luna.py`): the `pronto` and `det` lines (their names then) were byte-for-byte identical (15 detections,
+same `pos` and `nota`); only `ms_por_s` varied (`results\protocol_*_perto.txt`).
 
 **Microphone path (48 kHz).** `perto.wav` converted to 48 kHz and passed through the same
 resampler + int16 conversion as live mode: same max (0.9037) and same 15 detections as Python with
@@ -371,9 +371,9 @@ behind the first, with the higher of the two scores, gives 17 or 18. But a lower
 - r2 was trained with most of the 3 sessions, so their numbers are optimistic; the old T4 is the independent test. The
   false alarms are few, and 1 against 2 may be chance.
 
-## Command cutting: VAD + end of turn (`--comando`, 2026-12-21)
+## Command cutting: VAD + end of turn (`--command`, 2026-12-21)
 
-After a detection, `--comando` cuts the spoken command out of the stream with two more models. The
+After a detection, `--command` cuts the spoken command out of the stream with two more models. The
 choice comes from the benchmark in `<project>\vad_bench\RESULTADOS.md`, and the reference
 implementation is the Python prototype in `<project>\ouvido\`.
 
@@ -385,19 +385,19 @@ implementation is the Python prototype in `<project>\ouvido\`.
 The code and both models live in [`vad/`](../vad). The models are looked for next to the exe, then there; `--vad-model` and
 `--turn-model` override that.
 
-**How it works** (`luna_vad::Comando`, all values are options):
+**How it works** (`luna_vad::Cutter`, all values are options):
 
 - **Start.** On a detection, Silero runs from 300 ms before it, to warm up. If the "ei luna" is still being
   said, the command starts after 100 ms of silence. If speech goes on for more than 300 ms after the
   trigger, the sentence is run-on and the command starts at the trigger. If it stops between 200 and 300 ms, it was a
   word said right after "ei luna", kept aside like any short command (below). Otherwise the command starts at
   the first 100 ms of speech, with 300 ms of margin in the WAV (100 ms in what Smart Turn sees). After 4 s with no speech the engine gives up
-  (`sem_fala`).
+  (`no_speech`).
 - **Speech state.** The VAD enters speech at 0.5 and leaves below 0.35 (VADIterator hysteresis). A
   512-sample block that is all zeros (the A50's noise gate) counts as 0 without running the model.
 - **End.** After 250 ms of silence, Smart Turn looks at the last 8 s. At ≥ 0.95 the command ends
-  (`turno`). If not, it asks once more at 500 ms of silence, because its output moves ±0.05 with the exact
-  cut point. With no confirmation, the command ends after 2 s of silence (`silencio`). There is no length limit by default
+  (`turn`). If not, it asks once more at 500 ms of silence, because its output moves ±0.05 with the exact
+  cut point. With no confirmation, the command ends after 2 s of silence (`silence`). There is no length limit by default
   (`--max-s` sets one, `max`): long speech comes in pieces (below).
 - **Stories (since 2026-12-21).** In a story every sentence ends complete, so Smart Turn would end it at
   any pause after a full stop (in a live test it gave 0.976 and 0.986 at pauses of 250–380 ms). Past 6 s
@@ -410,8 +410,8 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   (`--pause-ms`) cuts it in the middle of the pause, when 450 ms of speech (`--min-command-ms`) have followed
   it. With no such pause by 25 s (`--piece-max-s`), it is cut at the quietest block since 15 s; if a silence
   is going on, the cut waits up to 5 s for it to end, or for the end of the command. Each piece is a
-  `{"parcial": true, "parte": n, ..}` line with its own WAV, and the next one starts at the exact sample
-  where it ended. The end of the command is the usual `comando` line, carrying the last piece. Smart Turn
+  `{"partial": true, "part": n, ..}` line with its own WAV, and the next one starts at the exact sample
+  where it ended. The end of the command is the usual `command` line, carrying the last piece. Smart Turn
   still sees the last 8 s, across pieces. Memory holds only the current piece, so speech can go on for hours.
   Tested on 60 s of the user's continuous
   speech: the pieces put together are the original audio, sample for sample.
@@ -422,7 +422,7 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
 - **TV in the background (since 2026-12-23).** The people on TV are speech to the VAD too, and kept the command
   open for as long as they talked. The command's own voice is known by how loud it gets in its first 3 s (the
   loudest block with speech). After 5 s (`--far-s`) with no speech within 12 dB of that (`--far-db`; 0 in either turns
-  the rule off), the command ends (`fundo`), with the audio up to 2 s after that voice was last heard. A short command
+  the rule off), the command ends (`background`), with the audio up to 2 s after that voice was last heard. A short command
   kept aside keeps its own voice, and a new command starts over. Silence counts in the 5 s too: a longer
   `--story-silence-ms` needs a longer `--far-s`. A piece is only cut with that voice after the cut and in the last
   second, so a TV 12 dB weaker is never a piece by itself, and a piece can get to 35 s waiting for the voice.
@@ -453,7 +453,7 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   take the commands cut from 17 to 11 of 300 (none closed before the user speaks) and the WAVs missing the
   start of speech from 12 to 1. Clean audio is unchanged.
   - `--min-command-ms 450` (0 turns it off): a "command" with less speech than this is kept aside instead of being delivered
-    (`{"curto_em_espera": true, ..}`). Speech that follows joins it, since it was the first piece of the
+    (`{"short_waiting": true, ..}`). Speech that follows joins it, since it was the first piece of the
     command. With nothing more for `--long-silence-ms`, it is delivered as it is. This stops bursts of
     music of 320–420 ms, which both the VAD and Smart Turn accept, from closing a command before the
     user speaks. A truly short command arrives about 1.8 s later.
@@ -462,30 +462,30 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
     300 ms there changes its answers.
   - `--min-speech-ms` (100) sets the speech that opens a command. Raising it to 150–200 ms changed nothing.
 - **"ei luna" in the middle of a command.** It never starts over: it is a part of the command, which goes on with all that
-  was said before it, with a pause or not (`{"gatilho_no_comando": true, "t"}`). The text keeps the "ei luna". A pause right
+  was said before it, with a pause or not (`{"trigger_in_command": true, "t"}`). The text keeps the "ei luna". A pause right
   after it lasts up to `--wait-s` (4 s), as after the first one, and Smart Turn is not asked there, because "ei luna"
   sounds like an end. So a command that ends in "ei luna" takes 4 s to come. The detector does not fire twice in 2 s, but
   it still tells the command of a wake word in that time, so this line may come with no `det` before it; if the command
   had just ended, another one starts. If little more
   than the wake word was said before, or it is said again and again, the command waits as if it had just been triggered.
-  Only a trigger with nothing said after it starts over (`novo_gatilho`). Another command has to wait for the end of
+  Only a trigger with nothing said after it starts over (`new_trigger`). Another command has to wait for the end of
   the one in progress, or comes in the same text.
   Until 2026-12-23 any detection in the middle of a command dropped what was said before. Measured with "ei luna" put
   inside 24 recorded commands, with 0 to 1.5 s before it and 0.06 to 1 s after it: nothing was dropped, and 286 of 288
   came out as one command.
 - **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
-  (`fim`). The same goes for a microphone that drops or a computer that sleeps (`microfone`), because the audio has a
-  gap there. Before any speech, the line has no WAV, like `sem_fala`.
+  (`end`). The same goes for a microphone that drops or a computer that sleeps (`microphone`), because the audio has a
+  gap there. Before any speech, the line has no WAV, like `no_speech`.
 - **Output.** Only JSON lines on stdout, in the three modes; the messages for people go to stderr. In a pipe or a file,
   accents come as `\u00e9`, the same text to any reader of JSON, because Windows PowerShell 5.1 spoils them. After the detection's
-  `{"det": true, "pos", "nota"}` (`--mic` without `--comando` writes that one as text) come
-  `{"fala_inicio": true, "t": ..}`, `{"parcial": true, "parte", "inicio_s", "fim_s", "dur_s", "gatilho_s", "wav"}` and `{"comando": true, "parte",
-  "inicio_s", "fim_s", "dur_s", "decisao_s", "motivo", "smart_turn", "gatilho_s", "wav"}` (`inicio_s` and the WAV are
-  those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default `comandos`), which keeps the newest 50 commands,
+  `{"det": true, "pos", "score"}` (`--mic` without `--command` writes that one as text) come
+  `{"speech_start": true, "t": ..}`, `{"partial": true, "part", "start_s", "end_s", "dur_s", "trigger_s", "wav"}` and `{"command": true, "part",
+  "start_s", "end_s", "dur_s", "decision_s", "reason", "smart_turn", "trigger_s", "wav"}` (`start_s` and the WAV are
+  those of the last piece). The WAV is 16 kHz PCM16 in `--out` (default `commands`), which keeps the newest 50 commands,
   up to 500 MB. A command is kept or deleted whole: its later pieces have the name of the first one and `_2`, `_3`...
   Files with any other kind of name are never deleted. With `--wav`, the names come from the file: another file with the
   same name gets `-2`, and the same one again replaces its commands. If a WAV cannot
-  be written, the line has `"wav": null` and `erro`, and the engine goes on.
+  be written, the line has `"wav": null` and `error`, and the engine goes on.
 - **Log-mel.** This is `WhisperFeatureExtractor(chunk_length=8, do_normalize=True)` in f64, with
   `rustfft`. The `ort` session settings are the same economical ones as the wake-word model.
 
@@ -511,19 +511,19 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   - The Silero "sequence" ONNX, with several windows per call, gives 2.1 ms/s at 4 windows (128 ms of
     delay) and 1.6 ms/s at 32. Not adopted: the network itself is the cost, not the call overhead.
   - Smart Turn: 44 ms per ask (the Python prototype takes 50).
-  - Memory: `--protocol --comando` holds 44.8 MB private / 27.8 MB working set, against 27.2 / 12.1 MB
+  - Memory: `--protocol --command` holds 44.8 MB private / 27.8 MB working set, against 27.2 / 12.1 MB
     without it (+18 / +16 MB).
 
-### Text (`--texto`, 2026-12-21)
+### Text (`--text`, 2026-12-21)
 
-`--texto` is `--comando` plus the text of each piece, from the `luna_stt`
+`--text` is `--command` plus the text of each piece, from the `luna_stt`
 crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accuracy and limits are measured there).
 
-- **Output.** The `--comando` lines do not change. The text comes in a line of its own when it is ready:
-  `{"transcricao": true, "final", "parte", "inicio_s", "gatilho_s", "texto", "confianca", "stt_ms"}`, with
-  `duvidoso` (probably noise, or a loop), `nomes` (what the list changed) and `erro` when they apply. `final` is
-  false for the pieces of a speech that is still going on; the last one brings `texto_completo`. There, `duvidoso`
-  means that no piece was clear, and `partes_com_erro` counts the ones lost to an error or cut in a loop.
+- **Output.** The `--command` lines do not change. The text comes in a line of its own when it is ready:
+  `{"transcript": true, "final", "part", "start_s", "trigger_s", "text", "confidence", "stt_ms"}`, with
+  `doubtful` (probably noise, or a loop), `names` (what the list changed) and `error` when they apply. `final` is
+  false for the pieces of a speech that is still going on; the last one brings `full_text`. There, `doubtful`
+  means that no piece was clear, and `failed_parts` counts the ones lost to an error or cut in a loop.
 - **The engine keeps listening.** Transcription runs on its own thread, fed from memory (no WAV is needed).
   EcoQoS is off only while it works: with it on, and the low priority of that time, the same model took 520 ms
   instead of 455.
@@ -532,7 +532,7 @@ crate in [`stt/`](../stt) (Cohere Transcribe 2, int8, 4 threads on the CPU; accu
 - **Something said twice is not a loop (since 2026-12-23).** The decoder used to stop when 8 tokens came twice in
   a row, so a command said twice and followed by another lost the other, with a confidence of 0.93 or more: in 4
   of 60 recordings put together that way with the Nano, and in 4 of 13, picked around those, with the 2B. Now only
-  a text that reaches the limit of tokens (12 per second of audio) is cut, and it is `duvidoso`; none of those
+  a text that reaches the limit of tokens (12 per second of audio) is cut, and it is `doubtful`; none of those
   recordings loses anything. A real loop runs to the limit: with 30 s of audio it takes 5.2 to 6.6 s on the 2B,
   against 3.6 to 5.2 s for speech of that length.
 
@@ -547,13 +547,13 @@ were detected, cut and written, with one word wrong ("Abra" for "Abre") and one 
 | CPU with no audio coming in | 0% |
 | load | 5 s |
 
-Without `--texto` nothing changes: on `live_2` and on that file, alone, with `--comando` and with `--comando
---cascata`, and through `--protocol`, the output is the same as before, apart from the timings. The exe went from 1.4 to
+Without `--text` nothing changes: on `live_2` and on that file, alone, with `--command` and with `--command
+--cascade`, and through `--protocol`, the output is the same as before, apart from the timings. The exe went from 1.4 to
 4.2 MB (the tokenizer).
 
-Live, with the microphone: the owner tried `--mic --texto` and it worked (2026-12-21; nothing was measured).
+Live, with the microphone: the owner tried `--mic --text` and it worked (2026-12-21; nothing was measured).
 
-### VAD → wake-word cascade (`--cascata`)
+### VAD → wake-word cascade (`--cascade`)
 
 Silero is always on and the wake-word model only runs while there is speech: it wakes with the last
 second and stays awake for 300 ms after the last speech block (the vad_bench T5 settings). The audio
@@ -561,7 +561,7 @@ replayed on waking now starts on the stream's 80 ms frame grid. Before that, the
 from the ones the model would have seen awake, and with TV it missed 2 of 17 detections. The fix applies
 to the `--micro` cascade too.
 
-| file | r2 alone (ms/s, detections) | `--cascata` (ms/s, detections) | model awake |
+| file | r2 alone (ms/s, detections) | `--cascade` (ms/s, detections) | model awake |
 |---|---|---|---|
 | T4 perto | 9.7, 20 | 6.6, 19 | 18% |
 | T4 tv | 9.5, 17 | 12.9, 17 | 99% |

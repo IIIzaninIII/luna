@@ -25,7 +25,7 @@ pub struct Params {
     pub turn_pre_ms: u32,        // audio before the speech that Smart Turn sees
     pub min_command_ms: u32,     // a "command" with less speech than this is kept aside and the wait goes on
                                  // (bursts of music that the VAD and Smart Turn take for a short command)
-    pub wait_s: f32,             // no speech after the trigger → give up (sem_fala)
+    pub wait_s: f32,             // no speech after the trigger → give up (no_speech)
     pub pause_ms: u32,           // silence that asks Smart Turn
     pub reasks_ms: Vec<u32>,     // further asks in the same pause (Smart Turn moves ±0.05 with the cut)
     pub turn_threshold: f32,     // Smart Turn >= this → end of command
@@ -129,24 +129,24 @@ pub enum Reason {
     NewTrigger,
     /// Only voices much weaker than the command's for a while (see `Params::far_db`).
     Background,
-    /// The audio ended in the middle of the command (see [`Comando::end`]).
+    /// The audio ended in the middle of the command (see [`Cutter::end`]).
     End,
     /// The microphone dropped in the middle of the command, or the computer slept.
     Lost,
 }
 
 impl Reason {
-    /// The JSON value (the protocol's keys and values are Portuguese, like the rest of it).
+    /// The JSON value.
     pub fn name(self) -> &'static str {
         match self {
-            Reason::Turn => "turno",
-            Reason::Silence => "silencio",
+            Reason::Turn => "turn",
+            Reason::Silence => "silence",
             Reason::Max => "max",
-            Reason::NoSpeech => "sem_fala",
-            Reason::NewTrigger => "novo_gatilho",
-            Reason::Background => "fundo",
-            Reason::End => "fim",
-            Reason::Lost => "microfone",
+            Reason::NoSpeech => "no_speech",
+            Reason::NewTrigger => "new_trigger",
+            Reason::Background => "background",
+            Reason::End => "end",
+            Reason::Lost => "microphone",
         }
     }
 }
@@ -182,7 +182,7 @@ pub enum Event {
     Dropped { start: u64, end: u64 },
     /// "ei luna" in the middle of a command: it is a part of it, and nothing is dropped.
     Joined { at: u64 },
-    /// `cut` is None for sem_fala / novo_gatilho, and when the audio ends before any speech. With pieces, `cut` is
+    /// `cut` is None for no_speech / new_trigger, and when the audio ends before any speech. With pieces, `cut` is
     /// the last piece.
     Command { reason: Reason, trigger: u64, cut: Option<Cut> },
     /// A piece of a long command that is still going on; the next piece starts where this one ends.
@@ -196,7 +196,7 @@ enum State {
     Recording,
 }
 
-pub struct Comando<V = SileroVad, T = SmartTurn> {
+pub struct Cutter<V = SileroVad, T = SmartTurn> {
     vad: V,
     turn: T,
     p: Params,
@@ -235,7 +235,7 @@ pub struct Comando<V = SileroVad, T = SmartTurn> {
     near: u64,                // the end of the last block with that voice
 }
 
-impl Comando {
+impl Cutter {
     pub fn vad_counts(&self) -> (u64, u64) {
         (self.vad.calls, self.vad.skipped)
     }
@@ -249,14 +249,14 @@ impl Comando {
     }
 }
 
-impl<V: Probability, T: Probability> Comando<V, T> {
+impl<V: Probability, T: Probability> Cutter<V, T> {
     pub fn new(vad: V, turn: T, p: Params) -> Self {
         // enough audio for the pre-roll plus the longest piece and Smart Turn's 8 s before its end
         let far_s = if p.far() { p.far_s } else { 0.0 }; // no piece ends while only the TV speaks
         let piece = p.piece_max_s + PIECE_GRACE_S + far_s;
         let longest = if p.max_s > 0.0 { p.max_s.min(piece) } else { piece };
         let n = ((longest + 10.0) * RATE as f32) as usize;
-        Comando {
+        Cutter {
             vad,
             turn,
             p,
@@ -726,14 +726,14 @@ mod tests {
     }
 
     /// A command that has just been triggered and heard this (see `audio`).
-    fn hear(turn: f32, p: Params, sounds: &[(i16, f32)]) -> (Comando<Loud, Turn>, Vec<Event>) {
-        let mut cmd = Comando::new(Loud, Turn(turn), p);
+    fn hear(turn: f32, p: Params, sounds: &[(i16, f32)]) -> (Cutter<Loud, Turn>, Vec<Event>) {
+        let mut cmd = Cutter::new(Loud, Turn(turn), p);
         let events = hear_next(&mut cmd, sounds);
         (cmd, events)
     }
 
     /// The same after another command.
-    fn hear_next<V: Probability, T: Probability>(cmd: &mut Comando<V, T>, sounds: &[(i16, f32)]) -> Vec<Event> {
+    fn hear_next<V: Probability, T: Probability>(cmd: &mut Cutter<V, T>, sounds: &[(i16, f32)]) -> Vec<Event> {
         let mut events = cmd.trigger(cmd.pos, false).unwrap();
         for block in audio(sounds).chunks(320) {
             events.extend(cmd.feed(block).unwrap());
@@ -792,7 +792,7 @@ mod tests {
         let sounds = [(0, 1.0), (1000, 0.3), (0, 0.7), (1000, 40.0), (0, 0.5), (1000, 9.01)];
         let heard = audio(&sounds);
         let events = |block: usize, max_s: f32| {
-            let mut cmd = Comando::new(Loud, Turn(1.0), Params { max_s, ..Params::default() });
+            let mut cmd = Cutter::new(Loud, Turn(1.0), Params { max_s, ..Params::default() });
             let mut events = cmd.trigger(0, false).unwrap();
             for b in heard.chunks(block) {
                 events.extend(cmd.feed(b).unwrap());
@@ -844,7 +844,7 @@ mod tests {
             (vec![], vec![(1000, 7.0)], vec![8.0, 8.0], Reason::Silence, 8.1, 11.02),
             (vec![1.0], vec![(1000, 7.0)], vec![8.0], Reason::Turn, 8.1, 9.02),
         ] {
-            let mut cmd = Comando::new(Loud, Answers(answers, Vec::new()), Params::default());
+            let mut cmd = Cutter::new(Loud, Answers(answers, Vec::new()), Params::default());
             let events = hear_next(&mut cmd, &[&[(0, 1.0)], &sounds[..], &[(0, 5.0)]].concat());
             let [Event::SpeechStart { .. }, Event::Command { reason: r, cut: Some(c), .. }] = &events[..] else { panic!("{sounds:?}") };
             assert_eq!(*r, reason, "{sounds:?}");
@@ -960,7 +960,7 @@ mod tests {
             }
         }
         let end = |sounds: &[(i16, f32)]| {
-            let events = hear_next(&mut Comando::new(Level, Turn(1.0), Params::default()), sounds);
+            let events = hear_next(&mut Cutter::new(Level, Turn(1.0), Params::default()), sounds);
             let Some(Event::Command { reason, cut, .. }) = events.last() else { panic!("{sounds:?}") };
             (*reason, cut.as_ref().map(|c| s(c.end)))
         };
@@ -999,7 +999,7 @@ mod tests {
     fn a_word_right_after_the_wake_word_is_a_command() {
         // "ei luna" goes on for this long after the trigger (or ends before it), and then what comes next
         let after = |luna: f32, next: &[(i16, f32)]| {
-            let mut cmd = Comando::new(Loud, Turn(0.0), Params::default());
+            let mut cmd = Cutter::new(Loud, Turn(0.0), Params::default());
             for block in audio(&[(0, 1.0), (1000, 1.0 + luna.min(0.0)), (0, -luna.min(0.0))]).chunks(320) {
                 cmd.feed(block).unwrap();
             }
@@ -1019,7 +1019,7 @@ mod tests {
             same(&[cut], &[(0.0, end)]);
         }
         // with nothing to keep aside, Smart Turn is asked at the first pause, as in any command
-        let mut cmd = Comando::new(Loud, Turn(1.0), Params { min_command_ms: 0, ..Params::default() });
+        let mut cmd = Cutter::new(Loud, Turn(1.0), Params { min_command_ms: 0, ..Params::default() });
         cmd.feed(&audio(&[(0, 1.0), (1000, 1.0)])).unwrap();
         let from = cmd.pos;
         let events = hear_next(&mut cmd, &[(1000, 0.24), quiet]);

@@ -56,16 +56,16 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq "tag" -and ("$version" -split "\s+") -notcontains $env:GITHUB_REF_NAME.Substring(1)) {
             throw "the tag is $env:GITHUB_REF_NAME, and the program says '$version'"
           }
-          .\luna_engine.exe --wav silence.wav --comando --no-wav
+          .\luna_engine.exe --wav silence.wav --command --no-wav
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
           Remove-Item silence.wav
           # speech with a pause in the middle of a sentence, the same as in ci.yml
-          $lines = .\luna_engine.exe --wav ..\..\.github\speech.wav --no-trigger --comando --no-wav
+          $lines = .\luna_engine.exe --wav ..\..\.github\speech.wav --no-trigger --command --no-wav
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed on speech ($LASTEXITCODE)" }
           $lines
-          $c = @($lines | ConvertFrom-Json | Where-Object comando)
-          if ($c.Count -ne 1 -or $c.motivo -ne "turno" -or
-              [Math]::Abs($c.inicio_s - 0.2) -gt 0.15 -or [Math]::Abs($c.fim_s - 11) -gt 0.2) {
+          $c = @($lines | ConvertFrom-Json | Where-Object command)
+          if ($c.Count -ne 1 -or $c.reason -ne "turn" -or
+              [Math]::Abs($c.start_s - 0.2) -gt 0.15 -or [Math]::Abs($c.end_s - 11) -gt 0.2) {
             throw "the speech should be one command, from 0.2 to 11 s, ended by Smart Turn"
           }
 
@@ -95,6 +95,6 @@ jobs:
           name="luna-$GITHUB_REF_NAME-windows-x64"
           gh run download "$GITHUB_RUN_ID" --name "$name" --dir dist
           cat > notes.md <<'END'
-          Windows x64 package: unzip it and, in PowerShell, in its folder, run `powershell -ExecutionPolicy Bypass -File install.ps1` to download the speech model (3.1 GB; `-Model cohere-nano-int8` for the light one), and then `.\luna_engine.exe --mic --texto`. It needs the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64). The README.md inside has the rest.
+          Windows x64 package: unzip it and, in PowerShell, in its folder, run `powershell -ExecutionPolicy Bypass -File install.ps1` to download the speech model (3.1 GB; `-Model cohere-nano-int8` for the light one), and then `.\luna_engine.exe --mic --text`. It needs the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64). The README.md inside has the rest.
           END
           gh release create "$GITHUB_REF_NAME" "dist/$name.zip" --verify-tag --title "Luna $GITHUB_REF_NAME" --notes-file notes.md
