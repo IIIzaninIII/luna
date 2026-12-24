@@ -35,6 +35,14 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 
 ## Use
 
+Open `Luna.exe` and press Start (after `install.ps1`, it is in `target\release`). Say "ei luna" and a command: the text
+appears in the window. If the speech model is not here yet, the window offers to download it. Closing the window ends Luna.
+It is in Portuguese if Windows is, and in English otherwise (`--lang en` or `--lang pt` chooses).
+
+### With no window
+
+`Luna.exe` only opens `luna_engine.exe`, which works alone too:
+
 ```powershell
 .\target\release\luna_engine.exe --list              # the microphones
 .\target\release\luna_engine.exe --mic --text        # the default one; --mic "A50 Mic" picks by name
@@ -61,16 +69,11 @@ Say "ei luna" and a command. The text is in the `transcript` line:
 
 ### Settings
 
-```powershell
-.\target\release\luna_config.exe
-```
+The Settings tab has the microphone, the speech model, how easily "ei luna" wakes it, the pauses, the TV, the recordings
+and the names. The rest is under Advanced. Saving opens Luna again with them.
 
-It opens a window with the microphone, the speech model, how easily "ei luna" wakes it, the pauses, the TV, the recordings
-and the names. The rest is under Advanced. The window is in Portuguese if Windows is, and in English otherwise (`--lang en`
-or `--lang pt` chooses).
-
-It saves `settings.json`, in this folder (git ignores it), with only what is not the default. `luna_engine --mic` reads the
-file when it opens, so close Luna and open it again after a change. With that file:
+They go to `settings.json`, in this folder (git ignores it), with only what is not the default. `luna_engine --mic` reads
+the file when it opens. With that file:
 
 - `--mic` alone is enough: the text comes unless you turned it off.
 - What you give on the command line wins, and `--no-settings` ignores the file.
@@ -131,9 +134,9 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 
 | | |
 |---|---|
-| `engine/` | the program. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
+| `engine/` | `luna_engine.exe`, which listens. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
 | `wakeword/` | the "ei luna" model, how it was trained and tested |
-| `config/` | the settings window |
+| `app/` | `Luna.exe`, the window: the download of the model, Start and Stop, what was said and the settings |
 | `vad/` | where the command starts and ends: library, small program and the two models |
 | `common/` | what the programs share: finding their files, the settings, ONNX Runtime, JSON lines |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |

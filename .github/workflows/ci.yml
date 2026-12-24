@@ -49,7 +49,7 @@ jobs:
       - name: The settings
         shell: pwsh
         run: |
-          if (-not (Test-Path target\release\luna_config.exe)) { throw "install.ps1 did not build luna_config" }
+          if (-not (Test-Path target\release\Luna.exe)) { throw "install.ps1 did not build Luna.exe" }
           '{"text": false, "threshold": 0.61}' | Set-Content settings.json
           $lines = .\target\release\luna_engine.exe --mic 99 2>&1 | Out-String
           Remove-Item settings.json

@@ -1,4 +1,4 @@
-"""Writes the license notices of the Rust crates that are linked into luna_engine.exe and luna_config.exe, for the release package.
+"""Writes the license notices of the Rust crates that are linked into Luna.exe and luna_engine.exe, for the release package.
 
     python scripts/crate_licenses.py OUT.txt [--offline]
 
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROGRAMS = ("--package", "luna_engine", "--package", "luna_config")
+PROGRAMS = ("--package", "luna_engine", "--package", "luna")
 TARGET = "x86_64-pc-windows-msvc"
 LICENSE = re.compile(r"(licen[cs]e|copying|copyright|notice|unlicense)([-_.].*)?", re.IGNORECASE)
 
@@ -46,7 +46,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."""
 NO_TEXT = {
     "dasp_sample 0.11.0": "By mitchmindtree and the contributors of https://github.com/rustaudio/sample. MIT or"
     " Apache-2.0; used here under Apache-2.0, whose text is in LICENSE, in this package.",
-    # the window of luna_config
+    # the window of Luna.exe
     "accesskit 0.25.2": ACCESSKIT,
     "accesskit_consumer 0.39.3": f"{ACCESSKIT}\n\n{CHROMIUM}",
     "accesskit_windows 0.35.3": ACCESSKIT,
@@ -91,7 +91,7 @@ def notices(packages: list[dict], no_text: dict[str, str]) -> str:
             by_text.setdefault(text, []).append(crate)
     if missing:
         raise SystemExit(f"no license text in: {', '.join(missing)}. See what each one asks for and add it to NO_TEXT")
-    head = "luna_engine.exe and luna_config.exe contain these Rust crates. Where a license is a choice (OR), all its texts are here.\n"
+    head = "Luna.exe and luna_engine.exe contain these Rust crates. Where a license is a choice (OR), all its texts are here.\n"
     parts = [f"{'=' * 80}\n{', '.join(dict.fromkeys(names))}\n{'=' * 80}\n\n{text}\n" for text, names in by_text.items()]
     return "\n".join([head, "\n".join(crates) + "\n", *parts])
 

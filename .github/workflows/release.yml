@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install (everything but the speech model, which install.ps1 downloads on the user's side)
+      - name: Install (everything but the speech model, which Luna.exe downloads on the user's side)
         shell: powershell
         run: .\install.ps1 -Model none
 
@@ -31,7 +31,7 @@ jobs:
           $name = if ($env:GITHUB_REF_TYPE -eq "tag") { "luna-$env:GITHUB_REF_NAME-windows-x64" } else { "luna-dev-windows-x64" }
           $d = "dist\$name"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item target\release\luna_engine.exe, target\release\luna_config.exe, onnxruntime.dll, install.ps1, LICENSE, NOTICE $d
+          Copy-Item target\release\Luna.exe, target\release\luna_engine.exe, onnxruntime.dll, LICENSE, NOTICE $d
           Copy-Item scripts\package-README.md $d\README.md
           Copy-Item -Recurse licenses $d
           Copy-Item vad\LICENSES\* $d\licenses
@@ -52,7 +52,7 @@ jobs:
           $version = .\luna_engine.exe --version
           if ($LASTEXITCODE -ne 0) { throw "luna_engine --version failed ($LASTEXITCODE)" }
           $version
-          # tag v1.2.3: the program is to say 1.2.3 (engine/Cargo.toml)
+          # tag v1.2.3: the program is to say 1.2.3 (engine/Cargo.toml, and app/Cargo.toml for Luna.exe)
           if ($env:GITHUB_REF_TYPE -eq "tag" -and ("$version" -split "\s+") -notcontains $env:GITHUB_REF_NAME.Substring(1)) {
             throw "the tag is $env:GITHUB_REF_NAME, and the program says '$version'"
           }
@@ -95,6 +95,6 @@ jobs:
           name="luna-$GITHUB_REF_NAME-windows-x64"
           gh run download "$GITHUB_RUN_ID" --name "$name" --dir dist
           cat > notes.md <<'END'
-          Windows x64 package: unzip it and, in PowerShell, in its folder, run `powershell -ExecutionPolicy Bypass -File install.ps1` to download the speech model (3.1 GB; `-Model cohere-nano-int8` for the light one), and then `.\luna_engine.exe --mic --text`. `.\luna_config.exe` changes the settings. It needs the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64). The README.md inside has the rest.
+          Windows x64 package: unzip it and open `Luna.exe`. The first time, it downloads the speech model you choose (3.1 GB, or 0.7 GB for the light one). Then press Start, and say "ei luna" and a command. The README.md inside has the rest.
           END
           gh release create "$GITHUB_REF_NAME" "dist/$name.zip" --verify-tag --title "Luna $GITHUB_REF_NAME" --notes-file notes.md

@@ -27,7 +27,7 @@ pub fn part_file(part: &str, rel: &str) -> PathBuf {
 pub fn onnxruntime(given: Option<PathBuf>) -> Result<PathBuf, String> {
     let variable = || std::env::var_os("ORT_DYLIB_PATH").filter(|p| !p.is_empty()).map(PathBuf::from);
     let Some(p) = given.or_else(variable) else {
-        let missing = "onnxruntime.dll is not next to the program nor in this repository: run install.ps1, or use --ort";
+        let missing = "onnxruntime.dll is not next to the program nor in this repository: unzip the whole package or run install.ps1, or use --ort";
         return near("onnxruntime.dll").ok_or(missing.into());
     };
     // a relative path may start at the exe folder too, as in ort
@@ -36,10 +36,10 @@ pub fn onnxruntime(given: Option<PathBuf>) -> Result<PathBuf, String> {
     found.filter(|f| f.is_file()).ok_or_else(missing)
 }
 
-/// The folder of the user's own files (settings.json, names.txt): the release package or the repository, where
-/// install.ps1 is, or else the exe's.
+/// The folder of the user's own files (settings.json, names.txt) and of models/: the release package or the repository,
+/// where onnxruntime.dll is, or else the exe's.
 pub fn home() -> PathBuf {
-    let installed = near("install.ps1").and_then(|f| f.parent().map(Path::to_path_buf));
+    let installed = near("onnxruntime.dll").and_then(|f| f.parent().map(Path::to_path_buf));
     installed.or_else(exe_dir).unwrap_or_default()
 }
 

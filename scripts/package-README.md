@@ -6,37 +6,22 @@ command, and it comes out as text. Nothing leaves the computer.
 This is the package with the program ready to run. The code, the measurements and the limits are in
 https://github.com/IIIzaninIII/luna.
 
-## Install
-
-You need Windows 10 or 11 (x64) and the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
-(x64, 14.44 or newer; most computers already have it, and the script warns if not). In PowerShell, in this folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
-```
-
-It downloads the speech model (3.1 GB, and 3.8 GB of memory in use) and checks it. With `-Model cohere-nano-int8` it is
-0.7 GB (0.9 GB of memory), with about twice the errors.
-
 ## Use
 
-```powershell
-.\luna_engine.exe --list                                          # the microphones
-.\luna_engine.exe --mic --text                                    # the default one; --mic A50 picks by name
-.\luna_engine.exe --mic --text --stt-model cohere-nano-int8       # if you installed only the light model
-```
+You need Windows 10 or 11 (x64). Unzip the whole package in a folder of yours, and open `Luna.exe`.
 
-Say "ei luna" and a command. The text comes in the line with `"transcript": true`. Ctrl+C ends it, and `--help` shows
-everything.
+1. The first time, choose the speech model and press Download: the complete one (3.1 GB, and 3.8 GB of memory in use) or the
+   light one (0.7 GB, 0.9 GB of memory, about twice the errors). An interrupted download goes on from where it was.
+2. Press Start, and say "ei luna" and a command. The text appears in the window. Closing it ends Luna.
 
-- The names the model cannot spell go in `names.txt`, in this folder, one per line, saved as UTF-8.
-- The 50 newest commands are kept as WAV in `commands\`, in the folder you run it from; `--no-wav` keeps none.
+Windows may warn of an unknown publisher the first time, because the programs are not signed. If the Visual C++
+Redistributable is missing, the window says so and opens Microsoft's page.
 
-## Settings
+The window is in Portuguese if Windows is, and in English otherwise. In the Settings tab are the microphone, the pauses, the
+names that the model cannot spell and the rest. The 50 newest commands are kept as WAV in `commands\`, in this folder; the
+settings can change that or keep none.
 
-`.\luna_config.exe` opens a window to change the microphone, the speech model, the pauses and the rest. It saves
-`settings.json`, in this folder, and `luna_engine --mic` reads it when it opens: close Luna and open it again after a
-change. What you give on the command line wins, and `--no-settings` ignores the file.
+`luna_engine.exe` is what listens, and works with no window too: `.\luna_engine.exe --help`.
 
 ## Licenses
 
