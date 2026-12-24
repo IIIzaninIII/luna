@@ -40,10 +40,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }
           $r = (Get-Content out.json -Raw | ConvertFrom-Json).results[0]
           if ($r.score.max -ge 0.45) { throw "unexpected score on silence: $($r.score.max)" }
-          $lines = & $exe --wav silence.wav --no-trigger --texto --no-wav --stt-model cohere-nano-int8
-          if ($LASTEXITCODE -ne 0) { throw "luna_engine --texto failed ($LASTEXITCODE)" }
+          $lines = & $exe --wav silence.wav --no-trigger --text --no-wav --stt-model cohere-nano-int8
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine --text failed ($LASTEXITCODE)" }
           $lines
-          if (-not ($lines -match '"sem_fala"')) { throw "silence should give up with sem_fala" }
+          if (-not ($lines -match '"no_speech"')) { throw "silence should give up with no_speech" }
 
       # Silence never reaches the models of voice, turn and text. This speech does (see NOTICE). It pauses in the middle
       # of a sentence, at 5 s, and that must not end the command: Smart Turn gives 0.03 there and 0.99 at the end
@@ -57,16 +57,16 @@ jobs:
             ForEach-Object { (Get-Content $_ -Raw | ConvertFrom-Json).results[0].score.max }
           # 0.03 and 0.005: a detector that hears nothing gives both the same
           if ($speech -ge 0.45 -or $speech -lt 2 * $silence) { throw "score on speech: $speech, on silence: $silence" }
-          $lines = & $exe --wav .github\speech.wav --no-trigger --texto --no-wav --stt-model cohere-nano-int8
-          if ($LASTEXITCODE -ne 0) { throw "luna_engine --texto failed ($LASTEXITCODE)" }
+          $lines = & $exe --wav .github\speech.wav --no-trigger --text --no-wav --stt-model cohere-nano-int8
+          if ($LASTEXITCODE -ne 0) { throw "luna_engine --text failed ($LASTEXITCODE)" }
           $lines
           $out = $lines | ConvertFrom-Json
-          $c = @($out | Where-Object comando)
-          if ($c.Count -ne 1 -or $c.motivo -ne "turno" -or
-              [Math]::Abs($c.inicio_s - 0.2) -gt 0.15 -or [Math]::Abs($c.fim_s - 11) -gt 0.2) {
+          $c = @($out | Where-Object command)
+          if ($c.Count -ne 1 -or $c.reason -ne "turn" -or
+              [Math]::Abs($c.start_s - 0.2) -gt 0.15 -or [Math]::Abs($c.end_s - 11) -gt 0.2) {
             throw "the speech should be one command, from 0.2 to 11 s, ended by Smart Turn"
           }
-          $text = ($out | Where-Object transcricao).texto
+          $text = ($out | Where-Object transcript).text
           foreach ($word in "procura", "alegria", "gente", "amigo", "ficando", "jantar") {
             if ($text -notmatch "\b$word\b") { throw "the text should have '$word'" }
           }

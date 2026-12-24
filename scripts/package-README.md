@@ -22,15 +22,15 @@ It downloads the speech model (3.1 GB, and 3.8 GB of memory in use) and checks i
 
 ```powershell
 .\luna_engine.exe --list                                          # the microphones
-.\luna_engine.exe --mic --texto                                   # the default one; --mic A50 picks by name
-.\luna_engine.exe --mic --texto --stt-model cohere-nano-int8      # if you installed only the light model
+.\luna_engine.exe --mic --text                                    # the default one; --mic A50 picks by name
+.\luna_engine.exe --mic --text --stt-model cohere-nano-int8       # if you installed only the light model
 ```
 
-Say "ei luna" and a command. The text comes in the line with `"transcricao": true`. Ctrl+C ends it, and `--help` shows
+Say "ei luna" and a command. The text comes in the line with `"transcript": true`. Ctrl+C ends it, and `--help` shows
 everything.
 
-- The names the model cannot spell go in `nomes.txt`, in this folder, one per line, saved as UTF-8.
-- The 50 newest commands are kept as WAV in `comandos\`, in the folder you run it from; `--no-wav` keeps none.
+- The names the model cannot spell go in `names.txt`, in this folder, one per line, saved as UTF-8.
+- The 50 newest commands are kept as WAV in `commands\`, in the folder you run it from; `--no-wav` keeps none.
 
 ## Licenses
 

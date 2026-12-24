@@ -12,10 +12,9 @@ use crate::options::Options;
 use crate::output::{CommandOut, detection};
 use crate::process;
 
-/// Speaks the line protocol of the comparison harness's Python workers, whose JSON keys are
-/// Portuguese and are kept as they are so the harness can read every engine the same way:
-/// `{"pronto": true}` (ready), `{"det": true, "pos": .., "nota": ..}` (detection, score) and
-/// `{"status": true, "ms_por_s": ..}` (ms of CPU per second of audio).
+/// Speaks the line protocol of the comparison harness's Python workers, with the JSON keys in English:
+/// `{"ready": true}`, `{"det": true, "pos": .., "score": ..}` (detection) and
+/// `{"status": true, "ms_per_s": ..}` (ms of CPU per second of audio).
 pub fn run(o: &Options) -> Result<(), String> {
     const BLOCK: usize = 320; // 20 ms, like the harness's workers
     if o.eco {
@@ -31,7 +30,7 @@ pub fn run(o: &Options) -> Result<(), String> {
     }
     // after the trim: the pages of the speech model must stay in memory
     let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
-    send("{\"pronto\": true}")?;
+    send("{\"ready\": true}")?;
     let mut input = std::io::stdin().lock();
     let mut bytes = [0u8; BLOCK * 2];
     let mut block = [0i16; BLOCK];
@@ -78,9 +77,9 @@ pub fn run(o: &Options) -> Result<(), String> {
             let ms = 1000.0 * spent.as_secs_f64() / secs;
             if cmd.is_some() {
                 let mc = 1000.0 * spent_cmd.as_secs_f64() / secs;
-                send(&format!("{{\"status\": true, \"ms_por_s\": {:?}, \"ms_por_s_comando\": {:?}}}", round_to(ms, 2), round_to(mc, 2)))?;
+                send(&format!("{{\"status\": true, \"ms_per_s\": {:?}, \"ms_per_s_command\": {:?}}}", round_to(ms, 2), round_to(mc, 2)))?;
             } else {
-                send(&format!("{{\"status\": true, \"ms_por_s\": {:?}}}", round_to(ms, 2)))?;
+                send(&format!("{{\"status\": true, \"ms_per_s\": {:?}}}", round_to(ms, 2)))?;
             }
         }
     };

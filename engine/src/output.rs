@@ -1,4 +1,4 @@
-//! What goes out: the lines on stdout, the command WAVs and, with --texto, what was said.
+//! What goes out: the lines on stdout, the command WAVs and, with --text, what was said.
 
 use luna_common::{note, round_to, send};
 use luna_vad::lines::Lines;
@@ -12,13 +12,13 @@ use crate::{process, text};
 
 /// The JSON line of a detection.
 pub fn detection(d: &Detection) -> String {
-    format!("{{\"det\": true, \"pos\": {}, \"nota\": {:?}}}", d.pos, round_to(d.score as f64, 2))
+    format!("{{\"det\": true, \"pos\": {}, \"score\": {:?}}}", d.pos, round_to(d.score as f64, 2))
 }
 
-/// Where the --comando events go: a line on stdout and, with --texto, the thread that writes what was said.
+/// Where the --command events go: a line on stdout and, with --text, the thread that writes what was said.
 pub struct CommandOut {
     lines: Lines,
-    /// --texto
+    /// --text
     text: Option<text::Writer>,
 }
 
@@ -55,7 +55,7 @@ impl CommandOut {
         Ok(())
     }
 
-    /// Waits for the texts still to come (--texto).
+    /// Waits for the texts still to come (--text).
     pub fn finish(&self) {
         if let Some(t) = &self.text {
             t.wait();

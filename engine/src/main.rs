@@ -1,5 +1,5 @@
 //! luna_engine — Luna's ear, 24/7: the "ei luna" wake word (livekit-wakeword streaming model), the command after
-//! it (--comando) and what it says (--texto).
+//! it (--command) and what it says (--text).
 //!
 //! Modes:
 //!   luna_engine --version
@@ -12,9 +12,9 @@
 //!          --no-eco (no EcoQoS, no memory trimming, the priority it was started with)  --verbose
 //!          --mine DIR [--collect 0.3]  (phase C: saves audio and score of every near trigger; see mining.rs)
 //!          --micro X_micro_audio.onnx [--suspect 0.1]  (phase F: always-on micro → standard cascade)
-//!          --comando  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: ../vad)
-//!          --texto  (--comando, and what was said in each command: ../stt)
-//!          --cascata  (Silero always on; the wake-word model only runs while there is speech)
+//!          --command  (after "ei luna", Silero VAD + Smart Turn cut the spoken command: ../vad)
+//!          --text  (--command, and what was said in each command: ../stt)
+//!          --cascade  (Silero always on; the wake-word model only runs while there is speech)
 
 mod capture;
 mod detector;

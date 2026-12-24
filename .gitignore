@@ -2,6 +2,9 @@
 *.wav
 *.flac
 *.mp3
+commands/
+/names.txt
+# their names until 2026-12-24
 comandos/
 nomes.txt
 # but for the speech the CI runs the models on: another person's, in the public domain (see NOTICE)

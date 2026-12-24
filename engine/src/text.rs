@@ -1,4 +1,4 @@
-//! --texto: writes what was said in each command, with ../stt, on a thread of its own: transcribing takes
+//! --text: writes what was said in each command, with ../stt, on a thread of its own: transcribing takes
 //! about half a second, and the microphone, the wake word and the VAD must not wait for it.
 
 use std::path::Path;
@@ -91,7 +91,7 @@ fn work(mut stt: Stt, queue: Receiver<Job>, eco: bool) {
 fn line(pieces: &mut Pieces, part: u32, last: bool, at: (u64, u64), result: Result<Transcript, String>, ms: f64) -> String {
     let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
     let mut line = format!(
-        "{{\"transcricao\": true, \"final\": {last}, \"parte\": {part}, \"inicio_s\": {:?}, \"gatilho_s\": {:?}",
+        "{{\"transcript\": true, \"final\": {last}, \"part\": {part}, \"start_s\": {:?}, \"trigger_s\": {:?}",
         s(at.0),
         s(at.1)
     );
@@ -104,7 +104,7 @@ fn line(pieces: &mut Pieces, part: u32, last: bool, at: (u64, u64), result: Resu
         // one failure must not stop the assistant
         Err(e) => {
             pieces.failed += 1;
-            line += &format!(", \"erro\": {}", json_text(&e));
+            line += &format!(", \"error\": {}", json_text(&e));
         }
     }
     line += &format!(", \"stt_ms\": {ms:.0}");
@@ -119,29 +119,29 @@ fn line(pieces: &mut Pieces, part: u32, last: bool, at: (u64, u64), result: Resu
 
 /// What the last line of a long speech says about all of it.
 fn whole(pieces: &Pieces) -> String {
-    let mut out = format!(", \"texto_completo\": {}", json_text(&pieces.text()));
+    let mut out = format!(", \"full_text\": {}", json_text(&pieces.text()));
     if pieces.doubtful() {
-        out += ", \"duvidoso\": true";
+        out += ", \"doubtful\": true";
     }
     if pieces.failed > 0 {
-        out += &format!(", \"partes_com_erro\": {}", pieces.failed);
+        out += &format!(", \"failed_parts\": {}", pieces.failed);
     }
     out
 }
 
 /// The same keys as `luna_stt --events`.
 fn fields(t: &Transcript, doubtful: bool) -> String {
-    let mut out = format!(", \"texto\": {}, \"confianca\": {:?}", json_text(&t.text), round_to(t.confidence as f64, 3));
+    let mut out = format!(", \"text\": {}, \"confidence\": {:?}", json_text(&t.text), round_to(t.confidence as f64, 3));
     if doubtful {
-        out += ", \"duvidoso\": true";
+        out += ", \"doubtful\": true";
     }
     if !t.renamed.is_empty() {
         let names: Vec<String> = t
             .renamed
             .iter()
-            .map(|r| format!("{{\"de\": {}, \"para\": {}, \"ganho\": {:?}}}", json_text(&r.from), json_text(&r.to), round_to(r.gain as f64, 1)))
+            .map(|r| format!("{{\"from\": {}, \"to\": {}, \"gain\": {:?}}}", json_text(&r.from), json_text(&r.to), round_to(r.gain as f64, 1)))
             .collect();
-        out += &format!(", \"nomes\": [{}]", names.join(", "));
+        out += &format!(", \"names\": [{}]", names.join(", "));
     }
     out
 }
@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn keys_match_luna_stt() {
         let sure = Transcript { text: "Diga \"oi\".".into(), confidence: 0.9512, ..Default::default() };
-        assert_eq!(fields(&sure, sure.doubtful()), r#", "texto": "Diga \"oi\".", "confianca": 0.951"#);
+        assert_eq!(fields(&sure, sure.doubtful()), r#", "text": "Diga \"oi\".", "confidence": 0.951"#);
         let named = Transcript {
             text: "Toca Djavan".into(),
             confidence: 0.5,
@@ -163,14 +163,14 @@ mod tests {
         };
         assert_eq!(
             fields(&named, named.doubtful()),
-            r#", "texto": "Toca Djavan", "confianca": 0.5, "duvidoso": true, "nomes": [{"de": "Javan", "para": "Djavan", "ganho": -4.1}]"#
+            r#", "text": "Toca Djavan", "confidence": 0.5, "doubtful": true, "names": [{"from": "Javan", "to": "Djavan", "gain": -4.1}]"#
         );
         let mut pieces = Pieces::default();
         pieces.add(&named);
-        assert_eq!(whole(&pieces), r#", "texto_completo": "Toca Djavan", "duvidoso": true"#);
+        assert_eq!(whole(&pieces), r#", "full_text": "Toca Djavan", "doubtful": true"#);
         pieces.add(&sure);
         pieces.failed = 1;
-        assert_eq!(whole(&pieces), r#", "texto_completo": "Toca Djavan Diga \"oi\".", "partes_com_erro": 1"#);
+        assert_eq!(whole(&pieces), r#", "full_text": "Toca Djavan Diga \"oi\".", "failed_parts": 1"#);
     }
 
     #[test]
@@ -182,16 +182,16 @@ mod tests {
         line(1, false, Ok(sure));
         assert_eq!(
             line(2, false, Err("x".into())),
-            r#"{"transcricao": true, "final": false, "parte": 2, "inicio_s": 1.0, "gatilho_s": 0.5, "erro": "x", "stt_ms": 7}"#
+            r#"{"transcript": true, "final": false, "part": 2, "start_s": 1.0, "trigger_s": 0.5, "error": "x", "stt_ms": 7}"#
         );
         // "Hum." alone would be doubtful, but there was a clear piece before it
         let end = line(3, true, Ok(noise()));
-        let all = r#""confianca": 0.3, "stt_ms": 7, "texto_completo": "Era uma vez Hum.", "partes_com_erro": 1}"#;
+        let all = r#""confidence": 0.3, "stt_ms": 7, "full_text": "Era uma vez Hum.", "failed_parts": 1}"#;
         assert!(end.ends_with(all), "{end}");
         // and the next command starts from nothing
         let next = line(1, true, Ok(noise()));
-        assert!(next.ends_with(r#""confianca": 0.3, "duvidoso": true, "stt_ms": 7}"#), "{next}");
+        assert!(next.ends_with(r#""confidence": 0.3, "doubtful": true, "stt_ms": 7}"#), "{next}");
         let next = line(2, true, Ok(noise()));
-        assert!(next.ends_with(r#""stt_ms": 7, "texto_completo": "Hum.", "duvidoso": true}"#), "{next}");
+        assert!(next.ends_with(r#""stt_ms": 7, "full_text": "Hum.", "doubtful": true}"#), "{next}");
     }
 }

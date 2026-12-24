@@ -98,7 +98,7 @@ def feed_luna(process: subprocess.Popen, rows: list[dict], out: Path, repeat: in
         time.sleep(pause)
         process.stdin.write(json.dumps({"wav": row["wav"]}) + "\n")
         process.stdin.flush()
-        return json.loads(process.stdout.readline() or '{"erro": "luna_stt ended early"}')
+        return json.loads(process.stdout.readline() or '{"error": "luna_stt ended early"}')
 
     with process.stdin, open(out, "w", encoding="utf-8") as file:
         # luna_stt has no warm-up of its own: the first clip goes once more, timed apart
@@ -106,14 +106,14 @@ def feed_luna(process: subprocess.Popen, rows: list[dict], out: Path, repeat: in
         print(json.dumps({"load_ms": None, "first_ms": events[0].get("stt_ms") if events else None}), file=file)
         for row in rows:
             events = [hear(row) for _ in range(repeat)]
-            if failed := next((e["erro"] for e in events if "erro" in e), None):
+            if failed := next((e["error"] for e in events if "error" in e), None):
                 print(json.dumps({"id": row["id"], "error": failed}), file=file)
                 return
             with wave.open(row["wav"]) as w:
                 audio_s = w.getnframes() / w.getframerate()
             times = [e["stt_ms"] for e in events]
-            print(json.dumps({"id": row["id"], "text": events[-1]["texto"], "ms": float(np.median(times)), "ms_new": times[0],
-                              "audio_s": audio_s, "confidence": events[-1]["confianca"], "names": events[-1].get("nomes", [])},
+            print(json.dumps({"id": row["id"], "text": events[-1]["text"], "ms": float(np.median(times)), "ms_new": times[0],
+                              "audio_s": audio_s, "confidence": events[-1]["confidence"], "names": events[-1].get("names", [])},
                              ensure_ascii=False), file=file)
 
 

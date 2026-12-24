@@ -1,7 +1,7 @@
 //! luna_stt — writes what was said in the commands luna_vad cuts.
 //!
 //!   luna_stt --wav a.wav b.wav     one JSON line per file
-//!   luna_stt --events              reads the JSON lines of luna_vad / luna_engine --comando on stdin and writes
+//!   luna_stt --events              reads the JSON lines of luna_vad / luna_engine --command on stdin and writes
 //!                                  them again, with the text in each one that has a "wav"
 
 use std::io::{BufRead, IsTerminal};
@@ -18,17 +18,17 @@ const MODEL: &str = "cohere-2b-int8";
 
 const HELP: &str = "\
 usage: luna_stt (--wav FILE.wav... | --events) [options]
-  --wav FILE...     mono int16 WAV, 16 kHz; one JSON line per file, with \"erro\" if it fails: the others go on, and
+  --wav FILE...     mono int16 WAV, 16 kHz; one JSON line per file, with \"error\" if it fails: the others go on, and
                     the exit code is 1
-  --events          JSON lines of luna_vad or luna_engine --comando on stdin; each one goes out again, and those
-                    with a \"wav\" gain \"texto\", \"confianca\", \"stt_ms\" and, when they apply, \"duvidoso\"
-                    (probably noise, or cut in a loop) and \"nomes\" (what the list of names changed). The last piece
-                    of a long speech brings all of them together in \"texto_completo\": there, \"duvidoso\" means
-                    that no piece was clear, and \"partes_com_erro\" how many are missing or were cut in a loop
+  --events          JSON lines of luna_vad or luna_engine --command on stdin; each one goes out again, and those
+                    with a \"wav\" gain \"text\", \"confidence\", \"stt_ms\" and, when they apply, \"doubtful\"
+                    (probably noise, or cut in a loop) and \"names\" (what the list of names changed). The last piece
+                    of a long speech brings all of them together in \"full_text\": there, \"doubtful\" means
+                    that no piece was clear, and \"failed_parts\" how many are missing or were cut in a loop
                     In a pipe or a file, accents come as \\u00e9, the same text to any reader of JSON
   --model DIR       folder of the model, or its name in models/ (default cohere-2b-int8; cohere-nano-int8
                     is three times faster, with twice the errors)
-  --names FILE      names the text may have, one per line, in UTF-8 (default nomes.txt next to the exe or in
+  --names FILE      names the text may have, one per line, in UTF-8 (default names.txt next to the exe or in
                     this repository, if there is one)
   --name-margin N   how much less likely than the original the text with the name may be (default 6)
   --threads N       default 4
@@ -62,12 +62,12 @@ fn run() -> Result<(), String> {
     if a.events {
         events(std::io::stdin().lock().split(b'\n'), |file| listen(&mut stt, file), send)?;
     }
-    if failed > 0 { Err(format!("{failed} of {} files failed (see \"erro\")", a.wavs.len())) } else { Ok(()) }
+    if failed > 0 { Err(format!("{failed} of {} files failed (see \"error\")", a.wavs.len())) } else { Ok(()) }
 }
 
 fn arguments() -> Result<Arguments, String> {
     let mut o = Arguments { wavs: Vec::new(), events: false, model: MODEL.into(), ort: None, options: Options::default() };
-    let mut names_file = near("nomes.txt");
+    let mut names_file = near("names.txt");
     let mut args = std::env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -128,20 +128,20 @@ fn listen(stt: &mut Stt, file: &Path) -> Result<(Transcript, f64), String> {
 
 /// Adds the result to the line.
 fn fill(line: &mut Map<String, Value>, t: &Transcript, doubtful: bool, ms: f64) {
-    line.insert("texto".into(), json!(t.text));
-    line.insert("confianca".into(), json!((f64::from(t.confidence) * 1e3).round() / 1e3));
+    line.insert("text".into(), json!(t.text));
+    line.insert("confidence".into(), json!((f64::from(t.confidence) * 1e3).round() / 1e3));
     if doubtful {
-        line.insert("duvidoso".into(), json!(true));
+        line.insert("doubtful".into(), json!(true));
     }
     if !t.renamed.is_empty() {
         let changes: Vec<Value> =
-            t.renamed.iter().map(|r| json!({"de": r.from, "para": r.to, "ganho": (f64::from(r.gain) * 10.0).round() / 10.0})).collect();
-        line.insert("nomes".into(), json!(changes));
+            t.renamed.iter().map(|r| json!({"from": r.from, "to": r.to, "gain": (f64::from(r.gain) * 10.0).round() / 10.0})).collect();
+        line.insert("names".into(), json!(changes));
     }
     line.insert("stt_ms".into(), json!(ms.round()));
 }
 
-/// One line per file, with "erro" in those that could not be read or transcribed; returns how many these are.
+/// One line per file, with "error" in those that could not be read or transcribed; returns how many these are.
 fn files(
     wavs: &[PathBuf],
     mut listen: impl FnMut(&Path) -> Result<(Transcript, f64), String>,
@@ -153,7 +153,7 @@ fn files(
         match listen(file) {
             Ok((t, ms)) => fill(&mut line, &t, t.doubtful(), ms),
             Err(e) => {
-                line.insert("erro".into(), json!(e));
+                line.insert("error".into(), json!(e));
                 failed += 1;
             }
         }
@@ -178,11 +178,11 @@ fn events(
             send(line)?;
             continue;
         };
-        let part = event.get("parte").and_then(Value::as_u64);
+        let part = event.get("part").and_then(Value::as_u64);
         if part == Some(1) {
             pieces = Pieces::default(); // the command before it may have had no end
         }
-        let last = event.contains_key("comando");
+        let last = event.contains_key("command");
         let long = last && part > Some(1);
         if let Some(file) = event.get("wav").and_then(Value::as_str).map(PathBuf::from) {
             // one unreadable file must not stop the assistant
@@ -192,19 +192,19 @@ fn events(
                     fill(&mut event, &t, t.doubtful() && !long, ms);
                 }
                 Err(e) => {
-                    event.insert("erro".into(), json!(e));
+                    event.insert("error".into(), json!(e));
                 }
             }
         }
         // luna_vad and luna_engine also say here that a WAV could not be written
-        pieces.failed += usize::from(event.contains_key("erro"));
+        pieces.failed += usize::from(event.contains_key("error"));
         if long {
-            event.insert("texto_completo".into(), json!(pieces.text()));
+            event.insert("full_text".into(), json!(pieces.text()));
             if pieces.doubtful() {
-                event.insert("duvidoso".into(), json!(true));
+                event.insert("doubtful".into(), json!(true));
             }
             if pieces.failed > 0 {
-                event.insert("partes_com_erro".into(), json!(pieces.failed));
+                event.insert("failed_parts".into(), json!(pieces.failed));
             }
         }
         if last {
@@ -266,43 +266,43 @@ mod tests {
     #[test]
     fn the_last_line_of_a_long_speech_speaks_for_all_of_it() {
         let out = heard(&[
-            r#"{"parcial": true, "parte": 1, "wav": "given up"}"#,
-            r#"{"comando": true, "motivo": "novo_gatilho"}"#,
-            r#"{"parcial": true, "parte": 1, "wav": "no end"}"#,
-            r#"{"parcial": true, "parte": 1, "wav": "once"}"#,
-            r#"{"parcial": true, "parte": 2, "wav": "gone"}"#,
-            r#"{"parcial": true, "parte": 3, "wav": null, "erro": "disk full"}"#,
-            r#"{"comando": true, "parte": 4, "wav": "noise"}"#,
-            r#"{"comando": true, "parte": 1, "wav": "noise"}"#,
+            r#"{"partial": true, "part": 1, "wav": "given up"}"#,
+            r#"{"command": true, "reason": "new_trigger"}"#,
+            r#"{"partial": true, "part": 1, "wav": "no end"}"#,
+            r#"{"partial": true, "part": 1, "wav": "once"}"#,
+            r#"{"partial": true, "part": 2, "wav": "gone"}"#,
+            r#"{"partial": true, "part": 3, "wav": null, "error": "disk full"}"#,
+            r#"{"command": true, "part": 4, "wav": "noise"}"#,
+            r#"{"command": true, "part": 1, "wav": "noise"}"#,
         ]);
-        assert_eq!(out[1], json!({"comando": true, "motivo": "novo_gatilho"}));
-        assert_eq!(out[4], json!({"parcial": true, "parte": 2, "wav": "gone", "erro": "gone"}));
+        assert_eq!(out[1], json!({"command": true, "reason": "new_trigger"}));
+        assert_eq!(out[4], json!({"partial": true, "part": 2, "wav": "gone", "error": "gone"}));
         // "noise" alone would be doubtful, but there was a clear piece before it
-        let last = json!({"comando": true, "parte": 4, "wav": "noise", "texto": "noise", "confianca": 0.3, "stt_ms": 1.0,
-            "texto_completo": "once noise", "partes_com_erro": 2});
+        let last = json!({"command": true, "part": 4, "wav": "noise", "text": "noise", "confidence": 0.3, "stt_ms": 1.0,
+            "full_text": "once noise", "failed_parts": 2});
         assert_eq!(out[6], last);
         // and the next command starts from nothing
-        let next = json!({"comando": true, "parte": 1, "wav": "noise", "texto": "noise", "confianca": 0.3, "stt_ms": 1.0,
-            "duvidoso": true});
+        let next = json!({"command": true, "part": 1, "wav": "noise", "text": "noise", "confidence": 0.3, "stt_ms": 1.0,
+            "doubtful": true});
         assert_eq!(out[7], next);
     }
 
     #[test]
     fn a_long_speech_with_no_clear_piece_is_doubtful() {
         let out = heard(&[
-            r#"{"parcial": true, "parte": 1, "wav": "noise"}"#,
-            r#"{"comando": true, "parte": 2, "wav": "gone"}"#,
+            r#"{"partial": true, "part": 1, "wav": "noise"}"#,
+            r#"{"command": true, "part": 2, "wav": "gone"}"#,
         ]);
-        assert_eq!(out[0]["duvidoso"], json!(true));
-        let last = json!({"comando": true, "parte": 2, "wav": "gone", "erro": "gone",
-            "texto_completo": "noise", "duvidoso": true, "partes_com_erro": 1});
+        assert_eq!(out[0]["doubtful"], json!(true));
+        let last = json!({"command": true, "part": 2, "wav": "gone", "error": "gone",
+            "full_text": "noise", "doubtful": true, "failed_parts": 1});
         assert_eq!(out[1], last);
     }
 
     #[test]
     fn a_byte_that_is_not_utf8_does_not_end_the_program() {
         let out = heard_bytes(&[b"{\"wav\": \"\xe1\"}\r", b"\xff", b"\xef\xbb\xbf{\"wav\": \"next\"}"]);
-        assert_eq!((&out[0]["texto"], &out[1], &out[2]["texto"]), (&json!("\u{fffd}"), &json!("\u{fffd}"), &json!("next")));
+        assert_eq!((&out[0]["text"], &out[1], &out[2]["text"]), (&json!("\u{fffd}"), &json!("\u{fffd}"), &json!("next")));
     }
 
     #[test]
@@ -313,12 +313,12 @@ mod tests {
             Ok(())
         };
         assert_eq!(files(&["gone".into(), "once".into()], fake, send), Ok(1));
-        assert_eq!((&out[0], &out[1]["texto"]), (&json!({"wav": "gone", "erro": "gone"}), &json!("once")));
+        assert_eq!((&out[0], &out[1]["text"]), (&json!({"wav": "gone", "error": "gone"}), &json!("once")));
     }
 
     #[test]
     fn accents_survive_any_encoding_of_the_pipe() {
-        let line = json!({"wav": "C:\\vídeos\\a.wav", "texto": "são 3 €, \u{1f600}\n"});
+        let line = json!({"wav": "C:\\vídeos\\a.wav", "text": "são 3 €, \u{1f600}\n"});
         let out = ascii(&line.to_string());
         assert!(out.is_ascii() && out.contains(r"v\u00eddeos\\a.wav") && out.contains(r"\ud83d\ude00"), "{out}");
         assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), line);
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn what_is_not_an_event_goes_through_as_it_came() {
-        let lines = ["ready", "", "[1, 2]", r#"{"gatilho_s":1.0}"#];
-        assert_eq!(heard(&lines), [json!("ready"), json!(""), json!([1, 2]), json!({"gatilho_s": 1.0})]);
+        let lines = ["ready", "", "[1, 2]", r#"{"trigger_s":1.0}"#];
+        assert_eq!(heard(&lines), [json!("ready"), json!(""), json!([1, 2]), json!({"trigger_s": 1.0})]);
     }
 }

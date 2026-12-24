@@ -7,22 +7,22 @@ starts and ends, and hands it over as JSON and a WAV. It joins two open models:
   ("liga a luz da… é… da cozinha") does not cut the command.
 
 It is the `luna_vad` library, with a small program around it. [`engine/`](../engine) runs the same code as
-`--comando`. On the same audio both give identical output.
+`--command`. On the same audio both give identical output.
 
 ## How it decides
 
-After the trigger it waits up to 4 s for speech (else `sem_fala`). Once speech starts:
+After the trigger it waits up to 4 s for speech (else `no_speech`). Once speech starts:
 - VAD with hysteresis (enters at 0.5, leaves at 0.35); 128 ms of speech opens the command (the VAD hears blocks
   of 32 ms, so `--min-speech-ms 100` takes four; the pauses below round up to a block too);
-- at 250 ms and 500 ms of silence it asks Smart Turn; ≥ 0.95 ends the command (`turno`);
-- with no confirmation, 2 s of silence ends it (`silencio`);
-- a command under 450 ms of speech waits (`curto_em_espera`): more speech joins it, or it comes out 2 s later;
+- at 250 ms and 500 ms of silence it asks Smart Turn; ≥ 0.95 ends the command (`turn`);
+- with no confirmation, 2 s of silence ends it (`silence`);
+- a command under 450 ms of speech waits (`short_waiting`): more speech joins it, or it comes out 2 s later;
 - past 6 s of speech (a story) the pauses are longer: Smart Turn at 1 s and 1.5 s, the end at 3 s;
-- there is no length limit: long speech comes in contiguous pieces (`parcial`). After 15 s, a pause of 250 ms
+- there is no length limit: long speech comes in contiguous pieces (`partial`). After 15 s, a pause of 250 ms
   or more ends the piece in its middle, once 450 ms of speech have followed it. With no such pause by 25 s, the
   quietest moment does; if that is in a silence, it waits up to 5 s for the speech to come back;
 - people on TV are speech to the VAD too. After 5 s with no voice within 12 dB of the command's own (its loudest
-  moment in the first 3 s), the command ends (`fundo`), and its WAV goes up to 2 s after that voice;
+  moment in the first 3 s), the command ends (`background`), and its WAV goes up to 2 s after that voice;
 - the WAV keeps 300 ms before the speech and 100 ms after it.
 
 Nearly every value is an option (`luna_vad --help`).
@@ -32,18 +32,18 @@ Nearly every value is an option (`luna_vad --help`).
 ```
 cargo build --release
 ..\target\release\luna_vad.exe --wav command.wav
-..\target\release\luna_vad.exe --stdin --continuo     (raw 16 kHz mono int16 on stdin)
+..\target\release\luna_vad.exe --stdin --continuous     (raw 16 kHz mono int16 on stdin)
 ```
 
 Output, one JSON line per event:
 ```
-{"fala_inicio": true, "t": 1.024}
-{"comando": true, "parte": 1, "inicio_s": 0.724, "fim_s": 3.3, "dur_s": 2.576, "decisao_s": 3.55, "motivo": "turno", "smart_turn": 0.97, "gatilho_s": 0.0, "wav": "comandos\\command_0000724ms.wav"}
+{"speech_start": true, "t": 1.024}
+{"command": true, "part": 1, "start_s": 0.724, "end_s": 3.3, "dur_s": 2.576, "decision_s": 3.55, "reason": "turn", "smart_turn": 0.97, "trigger_s": 0.0, "wav": "commands\\command_0000724ms.wav"}
 ```
-`motivo` is `turno`, `silencio`, `fundo`, `max`, `sem_fala`, `novo_gatilho` or `fim` (the audio ended, and this is
-what was said until then). Long speech also sends `{"parcial": true, ...}` for each piece before the last one, and a
-short command that waits sends `{"curto_em_espera": true, "inicio_s": ..., "fim_s": ...}` (a `comando` still comes
-after it). If a WAV cannot be written, the line has `"wav": null` and `erro`. In a pipe or a file, accents come as
+`reason` is `turn`, `silence`, `background`, `max`, `no_speech`, `new_trigger` or `end` (the audio ended, and this is
+what was said until then). Long speech also sends `{"partial": true, ...}` for each piece before the last one, and a
+short command that waits sends `{"short_waiting": true, "start_s": ..., "end_s": ...}` (a `command` still comes
+after it). If a WAV cannot be written, the line has `"wav": null` and `error`. In a pipe or a file, accents come as
 `\u00e9`, the same text to any reader of JSON.
 
 It needs `onnxruntime.dll` (1.31 or newer), which it looks for in `--ort`, `ORT_DYLIB_PATH`, the exe folder and the

@@ -55,9 +55,9 @@ impl Mute {
 }
 
 pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), String> {
-    // without --comando it only shows or collects detections (--mine), and may run next to the assistant
-    if o.command && !process::take_name("luna_engine_mic_comando") {
-        return Err("luna_engine --mic --comando (or --texto) is already running, and both would do every command".into());
+    // without --command it only shows or collects detections (--mine), and may run next to the assistant
+    if o.command && !process::take_name("luna_engine_mic_command") {
+        return Err("luna_engine --mic --command (or --text) is already running, and both would do every command".into());
     }
     if o.eco {
         if let Err(e) = process::economize() {
@@ -146,7 +146,7 @@ pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), Strin
                     }
                     // 2 s after opening the microphone, give back the pages used only while loading
                     // (model, ORT, WASAPI): the working set drops from ~46 to ~19 MB and stays there.
-                    // Not with --texto: the 3 GB of the speech model would leave memory too
+                    // Not with --text: the 3 GB of the speech model would leave memory too
                     if samples_since_open < 2 * RATE {
                         samples_since_open += block.len();
                         if samples_since_open >= 2 * RATE && o.eco && !o.text {

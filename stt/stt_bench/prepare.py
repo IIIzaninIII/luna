@@ -105,11 +105,11 @@ def vad_cut(tool: Path, wav: Path) -> tuple[float, float, dict]:
         [str(tool), "--wav", str(wav), "--no-wav", "--ort", str(ORT)], capture_output=True, encoding="utf-8", check=True
     )
     events = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
-    cuts = [e for e in events if e.get("comando") or e.get("parcial")]
-    cuts = [e for e in cuts if e.get("fim_s") is not None and e.get("inicio_s") is not None]
+    cuts = [e for e in events if e.get("command") or e.get("partial")]
+    cuts = [e for e in cuts if e.get("end_s") is not None and e.get("start_s") is not None]
     if not cuts:
         raise SystemExit(f"luna_vad found no command in {wav}")
-    return cuts[0]["inicio_s"], cuts[-1]["fim_s"], cuts[-1]
+    return cuts[0]["start_s"], cuts[-1]["end_s"], cuts[-1]
 
 
 def recordings(paths: dict) -> list[tuple[str, Path, dict]]:
@@ -132,7 +132,7 @@ def commands(tool: Path, items: list[tuple[str, Path, dict]], noises: dict[str, 
     rows = []
     for (id_, wav, known), (start, end, event) in zip(items, cuts):
         speech = read(wav)[int(start * SR) : int(end * SR)]
-        base = {**known, "decided_s": event["decisao_s"], "speech_end_s": end, "reason": event["motivo"]}
+        base = {**known, "decided_s": event["decision_s"], "speech_end_s": end, "reason": event["reason"]}
         clips = {"clean": speech}
         for name, files in noises.items():
             for snr in SNRS:

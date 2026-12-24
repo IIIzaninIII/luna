@@ -1,5 +1,5 @@
 //! luna-vad — what happens after the wake word: voice activity (Silero VAD) and end of turn (Smart Turn
-//! v3.2) cut the spoken command out of a 16 kHz int16 stream. Born as `turno.rs` of the `luna_engine`
+//! v3.2) cut the spoken command out of a 16 kHz int16 stream. Born as a module of the `luna_engine`
 //! wake-word runtime and as the Python prototype `ouvido/` (maquina.py, modelos.py), its parity reference.
 //!
 //! - [`SileroVad`]: Silero VAD v6.3 (MIT), 512-sample blocks + 64 samples of context; an all-zero

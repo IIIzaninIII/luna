@@ -48,7 +48,7 @@ def bench(tmp_path, monkeypatch):
     places = {"ROOT": "", "DATA": "data", "NEW": "data.new", "OLD": "data.old", "LOCK": "data.lock", "ORT": "ort.dll"}
     for name, place in places.items():
         monkeypatch.setattr(prepare, name, tmp_path / place)
-    monkeypatch.setattr(prepare, "vad_cut", lambda tool, wav: (0.5, 1.5, {"decisao_s": 2.0, "motivo": "turno"}))
+    monkeypatch.setattr(prepare, "vad_cut", lambda tool, wav: (0.5, 1.5, {"decision_s": 2.0, "reason": "turn"}))
     monkeypatch.setattr(prepare, "N_SILENCE", 4)
     return tmp_path
 
@@ -71,7 +71,7 @@ def test_the_new_data_has_relative_names_and_nothing_old(bench, first):
     assert sizes == {"commands": 10, "silence": 4, "common_voice": 3, "mls": 3}
     assert lists["commands"][5] == {
         "id": "clean/r1_02", "wav": "commands/clean/r1_02.wav", "condition": "clean", "sentence": "02",
-        "kind": "direto", "ref": "liga a luz|acende a luz", "decided_s": 2.0, "speech_end_s": 1.5, "reason": "turno",
+        "kind": "direto", "ref": "liga a luz|acende a luz", "decided_s": 2.0, "speech_end_s": 1.5, "reason": "turn",
     }
     names = {row["wav"] for rows in lists.values() for row in rows}
     assert names == {p.relative_to(bench / "data").as_posix() for p in (bench / "data").rglob("*.wav")}

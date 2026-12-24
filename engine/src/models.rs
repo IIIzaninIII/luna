@@ -11,7 +11,7 @@ use crate::options::Options;
 
 /// Minimum interval between detections.
 const INTERVAL: u64 = 2 * RATE as u64;
-/// --cascata: the VAD's "suspicion", the audio replayed to the wake-word model when it wakes, and how
+/// --cascade: the VAD's "suspicion", the audio replayed to the wake-word model when it wakes, and how
 /// long it stays awake after the last speech (vad_bench T5: 1 s of pre-roll, 300 ms of hold).
 const CASCADE_VAD_THRESHOLD: f32 = 0.5;
 const CASCADE_HISTORY: usize = RATE;
@@ -23,9 +23,9 @@ pub fn stt_folder(model: &Path) -> PathBuf {
     Some(model.to_path_buf()).filter(|m| m.is_dir()).or_else(named).unwrap_or(model.to_path_buf())
 }
 
-/// The list of names for --texto: --names, or a nomes.txt if there is one.
+/// The list of names for --text: --names, or a names.txt if there is one.
 pub fn read_names(o: &Options) -> Result<Vec<String>, String> {
-    let Some(file) = o.names.clone().or_else(|| near("nomes.txt")) else { return Ok(Vec::new()) };
+    let Some(file) = o.names.clone().or_else(|| near("names.txt")) else { return Ok(Vec::new()) };
     luna_stt::names::read_file(&file)
 }
 
@@ -38,7 +38,7 @@ fn open_vad(env: &Environment, o: &Options) -> Result<luna_vad::SileroVad, Strin
 }
 
 /// The standard model alone or, with --micro, the micro → standard cascade (phase F), or, with
-/// --cascata, the VAD → standard cascade. `env`: only one per process (ORT refuses a second one).
+/// --cascade, the VAD → standard cascade. `env`: only one per process (ORT refuses a second one).
 pub fn new_detector(o: &Options, env: &Environment) -> Result<Cascade, String> {
     let standard = Cascade::standard_only(Box::new(open_detector(env, &o.model)?));
     Ok(match &o.micro {
@@ -57,7 +57,7 @@ pub fn new_trigger(o: &Options, env: &Environment, strict: bool) -> Result<Trigg
     Ok(Trigger::new(Box::new(new_detector(o, env)?), Gate::new(o.threshold, INTERVAL, strict)))
 }
 
-/// Silero as the light detector of --cascata.
+/// Silero as the light detector of --cascade.
 struct VadLight(luna_vad::VadLight);
 
 impl Detector for VadLight {

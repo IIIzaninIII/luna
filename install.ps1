@@ -12,7 +12,7 @@
 
 .PARAMETER Model
   Speech to text: cohere-2b-int8 (3.1 GB, 3.8 GB of RAM, the most accurate), cohere-nano-int8 (0.7 GB, 0.9 GB of
-  RAM, about twice the errors) or none (no --texto).
+  RAM, about twice the errors) or none (no --text).
 #>
 param(
     [ValidateSet("cohere-2b-int8", "cohere-nano-int8", "none")]
@@ -149,8 +149,8 @@ if ($old) {
 }
 
 $options = switch ($Model) {
-    "cohere-2b-int8" { "--texto" }
-    "none" { "--comando" }
-    default { "--texto --stt-model $Model" }
+    "cohere-2b-int8" { "--text" }
+    "none" { "--command" }
+    default { "--text --stt-model $Model" }
 }
 Write-Host "`nReady. Say `"ei luna`" and a command:`n  .\$exe --mic $options"

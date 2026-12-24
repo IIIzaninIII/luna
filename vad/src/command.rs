@@ -25,7 +25,7 @@ pub struct Params {
     pub turn_pre_ms: u32,        // audio before the speech that Smart Turn sees
     pub min_command_ms: u32,     // a "command" with less speech than this is kept aside and the wait goes on
                                  // (bursts of music that the VAD and Smart Turn take for a short command)
-    pub wait_s: f32,             // no speech after the trigger → give up (sem_fala)
+    pub wait_s: f32,             // no speech after the trigger → give up (no_speech)
     pub pause_ms: u32,           // silence that asks Smart Turn
     pub reasks_ms: Vec<u32>,     // further asks in the same pause (Smart Turn moves ±0.05 with the cut)
     pub turn_threshold: f32,     // Smart Turn >= this → end of command
@@ -136,17 +136,17 @@ pub enum Reason {
 }
 
 impl Reason {
-    /// The JSON value (the protocol's keys and values are Portuguese, like the rest of it).
+    /// The JSON value.
     pub fn name(self) -> &'static str {
         match self {
-            Reason::Turn => "turno",
-            Reason::Silence => "silencio",
+            Reason::Turn => "turn",
+            Reason::Silence => "silence",
             Reason::Max => "max",
-            Reason::NoSpeech => "sem_fala",
-            Reason::NewTrigger => "novo_gatilho",
-            Reason::Background => "fundo",
-            Reason::End => "fim",
-            Reason::Lost => "microfone",
+            Reason::NoSpeech => "no_speech",
+            Reason::NewTrigger => "new_trigger",
+            Reason::Background => "background",
+            Reason::End => "end",
+            Reason::Lost => "microphone",
         }
     }
 }
@@ -182,7 +182,7 @@ pub enum Event {
     Dropped { start: u64, end: u64 },
     /// "ei luna" in the middle of a command: it is a part of it, and nothing is dropped.
     Joined { at: u64 },
-    /// `cut` is None for sem_fala / novo_gatilho, and when the audio ends before any speech. With pieces, `cut` is
+    /// `cut` is None for no_speech / new_trigger, and when the audio ends before any speech. With pieces, `cut` is
     /// the last piece.
     Command { reason: Reason, trigger: u64, cut: Option<Cut> },
     /// A piece of a long command that is still going on; the next piece starts where this one ends.
