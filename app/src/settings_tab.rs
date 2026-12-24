@@ -1,6 +1,7 @@
 //! The tab of the settings: settings.json and names.txt.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::OnceLock;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{self, Align, Button, ComboBox, DragValue, Layout, RichText, TextEdit, Ui};
 use luna_common::settings::{Kind, SETTINGS, is_list, number};
@@ -10,15 +11,26 @@ use crate::App;
 use crate::models::{MODELS, installed};
 use crate::texts::{self, Language};
 
-/// The list comes from another thread: the one of the window has COM in a mode that cpal does not take.
+type List = (Sender<Vec<String>>, egui::Context);
+
+/// The list comes from another thread: the one of the window has COM in a mode that cpal does not take. It is one thread
+/// for all the lists, and it never ends: cpal keeps an object of the first one, which is no good after its thread ends.
 pub fn list_microphones(ctx: egui::Context) -> Receiver<Vec<String>> {
     use cpal::traits::{DeviceTrait, HostTrait};
-    let (send, list) = channel();
-    std::thread::spawn(move || {
-        let devices = cpal::default_host().input_devices().map(Iterator::collect::<Vec<_>>).unwrap_or_default();
-        let _ = send.send(devices.iter().filter_map(|d| Some(d.description().ok()?.name().to_string())).collect());
-        ctx.request_repaint();
+    static ASK: OnceLock<Sender<List>> = OnceLock::new();
+    let ask = ASK.get_or_init(|| {
+        let (ask, asked) = channel::<List>();
+        std::thread::spawn(move || {
+            for (send, ctx) in asked {
+                let devices = cpal::default_host().input_devices().map(Iterator::collect::<Vec<_>>).unwrap_or_default();
+                let _ = send.send(devices.iter().filter_map(|d| Some(d.description().ok()?.name().to_string())).collect());
+                ctx.request_repaint();
+            }
+        });
+        ask
     });
+    let (send, list) = channel();
+    let _ = ask.send((send, ctx));
     list
 }
 
@@ -203,5 +215,19 @@ impl App {
             });
         });
         ui.add_space(6.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It only reads the names: no microphone is opened. The second time used to be able to crash.
+    #[test]
+    fn the_microphones_are_listed_more_than_once() {
+        for _ in 0..5 {
+            list_microphones(egui::Context::default()).recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 }
