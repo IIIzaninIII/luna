@@ -5,6 +5,8 @@ use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
 
+use luna_common::files::decode;
+
 /// A stretch of the text that sounds or looks like a name of the list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
@@ -105,37 +107,6 @@ pub fn read_file(file: &Path) -> Result<Vec<String>, String> {
         let _ = writeln!(std::io::stderr(), "warning: {}: {n} name(s) not in UTF-8 left out; save the file as UTF-8", file.display());
     }
     Ok(names)
-}
-
-/// `>>` does not look at what is in the file: Windows PowerShell 5.1 adds UTF-16, and the other shells UTF-8. Nor does it
-/// end a last line that had no end.
-fn decode(bytes: &[u8]) -> String {
-    let utf16 = |b: &[u8], unit: fn([u8; 2]) -> u16| {
-        String::from_utf16_lossy(&b.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect::<Vec<_>>())
-    };
-    let (mut wide, mut rest) = match bytes {
-        [0xfe, 0xff, rest @ ..] => return utf16(rest, u16::from_be_bytes),
-        [0xff, 0xfe, rest @ ..] => (true, rest),
-        _ => (false, bytes),
-    };
-    // the second byte of a letter in UTF-16, up to U+08FF: names in UTF-8 have none of these
-    let high = |b: &u8| *b < 9;
-    let mut text = String::new();
-    while !rest.is_empty() {
-        let end = if wide {
-            // an end of line with none beside it is in UTF-8, which starts after the last one before it
-            let alone = |&i: &usize| rest[i] == b'\n' && !high(&rest[i - 1]) && !rest.get(i + 1).is_some_and(high);
-            let line = (1..rest.len()).find(alone);
-            line.map_or(rest.len(), |i| rest[..i].iter().rposition(high).map_or(0, |last| last + 1))
-        } else {
-            rest.iter().position(high).map_or(rest.len(), |second| second.saturating_sub(1))
-        };
-        let part = &rest[..end];
-        text += &if wide { utf16(part, u16::from_le_bytes) } else { String::from_utf8_lossy(part).into_owned() };
-        text.push('\n');
-        (wide, rest) = (!wide, &rest[end..]);
-    }
-    text
 }
 
 /// One name per line; empty lines and lines starting with # do not count.

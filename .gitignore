@@ -4,6 +4,7 @@
 *.mp3
 commands/
 /names.txt
+/settings.json
 # their names until 2026-12-24
 comandos/
 nomes.txt

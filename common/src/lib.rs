@@ -1,14 +1,16 @@
-//! What `luna_engine`, `luna_vad` and `luna_stt` share.
+//! What `luna_engine`, `luna_vad`, `luna_stt` and `luna_config` share.
 //!
 //! - [`files`]: where the models and onnxruntime.dll are;
 //! - [`onnx`]: ONNX Runtime, and sessions with the economical settings;
 //! - [`json`]: text as a JSON string;
+//! - [`settings`]: settings.json, which `luna_config` writes and `luna_engine` reads;
 //! - [`wav`]: a minimal mono int16 WAV reader;
 //! - [`send`] and [`note!`]: a line on stdout, and one on stderr.
 
 pub mod files;
 pub mod json;
 pub mod onnx;
+pub mod settings;
 pub mod wav;
 
 use std::io::Write;

@@ -7,3 +7,4 @@ description = "What Luna's programs share: finding their files, opening ONNX Run
 
 [dependencies]
 ort.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }

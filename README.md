@@ -59,6 +59,23 @@ Say "ei luna" and a command. The text is in the `transcript` line:
 - `--protocol` takes the audio on stdin (16 kHz int16) instead, for another program to use the engine.
   `--help` shows everything.
 
+### Settings
+
+```powershell
+.\target\release\luna_config.exe
+```
+
+It opens a window with the microphone, the speech model, how easily "ei luna" wakes it, the pauses, the TV, the recordings
+and the names. The rest is under Advanced. The window is in Portuguese if Windows is, and in English otherwise (`--lang en`
+or `--lang pt` chooses).
+
+It saves `settings.json`, in this folder (git ignores it), with only what is not the default. `luna_engine --mic` reads the
+file when it opens, so close Luna and open it again after a change. With that file:
+
+- `--mic` alone is enough: the text comes unless you turned it off.
+- What you give on the command line wins, and `--no-settings` ignores the file.
+- `--wav` and `--protocol` never read it, so a measurement does not change with your settings.
+
 ### Keep it running
 
 Nothing here starts Luna with Windows. For that, run this once, in PowerShell, in this folder. It creates a task in
@@ -116,8 +133,9 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 |---|---|
 | `engine/` | the program. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
 | `wakeword/` | the "ei luna" model, how it was trained and tested |
+| `config/` | the settings window |
 | `vad/` | where the command starts and ends: library, small program and the two models |
-| `common/` | what the three programs share: finding their files, ONNX Runtime, JSON lines |
+| `common/` | what the programs share: finding their files, the settings, ONNX Runtime, JSON lines |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
 | `scripts/` | what the release package needs: the license notices of the crates and its README |
