@@ -47,7 +47,7 @@ after it). If a WAV cannot be written, the line has `"wav": null` and `erro`. In
 `\u00e9`, the same text to any reader of JSON.
 
 It needs `onnxruntime.dll` (1.31 or newer), which it looks for in `--ort`, `ORT_DYLIB_PATH`, the exe folder and the
-folder of this repository, and never in the folders of Windows. As a library: `luna_vad::Comando`
+folder of this repository, and never in the folders of Windows. As a library: `luna_vad::Cutter`
 (feed blocks of any length with `feed`, start with `trigger`).
 
 ## Results

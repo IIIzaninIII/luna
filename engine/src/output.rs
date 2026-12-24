@@ -26,7 +26,7 @@ impl CommandOut {
     /// `stem` (--wav): names the WAVs after the input file and the position (reproducible); otherwise, the time.
     pub fn new(o: &Options, env: &Environment, stem: Option<String>) -> Result<Self, String> {
         let folder = o.out_dir.as_ref().map(|d| wav::Folder::open(d, o.keep)).transpose()?;
-        let text = if o.texto {
+        let text = if o.text {
             let options = luna_stt::Options { names: read_names(o)?, ..Default::default() };
             let eco = o.eco && stem.is_none(); // --wav never calls economize()
             let model = stt_folder(&o.stt_model);

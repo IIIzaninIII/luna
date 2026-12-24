@@ -39,12 +39,12 @@ pub struct Options {
     pub collect: f32,
     pub micro: Option<PathBuf>,
     pub suspect: f32,
-    pub comando: bool,
-    pub cascata: bool,
+    pub command: bool,
+    pub cascade: bool,
     pub no_trigger: bool,
     pub vad_model: PathBuf,
     pub turn_model: PathBuf,
-    pub texto: bool,
+    pub text: bool,
     pub stt_model: PathBuf,
     pub names: Option<PathBuf>,
     pub out_dir: Option<PathBuf>,
@@ -123,23 +123,23 @@ fn needs(o: &Options, option: &str) -> Option<&'static str> {
     let only = match option {
         "--record" | "--verbose" if !mic => "with --mic",
         "--no-eco" if !mic && !matches!(o.mode, Mode::Protocol) => "with --mic or --protocol",
-        "--json" if !wav || o.comando => "with --wav, without --comando",
-        "--mine" | "--collect" if !mic && (!wav || o.comando) => "with --mic, or with --wav without --comando",
+        "--json" if !wav || o.command => "with --wav, without --comando",
+        "--mine" | "--collect" if !mic && (!wav || o.command) => "with --mic, or with --wav without --comando",
         "--collect" if o.mine.is_none() => "with --mine",
         "--suspect" if o.micro.is_none() => "with --micro",
         "--model" | "--threshold" | "--micro" | "--cascata" if o.no_trigger => "without --no-trigger",
-        "--stt-model" | "--names" if !o.texto => "with --texto",
-        "--vad-model" if !o.comando && !o.cascata => "with --comando or --cascata",
+        "--stt-model" | "--names" if !o.text => "with --texto",
+        "--vad-model" if !o.command && !o.cascade => "with --comando or --cascata",
         "--out" | "--no-wav" | "--keep" | "--turn-threshold" | "--pause-ms" | "--reask-ms" | "--long-silence-ms"
         | "--story-after-s" | "--story-pause-ms" | "--story-reask-ms" | "--story-silence-ms" | "--min-speech-ms"
         | "--min-command-ms" | "--pre-pad-ms" | "--turn-pre-ms" | "--wait-s" | "--max-s" | "--piece-s"
         | "--piece-max-s" | "--far-db" | "--far-s" | "--vad-threshold" | "--turn-model"
-            if !o.comando =>
+            if !o.command =>
         {
             "with --comando"
         }
         "--keep" if o.out_dir.is_none() => "without --no-wav",
-        "--tail-s" | "--trim-end-ms" if !wav || !o.comando => "with --wav --comando",
+        "--tail-s" | "--trim-end-ms" if !wav || !o.command => "with --wav --comando",
         _ => return None,
     };
     Some(only)
@@ -185,12 +185,12 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
         collect: 0.3,
         micro: None,
         suspect: 0.1,
-        comando: false,
-        cascata: false,
+        command: false,
+        cascade: false,
         no_trigger: false,
         vad_model: part_file("vad", DEFAULT_VAD_MODEL),
         turn_model: part_file("vad", DEFAULT_TURN_MODEL),
-        texto: false,
+        text: false,
         stt_model: DEFAULT_STT_MODEL.into(),
         names: None,
         out_dir: Some(PathBuf::from("comandos")),
@@ -239,11 +239,11 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
             "--mine" => o.mine = Some(value(&mut a, "--mine")?.into()),
             "--collect" => o.collect = number(value(&mut a, "--collect")?, "--collect")?,
             "--no-eco" => o.eco = false,
-            "--comando" => o.comando = true,
-            "--texto" => (o.comando, o.texto) = (true, true),
+            "--comando" => o.command = true,
+            "--texto" => (o.command, o.text) = (true, true),
             "--stt-model" => o.stt_model = value(&mut a, "--stt-model")?.into(),
             "--names" => o.names = Some(value(&mut a, "--names")?.into()),
-            "--cascata" => o.cascata = true,
+            "--cascata" => o.cascade = true,
             "--no-trigger" => o.no_trigger = true,
             "--vad-model" => o.vad_model = value(&mut a, "--vad-model")?.into(),
             "--turn-model" => o.turn_model = value(&mut a, "--turn-model")?.into(),
@@ -316,10 +316,10 @@ pub fn read(args: Vec<String>) -> Result<Options, String> {
     }
     o.mode = mode.ok_or_else(|| HELP.to_string())?;
     o.params.check()?;
-    if o.cascata && o.micro.is_some() {
+    if o.cascade && o.micro.is_some() {
         return Err("--cascata and --micro are two different cascades: use one".into());
     }
-    if o.no_trigger && !(o.comando && matches!(o.mode, Mode::Wav(_))) {
+    if o.no_trigger && !(o.command && matches!(o.mode, Mode::Wav(_))) {
         return Err("--no-trigger only works with --wav --comando".into());
     }
     check_options(&o, &given)?;
@@ -360,15 +360,15 @@ mod tests {
     }
 
     #[test]
-    fn the_options_of_comando_and_texto_say_that_they_need_it() {
-        let (alone, comando) = (options("--wav a.wav").unwrap(), options("--wav a.wav --comando").unwrap());
+    fn the_options_of_command_and_text_say_that_they_need_it() {
+        let (alone, command) = (options("--wav a.wav").unwrap(), options("--wav a.wav --comando").unwrap());
         assert!(below("--comando").len() > 20 && below("--texto").len() == 2);
         for op in below("--comando").into_iter().filter(|&op| op != "--no-trigger") {
             assert!(needs(&alone, op).is_some(), "{op}");
-            assert_eq!(needs(&comando, op), None, "{op}");
+            assert_eq!(needs(&command, op), None, "{op}");
         }
         for op in below("--texto") {
-            assert!(needs(&comando, op).is_some(), "{op}");
+            assert!(needs(&command, op).is_some(), "{op}");
         }
     }
 }

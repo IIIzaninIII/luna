@@ -13,7 +13,7 @@ use luna_common::files::part_file;
 use luna_common::onnx::{environment, open_session};
 use luna_common::{note, round_to, send};
 use luna_vad::lines::Lines;
-use luna_vad::{Comando, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
+use luna_vad::{Cutter, Cut, Event, Params, RATE, Reason, SileroVad, SmartTurn, resample, wav};
 
 const DEFAULT_VAD_MODEL: &str = "models/silero_vad_16k_op15.onnx";
 const DEFAULT_TURN_MODEL: &str = "models/smart-turn-v3.2-cpu.onnx";
@@ -35,7 +35,7 @@ struct Options {
     params: Params,
     tail_s: f32,
     trim_end_ms: u32,
-    continuo: bool,
+    continuous: bool,
 }
 
 const HELP: &str = "\
@@ -91,7 +91,7 @@ fn run() -> Result<(), String> {
     let env = environment("luna_vad", o.ort.clone())?;
     let vad = SileroVad::open(open_session(&env, &o.vad_model)?)?;
     let turn = SmartTurn::open(open_session(&env, &o.turn_model)?)?;
-    let cmd = Comando::new(vad, turn, o.params.clone());
+    let cmd = Cutter::new(vad, turn, o.params.clone());
     match &o.mode {
         Mode::Wav(f) => wav_mode(&o, cmd, f),
         Mode::Stdin => stdin_mode(&o, cmd),
@@ -112,7 +112,7 @@ fn read_options(args: Vec<String>) -> Result<Options, String> {
         params: Params::default(),
         tail_s: 3.0,
         trim_end_ms: 0,
-        continuo: false,
+        continuous: false,
     };
     let value = |a: &mut std::vec::IntoIter<String>, op: &str| a.next().ok_or_else(|| format!("{op} needs a value"));
     let number = |s: String, op: &str| {
@@ -137,7 +137,7 @@ fn read_options(args: Vec<String>) -> Result<Options, String> {
         match arg.as_str() {
             "--wav" => mode = Some(Mode::Wav(value(&mut a, "--wav")?.into())),
             "--stdin" => mode = Some(Mode::Stdin),
-            "--continuo" => o.continuo = true,
+            "--continuo" => o.continuous = true,
             "--ort" => o.ort = Some(value(&mut a, "--ort")?.into()),
             "--vad-model" => o.vad_model = value(&mut a, "--vad-model")?.into(),
             "--turn-model" => o.turn_model = value(&mut a, "--turn-model")?.into(),
@@ -222,7 +222,7 @@ fn output(o: &Options, stem: String) -> Result<Lines, String> {
 
 // ---------------------------------------------------------------- modes
 
-fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
+fn wav_mode(o: &Options, mut cmd: Cutter, file: &Path) -> Result<(), String> {
     let (mut audio, rate) = wav::read(file)?;
     if rate as usize != RATE {
         let mut r = resample::Resampler::new(rate);
@@ -271,7 +271,7 @@ fn wav_mode(o: &Options, mut cmd: Comando, file: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
+fn stdin_mode(o: &Options, mut cmd: Cutter) -> Result<(), String> {
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut out = output(o, format!("stdin_{start}-{}", std::process::id()))?;
     send("{\"pronto\": true}")?;
@@ -297,7 +297,7 @@ fn stdin_mode(o: &Options, mut cmd: Comando) -> Result<(), String> {
             send(&out.line(&ev))?;
         }
         if done {
-            if !o.continuo {
+            if !o.continuous {
                 return Ok(());
             }
             let pos = cmd.pos;

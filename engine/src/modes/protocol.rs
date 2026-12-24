@@ -5,10 +5,9 @@ use std::time::{Duration, Instant};
 
 use luna_common::onnx::environment;
 use luna_common::{note, round_to, send};
-use luna_vad as turno;
 
 use crate::detector::RATE;
-use crate::models::{new_comando, new_trigger};
+use crate::models::{new_cutter, new_trigger};
 use crate::options::Options;
 use crate::output::{CommandOut, detection};
 use crate::process;
@@ -26,7 +25,7 @@ pub fn run(o: &Options) -> Result<(), String> {
     }
     let env = environment("luna_engine", o.ort.clone())?;
     let mut trigger = new_trigger(o, &env, true)?;
-    let mut cmd = new_comando(o, &env)?;
+    let mut cmd = new_cutter(o, &env)?;
     if o.eco {
         process::trim_memory();
     }
@@ -86,7 +85,7 @@ pub fn run(o: &Options) -> Result<(), String> {
         }
     };
     if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
-        if let Some(ev) = c.end(turno::Reason::End) {
+        if let Some(ev) = c.end(luna_vad::Reason::End) {
             w.emit(ev)?;
         }
         w.finish();

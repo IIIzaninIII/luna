@@ -385,7 +385,7 @@ implementation is the Python prototype in `<project>\ouvido\`.
 The code and both models live in [`vad/`](../vad). The models are looked for next to the exe, then there; `--vad-model` and
 `--turn-model` override that.
 
-**How it works** (`luna_vad::Comando`, all values are options):
+**How it works** (`luna_vad::Cutter`, all values are options):
 
 - **Start.** On a detection, Silero runs from 300 ms before it, to warm up. If the "ei luna" is still being
   said, the command starts after 100 ms of silence. If speech goes on for more than 300 ms after the

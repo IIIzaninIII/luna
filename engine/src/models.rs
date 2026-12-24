@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use luna_common::files::near;
 use luna_common::onnx::open_session;
-use luna_vad as turno;
 use ort::environment::Environment;
 
 use crate::detector::{Cascade, Detector, Gate, Livekit, RATE, Trigger};
@@ -34,8 +33,8 @@ fn open_detector(env: &Environment, model: &Path) -> Result<Livekit, String> {
     Livekit::open(open_session(env, model)?, model)
 }
 
-fn open_vad(env: &Environment, o: &Options) -> Result<turno::SileroVad, String> {
-    turno::SileroVad::open(open_session(env, &o.vad_model)?)
+fn open_vad(env: &Environment, o: &Options) -> Result<luna_vad::SileroVad, String> {
+    luna_vad::SileroVad::open(open_session(env, &o.vad_model)?)
 }
 
 /// The standard model alone or, with --micro, the micro → standard cascade (phase F), or, with
@@ -44,8 +43,8 @@ pub fn new_detector(o: &Options, env: &Environment) -> Result<Cascade, String> {
     let standard = Cascade::standard_only(Box::new(open_detector(env, &o.model)?));
     Ok(match &o.micro {
         Some(m) => standard.with_light(Box::new(open_detector(env, m)?), o.suspect),
-        None if o.cascata => standard.with_light_window(
-            Box::new(VadLight(turno::VadLight::new(open_vad(env, o)?))),
+        None if o.cascade => standard.with_light_window(
+            Box::new(VadLight(luna_vad::VadLight::new(open_vad(env, o)?))),
             CASCADE_VAD_THRESHOLD,
             CASCADE_HISTORY,
             CASCADE_HOLD,
@@ -59,7 +58,7 @@ pub fn new_trigger(o: &Options, env: &Environment, strict: bool) -> Result<Trigg
 }
 
 /// Silero as the light detector of --cascata.
-struct VadLight(turno::VadLight);
+struct VadLight(luna_vad::VadLight);
 
 impl Detector for VadLight {
     fn feed(&mut self, audio: &[f32]) -> Result<f32, String> {
@@ -71,11 +70,11 @@ impl Detector for VadLight {
     }
 }
 
-pub fn new_comando(o: &Options, env: &Environment) -> Result<Option<turno::Comando>, String> {
-    if !o.comando {
+pub fn new_cutter(o: &Options, env: &Environment) -> Result<Option<luna_vad::Cutter>, String> {
+    if !o.command {
         return Ok(None);
     }
     let vad = open_vad(env, o)?;
-    let turn = turno::SmartTurn::open(open_session(env, &o.turn_model)?)?;
-    Ok(Some(turno::Comando::new(vad, turn, o.params.clone())))
+    let turn = luna_vad::SmartTurn::open(open_session(env, &o.turn_model)?)?;
+    Ok(Some(luna_vad::Cutter::new(vad, turn, o.params.clone())))
 }
