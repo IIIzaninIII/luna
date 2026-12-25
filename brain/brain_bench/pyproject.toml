@@ -1,0 +1,16 @@
+[project]
+name = "brain-bench"
+version = "0.1.0"
+description = "Which local LLM should act on Luna's commands (short pt-BR commands, with tools)"
+requires-python = ">=3.12,<3.13"
+dependencies = ["psutil>=7.0"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

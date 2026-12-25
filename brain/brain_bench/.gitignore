@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Never in this repository: model weights, the runtime, and what the models answered
+/llama/
+/out/
+*.gguf
+*.part
+/limit.txt
