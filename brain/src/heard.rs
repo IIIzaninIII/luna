@@ -24,6 +24,15 @@ pub enum Heard {
     },
 }
 
+impl Heard {
+    /// What the model reads: what it has to know, and what was said. `now`: what is going on.
+    pub fn with_notes(&self, now: &[&str]) -> String {
+        let Heard::Ask { text, unsure, lost } = self else { return String::new() };
+        let doubt = if *lost { Some("faltou um pedaço") } else { unsure.then_some("transcrição incerta") };
+        now.iter().copied().chain(doubt).map(|n| format!("[{n}]\n")).collect::<String>() + text
+    }
+}
+
 /// Keeps the pieces of a long speech until the last one: half a command is not a command.
 #[derive(Default)]
 pub struct Ear {
@@ -82,6 +91,14 @@ mod tests {
         assert_eq!(ear.line(last), ask("Abre o Word.", true, true));
         let one = r#"{"transcript": true, "final": true, "part": 1, "text": "Mais alto.", "confidence": 0.85}"#;
         assert_eq!(ear.line(one), ask("Mais alto.", false, false));
+    }
+
+    #[test]
+    fn what_the_model_reads() {
+        let read = |unsure, lost, now: &[&str]| Heard::Ask { text: "Oi.".into(), unsure, lost }.with_notes(now);
+        assert_eq!(read(false, false, &[]), "Oi.");
+        assert_eq!(read(true, false, &["escuta aberta"]), "[escuta aberta]\n[transcrição incerta]\nOi.");
+        assert_eq!(read(true, true, &[]), "[faltou um pedaço]\nOi.");
     }
 
     #[test]

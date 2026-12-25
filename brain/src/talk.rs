@@ -1,0 +1,109 @@
+//! What was said lately, as the model reads it: it is what makes "mais um pouco" mean something. Only in memory, and only
+//! while the conversation goes on.
+
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::llm::Call;
+use crate::persona::INSTRUCTIONS;
+
+/// After this long with nothing said, it is another conversation.
+const OVER: Duration = Duration::from_secs(10 * 60);
+/// About 3 thousand tokens, of the 8 thousand that the model has for everything.
+const MOST: usize = 12_000;
+
+pub fn user(text: &str) -> Value {
+    json!({"role": "user", "content": text})
+}
+
+pub fn luna(text: &str) -> Value {
+    json!({"role": "assistant", "content": text})
+}
+
+/// The calls of the model and what came out of each.
+pub fn called(calls: &[Call], results: &[String], text: &str) -> Vec<Value> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // 9 letters or digits: some models want exactly that
+    let ids: Vec<String> = calls.iter().map(|_| format!("call{:05}", NEXT.fetch_add(1, Relaxed) % 100_000)).collect();
+    let asked: Vec<Value> = std::iter::zip(&ids, calls)
+        .map(|(id, (name, args))| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}))
+        .collect();
+    let mut out = vec![json!({"role": "assistant", "content": text, "tool_calls": asked})];
+    out.extend(ids.iter().zip(calls).zip(results).map(|((id, (name, _)), result)| {
+        json!({"role": "tool", "tool_call_id": id, "name": name, "content": result})
+    }));
+    out
+}
+
+#[derive(Default)]
+pub struct Talk {
+    /// What was said, what was done and what was answered, each time.
+    exchanges: Vec<Vec<Value>>,
+    last: Option<Instant>,
+}
+
+impl Talk {
+    /// The instructions and the conversation until now.
+    pub fn messages(&mut self) -> Vec<Value> {
+        if self.last.is_some_and(|t| t.elapsed() > OVER) {
+            self.exchanges.clear();
+        }
+        let first = json!({"role": "system", "content": INSTRUCTIONS});
+        std::iter::once(first).chain(self.exchanges.iter().flatten().cloned()).collect()
+    }
+
+    pub fn add(&mut self, exchange: Vec<Value>) {
+        self.exchanges.push(exchange);
+        self.last = Some(Instant::now());
+        let sizes: Vec<usize> = self.exchanges.iter().map(|e| e.iter().map(|m| m.to_string().len()).sum()).collect();
+        let mut total: usize = sizes.iter().sum();
+        if total > MOST {
+            // half at once, and not a little each time: what comes after what is taken out has to be read again
+            let old = sizes.iter().take_while(|size| (total > MOST / 2).then(|| total -= **size).is_some()).count();
+            self.exchanges.drain(..old);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_and_what_came_out_of_it() {
+        let calls = [("volume".into(), json!({"action": "up"})), ("datetime".into(), json!({}))];
+        let out = called(&calls, &["Volume em 40%.".into(), "sexta-feira".into()], "");
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0]["tool_calls"][0]["function"], json!({"name": "volume", "arguments": "{\"action\":\"up\"}"}));
+        for i in 0..2 {
+            assert_eq!(out[0]["tool_calls"][i]["id"], out[i + 1]["tool_call_id"]);
+        }
+        assert!(out[1]["tool_call_id"] != out[2]["tool_call_id"] && out[1]["tool_call_id"].as_str().unwrap().len() == 9);
+    }
+
+    #[test]
+    fn the_oldest_is_forgotten() {
+        let mut talk = Talk::default();
+        assert_eq!(talk.messages().len(), 1);
+        for i in 0..100 {
+            talk.add(vec![user(&format!("{i} {}", "a".repeat(500))), luna("Tá.")]);
+            let size: usize = talk.messages()[1..].iter().map(|m| m.to_string().len()).sum();
+            assert!(size <= MOST, "{size}");
+        }
+        let messages = talk.messages();
+        assert!(messages.len() > 10 && messages[0]["role"] == "system" && messages[1]["role"] == "user");
+        assert!(messages[messages.len() - 2]["content"].as_str().unwrap().starts_with("99 "));
+        // one that is too long alone goes too
+        talk.add(vec![user(&"a".repeat(2 * MOST))]);
+        assert_eq!(talk.messages().len(), 1);
+        talk.add(vec![user("Oi.")]);
+        assert_eq!(talk.messages().len(), 2);
+        // a computer that has just started has no such time
+        if let Some(before) = Instant::now().checked_sub(OVER + Duration::from_secs(1)) {
+            talk.last = Some(before);
+            assert_eq!(talk.messages().len(), 1);
+        }
+    }
+}

@@ -22,6 +22,8 @@ pub enum Status {
     Hearing,
     /// The command ended, and its text is on the way.
     Writing,
+    /// The text is with the language model.
+    Thinking,
     NoMicrophone,
     AlreadyRunning,
     /// The engine ended by itself, and why.
@@ -37,10 +39,22 @@ pub struct Entry {
     pub answer: bool,
 }
 
-/// What the lines of the engine say.
+/// The language model, which takes some seconds to open: without it, Luna only knows a few sentences.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Model {
+    /// It was not told, or it is ready.
+    #[default]
+    Fine,
+    Loading,
+    Missing,
+    Failed,
+}
+
+/// What the lines of the engine and of the brain say.
 #[derive(Default)]
 pub struct Heard {
     pub status: Status,
+    pub model: Model,
     pub microphone: String,
     /// Nothing but zeros comes from the microphone.
     pub mute: bool,
@@ -93,9 +107,30 @@ impl Heard {
                 self.partial += if self.partial.is_empty() { "" } else { " " };
                 self.partial += text;
             }
+        } else if is("thinking") {
+            // unless somebody is already speaking again
+            if self.status == Status::Listening {
+                self.status = Status::Thinking;
+            }
+        } else if v["thinking"] == false {
+            self.thought();
+        } else if let Some(model) = v["model"].as_str() {
+            self.model = match model {
+                "loading" => Model::Loading,
+                "missing" => Model::Missing,
+                "failed" => Model::Failed,
+                _ => Model::Fine,
+            };
         } else if is("answer") {
+            self.thought();
             let text = v["text"].as_str().unwrap_or_default();
             push(&mut self.entries, Entry { time: win::now(), text: Ok(text.into()), doubtful: false, answer: true });
+        }
+    }
+
+    fn thought(&mut self) {
+        if self.status == Status::Thinking {
+            self.status = Status::Listening;
         }
     }
 
@@ -119,6 +154,7 @@ impl Heard {
 
     fn end(&mut self, program: &str, code: Option<i32>) {
         self.partial.clear();
+        self.model = Model::Fine;
         self.status = match self.error.take() {
             Some(e) if e.contains("is already running") => Status::AlreadyRunning,
             Some(e) => Status::Failed(e),
@@ -185,12 +221,12 @@ impl Engine {
         if let Some(mut r) = self.running.take() {
             let _ = r.child.kill();
             let _ = r.child.wait();
-            // the engine that luna_brain opened ends just after it, and only then may another one open: it writes to the
-            // same stderr, which ends with the last of them
-            let limit = Instant::now() + Duration::from_secs(3);
+            // what luna_brain opened ends just after it, and only then may it open again: there is only one microphone for
+            // the engine, and one GPU for the model. They have the same stderr, which ends with the last of them
+            let limit = Instant::now() + Duration::from_secs(5);
             while r.lines.recv_timeout(limit.saturating_duration_since(Instant::now())).is_ok() {}
         }
-        (self.heard.status, self.heard.mute) = (Status::Stopped, false);
+        (self.heard.status, self.heard.mute, self.heard.model) = (Status::Stopped, false, Model::Fine);
         self.heard.partial.clear();
     }
 
@@ -245,6 +281,28 @@ mod tests {
         h.out(r#"{"answer": true, "text": "N\u00e3o entendi."}"#);
         let said: Vec<_> = h.entries.iter().map(|e| (e.text.clone().unwrap(), e.doubtful, e.answer)).collect();
         assert_eq!(said, [("Era uma vezé fim".into(), true, false), ("Não entendi.".into(), false, true)]);
+    }
+
+    #[test]
+    fn while_the_model_thinks() {
+        let mut h = heard(true);
+        h.out(r#"{"model": "loading"}"#);
+        assert_eq!(h.model, Model::Loading);
+        h.out(r#"{"model": "ready"}"#);
+        assert_eq!(h.model, Model::Fine);
+        h.status = Status::Listening;
+        for end in [r#"{"answer": true, "text": "Oi!"}"#, r#"{"thinking": false}"#] {
+            h.out(r#"{"thinking": true}"#);
+            assert_eq!(h.status, Status::Thinking);
+            h.out(end);
+            assert_eq!(h.status, Status::Listening);
+        }
+        assert_eq!(h.entries.len(), 1);
+        // the answer comes when somebody is already asking for something else
+        h.out(r#"{"thinking": true}"#);
+        h.out(r#"{"det": true, "pos": 1, "score": 0.5}"#);
+        h.out(r#"{"answer": true, "text": "Oi!"}"#);
+        assert_eq!(h.status, Status::Hearing);
     }
 
     #[test]

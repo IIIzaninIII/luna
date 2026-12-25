@@ -18,8 +18,10 @@ One program, `luna_engine` (Rust), listens 24 hours a day:
 | 2. where the command starts and ends | Silero VAD + Smart Turn v3.2, which waits through hesitations | [`vad/`](vad) |
 | 3. what was said | Cohere Transcribe 2 on the CPU, with a confidence and a list of names | [`stt/`](stt) |
 
-Another program, `luna_brain`, opens it, does what was said and answers. It knows only whole sentences, like "que horas
-são?", "que dia é hoje?", "volume em 30", "mais alto" and "tira o som" ([`brain/`](brain)).
+Another program, `luna_brain`, opens it, does what was said and answers ([`brain/`](brain)). It does whole sentences like
+"que horas são?", "que dia é hoje?", "volume em 30" and "tira o som" by itself, at once. Everything else goes to a language
+model in this computer, Qwen4 35B in llama.cpp, which also talks and remembers the last minutes. For now it can only tell
+the time and the date and change the volume: of the rest, it says that it does not know how yet.
 
 ## Install
 
@@ -36,6 +38,9 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 The script downloads the speech model and ONNX Runtime into this folder (3.2 GB), checks each file, and builds the engine.
 With `-Model cohere-nano-int8` it is 0.8 GB, and with `-Model none` there is no text, only the cut command.
 Run it again after a `git pull`: it checks what is already here and downloads only what is missing or wrong.
+
+The language model is not in the script yet. It was measured on an NVIDIA GPU of 12 GB with 32 GB of RAM: `download.py`, in
+[`brain/brain_bench/`](brain/brain_bench), gets it and llama.cpp. Without it, Luna knows only the whole sentences.
 
 ## Use
 

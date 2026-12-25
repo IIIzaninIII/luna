@@ -5,11 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-#[derive(Debug, PartialEq)]
-pub struct Call {
-    pub tool: &'static str,
-    pub args: Value,
-}
+use crate::llm::Call;
 
 /// Lower case, no accents, no punctuation.
 pub fn plain(text: &str) -> String {
@@ -31,7 +27,7 @@ pub fn plain(text: &str) -> String {
 }
 
 /// The number, in digits or, as the engine writes the small ones, in words, up to a hundred.
-fn number(said: &str) -> Option<u32> {
+pub fn number(said: &str) -> Option<u32> {
     const ONES: [&str; 20] = [
         "zero", "um", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze",
         "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove",
@@ -65,7 +61,7 @@ static SENTENCES: LazyLock<Vec<(Regex, &str, Value)>> = LazyLock::new(|| {
             "volume",
             json!({"action": "set"}),
         ),
-        ("pausa|(pausa|pause) (a )?musica", "media", json!({"action": "pause"})),
+        ("pausa|(pausa|pause|pausar) (a )?musica", "media", json!({"action": "pause"})),
         ("despausa|(continua|volta) a musica", "media", json!({"action": "play"})),
         ("proxima( musica)?|(pula|passa) (essa|esta)( musica)?", "media", json!({"action": "next"})),
         ("(volta (pra|para) )?(a )?musica anterior", "media", json!({"action": "previous"})),
@@ -92,7 +88,16 @@ pub fn find(text: &str) -> Option<Call> {
     if let Some(percent) = found.name("percent") {
         args["percent"] = number(percent.as_str()).filter(|n| *n <= 100)?.into();
     }
-    Some(Call { tool, args })
+    Some((tool.to_string(), args))
+}
+
+/// "O que você sabe fazer?". The model would answer with every tool it was told about, the ones that do not work yet too.
+pub fn about(text: &str) -> bool {
+    static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
+        let what = "(o )?que (e que )?voce (ja )?((sabe|pode|consegue) fazer|faz)";
+        Regex::new(&format!("^((e|entao) )?({what}|quais sao (as )?suas funcoes)$")).unwrap()
+    });
+    ABOUT.is_match(&asked(text))
 }
 
 #[cfg(test)]
@@ -110,13 +115,23 @@ mod tests {
     }
 
     #[test]
+    fn what_it_can_do() {
+        for text in ["O que você sabe fazer?", "Luna, o que é que você faz?", "Então o que você pode fazer?"] {
+            assert!(about(text), "{text}");
+        }
+        for text in ["O que você sabe fazer com ovo?", "O que você faz amanhã?", "Você pode fazer?", "O que eu posso fazer?"] {
+            assert!(!about(text), "{text}");
+        }
+    }
+
+    #[test]
     fn whole_sentences_with_a_single_meaning() {
-        let volume = |args: Value| Some(Call { tool: "volume", args });
+        let volume = |args: Value| Some(("volume".to_string(), args));
         assert_eq!(find("Volume em 30%."), volume(json!({"action": "set", "percent": 30})));
         assert_eq!(find("Põe o volume em sete, por favor."), volume(json!({"action": "set", "percent": 7})));
         assert_eq!(find("Volume trinta e cinco por cento."), volume(json!({"action": "set", "percent": 35})));
         assert_eq!(find("Luna, mais alto!"), volume(json!({"action": "up"})));
-        assert_eq!(find("Que horas são agora?"), Some(Call { tool: "datetime", args: json!({"what": "time"}) }));
+        assert_eq!(find("Que horas são agora?"), Some(("datetime".into(), json!({"what": "time"}))));
         for other in ["", "Luna.", "Volume.", "Volume em 300.", "Volume do carro.", "Que horas são em Tóquio?", "Não abaixa o volume."] {
             assert_eq!(find(other), None, "{other}");
         }

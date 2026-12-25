@@ -1,0 +1,128 @@
+//! --cases: what the brain does with the cases of `brain_bench/`, one line for each, for `score.py` to read. The tools do
+//! nothing, and answer what they answered to the models that were compared.
+
+use std::path::Path;
+use std::time::Instant;
+
+use luna_common::send;
+use serde_json::{Value, json};
+
+use crate::heard::{Ear, Heard};
+use crate::llm::{self, Address, Call};
+use crate::persona::INSTRUCTIONS;
+use crate::server::Server;
+use crate::{shortcut, talk, think, tools};
+
+const APPS: [&str; 12] = [
+    "Bloco de Notas", "Calculadora", "Chrome", "Configurações", "E-mail", "Excel", "Explorador de Arquivos", "PowerPoint",
+    "Spotify", "Steam", "Word", "YouTube",
+];
+
+fn result(call: &Call) -> String {
+    match call.0.as_str() {
+        "datetime" if call.1["date"].as_str().unwrap_or_default().is_empty() => {
+            return format!("quarta-feira, 2 de setembro, 14:10. {}", tools::NO_SUMS);
+        }
+        "datetime" => "quarta-feira, 2 de setembro, 14:10",
+        "list_reminders" => "1. timer, faltam 12 minutos",
+        "media" => "ok. Tocando: Aquarela do Bairro",
+        "close_app" | "power" => "esperando a confirmação do usuário",
+        _ => "ok",
+    }
+    .into()
+}
+
+/// The instructions, and what was said and done before.
+fn before(case: &Value) -> Vec<Value> {
+    let mut out = vec![json!({"role": "system", "content": INSTRUCTIONS})];
+    for item in case["history"].as_array().into_iter().flatten() {
+        if let Some(text) = item["user"].as_str() {
+            out.push(talk::user(text));
+        } else if let Some(text) = item["luna"].as_str() {
+            out.push(talk::luna(text));
+        } else {
+            let call = (item["call"][0].as_str().unwrap_or_default().to_string(), item["call"][1].clone());
+            out.extend(talk::called(&[call], &[item["result"].as_str().unwrap_or_default().into()], ""));
+        }
+    }
+    out
+}
+
+fn answer(case: &Value, model: &Address, tools: &Value) -> Value {
+    let mut ear = Ear::default();
+    let mut lines = case["lines"].as_array().cloned().unwrap_or_default();
+    let open = case["follow_up"] == true;
+    if let (Some(last), true) = (lines.last_mut(), open) {
+        last["follow_up"] = true.into();
+    }
+    let heard = lines.iter().filter_map(|l| ear.line(&l.to_string())).next_back();
+    let act = match &heard {
+        None => "drop",
+        Some(Heard::Repeat) => "repeat",
+        Some(Heard::Ignore) => "ignore",
+        Some(Heard::Ask { .. }) => "ask",
+    };
+    let mut out = json!({"id": case["id"], "act": act, "heard": "", "sure": true});
+    let Some(heard @ Heard::Ask { text, unsure, lost }) = &heard else { return out };
+    out["heard"] = text.as_str().into();
+    out["sure"] = (!unsure && !lost).into();
+    if let Some(call) = shortcut::find(text).filter(|_| !lost) {
+        out["turns"] = json!([[call]]);
+        (out["decide_s"], out["shortcut"]) = (0.0.into(), true.into());
+        return out;
+    }
+    let now = case["now"].as_str().map(|now| format!("agora: {now}"));
+    let notes: Vec<&str> = now.as_deref().into_iter().chain(open.then_some("escuta aberta")).collect();
+    let (start, mut decided) = (Instant::now(), None);
+    let mut ask = |messages: &[Value]| {
+        let reply = llm::chat(model, messages, tools);
+        decided.get_or_insert(start.elapsed().as_secs_f64());
+        reply
+    };
+    let thought = think::think(before(case), &heard.with_notes(&notes), text, &mut ask, &mut result);
+    out["decide_s"] = decided.into();
+    match thought {
+        Ok(t) => {
+            out["turns"] = t.replies.iter().map(|r| json!(r.calls)).collect();
+            out["text"] = t.replies[0].text.as_str().into();
+            out["last_text"] = t.replies[t.replies.len() - 1].text.as_str().into();
+            out["finish"] = if t.replies.iter().any(|r| r.cut) { "length" } else { "stop" }.into();
+            out["tokens"] = t.replies.iter().map(|r| r.tokens).sum::<u64>().into();
+            out["total_s"] = start.elapsed().as_secs_f64().into();
+        }
+        Err(e) => out["error"] = e.into(),
+    }
+    out
+}
+
+pub fn run(file: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let cases = text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display())));
+    let cases: Vec<Value> = cases.collect::<Result<_, _>>()?;
+    let tools = tools::list::all(&APPS);
+    let server = Server::open(&[before(&json!({})), vec![talk::user("Oi.")]].concat(), &tools)?;
+    cases.iter().try_for_each(|case| send(&answer(case, &server.address, &tools).to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_case_with_everything() {
+        let case = json!({
+            "history": [{"user": "Conta vinte minutos."}, {"call": ["timer", {"minutes": 20}], "result": "ok"}, {"luna": "Prontinho."}],
+            "id": "X", "now": "tocando música", "follow_up": true,
+            "lines": [{"transcript": true, "final": true, "part": 1, "text": "Muda pra dez.", "confidence": 0.8}],
+        });
+        use crate::llm::tests::{delta, end, events, server};
+        let call = |name: &str| events(&[delta(json!({"tool_calls": [{"index": 0, "function": {"name": name, "arguments": "{}"}}]})), end("tool_calls")]);
+        let (address, asked) = server(vec![call("cancel_reminder"), call("timer")]);
+        let out = answer(&case, &address, &tools::list::all(&APPS));
+        assert_eq!(out["turns"], json!([[["cancel_reminder", {}]], [["timer", {}]]]));
+        assert_eq!((&out["act"], &out["sure"], &out["finish"]), (&json!("ask"), &json!(false), &json!("stop")));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].contains("[agora: tocando música]\\n[escuta aberta]\\n[transcrição incerta]\\nMuda pra dez."));
+        assert!(asked[0].contains("Prontinho.") && asked[1].contains("cancel_reminder"));
+    }
+}

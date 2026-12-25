@@ -12,6 +12,8 @@ Measured on 2026-12-24 and 25, on an RTX with 12 GB and 32 GB of RAM, with llama
   action in 800 answers, half of the decisions in 0.9 s and 95% of them in 2.5 s.
   With `--reasoning-effort low --spec-type draft-mtp` it is as good (98.9% in 4 rounds, no undue action) and faster:
   half of the decisions in 0.6 s, 95% of them in 1.3 s. It is how the brain should open it; see Reasoning.
+  Inside `luna_brain`, with its own instructions and tools, it got from 98.1% to 100% in 6 rounds, each with small changes
+  since the one before: 99.4% in the last, with no undue action in any. Half of the decisions take 0.6 s, 95% of them 1.4 s.
 - **With little memory: `gemma-4-12b` with reasoning, of 200 tokens at most.** As good (98.4%), all on the GPU, with
   0.8 GiB of RAM. Slower: 1.9 s, and one in five answers takes more than 3 s.
 - `qwen3.8-flash-next` with reasoning is the best of all (99.7% in 2 rounds) and does not fit: it takes all the RAM,
@@ -129,4 +131,13 @@ uv run python score.py --errors granite-4.2-8b
 
 `download.py` pins the revision of each model and the version of llama.cpp, checks every SHA-256, and stops before the
 disk has less than 20 GB free. The models go to `models/llm/`, which is not in git, and so does nothing in `out/`.
+The brain itself, with its own instructions and code, goes through the same cases (in PowerShell 7, at the root):
+
+```powershell
+mkdir brain\brain_bench\out\brain-1
+target\release\luna_brain.exe --cases brain\brain_bench\cases.jsonl > brain\brain_bench\out\brain-1\qwen4-35b.jsonl
+```
+
+and then `uv run python score.py --run brain-1`.
+
 Tests, with no model: `uv run pytest`.

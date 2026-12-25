@@ -3,7 +3,7 @@
 use eframe::egui::{self, Align, Button, Checkbox, Color32, Layout, ProgressBar, RichText, ScrollArea, Ui, vec2};
 
 use crate::App;
-use crate::engine::Status;
+use crate::engine::{Model, Status};
 use crate::models::{Download, Failure, MODELS, installed};
 use crate::win;
 
@@ -172,6 +172,7 @@ impl App {
             }
             Status::Hearing => (GREEN, self.say("Go on...", "Pode falar..."), ""),
             Status::Writing => (YELLOW, self.say("Writing...", "Escrevendo..."), ""),
+            Status::Thinking => (YELLOW, self.say("Thinking...", "Pensando..."), ""),
             Status::NoMicrophone => (
                 RED,
                 self.say("No microphone", "Sem microfone"),
@@ -210,6 +211,26 @@ impl App {
         }
         if self.engine.on() && !self.engine.heard.microphone.is_empty() {
             ui.label(RichText::new(format!("{}: {}", self.say("Microphone", "Microfone"), self.engine.heard.microphone)).weak());
+        }
+        let few = match self.engine.heard.model {
+            Model::Fine => "",
+            Model::Loading => self.say(
+                "The language model is opening. Until then, only the time, the date and the volume.",
+                "O modelo de linguagem está abrindo. Até lá, só a hora, a data e o volume.",
+            ),
+            Model::Missing => self.say(
+                "The language model is not here: only the time, the date and the volume.",
+                "O modelo de linguagem não está aqui: só a hora, a data e o volume.",
+            ),
+            Model::Failed => self.say(
+                "The language model did not open: only the time, the date and the volume. The reason is in Details.",
+                "O modelo de linguagem não abriu: só a hora, a data e o volume. O motivo está em Detalhes.",
+            ),
+        };
+        if self.engine.heard.model == Model::Failed {
+            ui.colored_label(ui.visuals().warn_fg_color, few);
+        } else if !few.is_empty() {
+            ui.label(RichText::new(few).weak());
         }
         if self.engine.heard.mute {
             let mute = self.say(
