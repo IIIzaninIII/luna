@@ -1,7 +1,9 @@
 //! A "polite" process for running 24/7: EcoQoS, at normal priority.
 //! It does not call timeBeginPeriod (and also asks Windows to ignore timer resolution requests).
 
-use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
+use luna_common::process::local_time;
+pub use luna_common::process::now;
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
@@ -85,28 +87,11 @@ pub fn uptime_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// Local time "YYYY-MM-DD HH:MM:SS".
-pub fn now() -> String {
-    unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-        )
-    }
-}
-
 /// Local time "YYYYMMDD_HHMMSS_mmm", for file names.
 pub fn stamp() -> String {
-    unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        format!(
-            "{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}",
-            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
-        )
-    }
+    let t = local_time();
+    let (day, time) = ((t.wYear, t.wMonth, t.wDay), (t.wHour, t.wMinute, t.wSecond, t.wMilliseconds));
+    format!("{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}", day.0, day.1, day.2, time.0, time.1, time.2, time.3)
 }
 
 /// Gives back to Windows the working-set pages that are not in use (those from loading the

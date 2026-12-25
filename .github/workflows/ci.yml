@@ -83,6 +83,18 @@ jobs:
             if ($text -notmatch "\b$word\b") { throw "the text should have '$word'" }
           }
 
+      # luna_brain opens luna_engine by itself. The speech is a piece of a novel: nothing Luna knows how to do
+      - name: The brain answers
+        shell: pwsh
+        run: |
+          $lines = .\target\release\luna_brain.exe --wav .github\speech.wav --no-trigger --text --no-wav --stt-model cohere-nano-int8
+          if ($LASTEXITCODE -ne 0) { throw "luna_brain failed ($LASTEXITCODE)" }
+          $lines
+          $out = $lines | ConvertFrom-Json
+          if (@($out | Where-Object transcript).Count -ne 1 -or ($out | Where-Object answer).text -notmatch "^Isso eu ainda") {
+            throw "the brain should pass on the text and say that it cannot do that"
+          }
+
       # as release.yml does: a new crate with no license text shows up here, and not on the day of a release
       - name: The licenses of the crates
         run: python scripts\crate_licenses.py rust-crates.txt

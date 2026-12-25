@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "common", "engine", "stt", "vad"]
+members = ["app", "brain", "common", "engine", "stt", "vad"]
 
 [workspace.package]
 edition = "2024"

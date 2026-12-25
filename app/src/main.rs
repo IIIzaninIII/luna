@@ -1,5 +1,6 @@
-//! Luna — the window of the assistant. It downloads the speech model, starts and stops `luna_engine`, shows what was
-//! said, and changes the settings (settings.json, which `luna_engine --mic` reads when it opens, and names.txt).
+//! Luna — the window of the assistant. It downloads the speech model, starts and stops `luna_brain` (which opens
+//! `luna_engine`), shows what was said and answered, and changes the settings (settings.json, which `luna_engine --mic`
+//! reads when it opens, and names.txt).
 //!
 //!   Luna [--lang en|pt]      (default: Portuguese if Windows is in Portuguese, else English)
 #![allow(non_snake_case)] // the name of the program
@@ -87,9 +88,10 @@ impl App {
     }
 
     fn start(&mut self, ctx: &egui::Context) {
-        let program = std::env::current_exe().unwrap_or_default().with_file_name("luna_engine.exe");
-        // said here too, because with no settings.json the engine would only show the detections
-        let what = if self.state.saved_flag("text") { "--text" } else { "--command" };
+        // with no text there is nothing to understand. It is said here too, because with no settings.json the engine would
+        // only show the detections
+        let (file, what) = if self.state.saved_flag("text") { ("luna_brain.exe", "--text") } else { ("luna_engine.exe", "--command") };
+        let program = std::env::current_exe().unwrap_or_default().with_file_name(file);
         let ctx = ctx.clone();
         self.engine.start(&program, &self.home, &["--mic", what], move || ctx.request_repaint());
     }
@@ -358,8 +360,10 @@ mod tests {
         assert!(s.app.engine.heard.status == Status::NoMicrophone && s.find("Sem microfone").is_some());
         s.app.engine.heard.out(r#"{"transcript": true, "final": true, "part": 1, "text": "Toca Djavan."}"#);
         s.app.engine.heard.out(r#"{"command": true, "part": 1, "dur_s": 2.5, "reason": "turn"}"#);
+        s.app.engine.heard.out(r#"{"answer": true, "text": "Volume em 30%."}"#);
         s.frame(vec![]);
-        assert!(s.find("Toca Djavan.").is_some() && s.find("Comando de 2,5 s").is_some());
+        let shown = ["Toca Djavan.", "Comando de 2,5 s", "Volume em 30%."].map(|text| s.find(text).unwrap().y);
+        assert!(shown.is_sorted());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

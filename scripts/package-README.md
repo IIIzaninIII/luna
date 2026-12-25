@@ -1,7 +1,8 @@
 # Luna
 
-A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna listens and writes**: say "ei luna" and a
-command, and it comes out as text. Nothing leaves the computer.
+A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna does little**: say "ei luna" and ask for the
+time, the date or another volume ("volume em 30", "mais alto"), and the answer appears in writing. Everything else only
+comes out as text. Nothing leaves the computer.
 
 This is the package with the program ready to run. The code, the measurements and the limits are in
 https://github.com/IIIzaninIII/luna.
@@ -12,7 +13,8 @@ You need Windows 10 or 11 (x64). Unzip the whole package in a folder of yours, a
 
 1. The first time, choose the speech model and press Download: the complete one (3.1 GB, and 3.8 GB of memory in use) or the
    light one (0.7 GB, 0.9 GB of memory, about twice the errors). An interrupted download goes on from where it was.
-2. Press Start, and say "ei luna" and a command. The text appears in the window. Closing it ends Luna.
+2. Press Start, and say "ei luna" and a command. The text and the answer appear in the window. Closing it ends
+   Luna.
 
 Windows may warn of an unknown publisher the first time, because the programs are not signed. If the Visual C++
 Redistributable is missing, the window says so and opens Microsoft's page.
@@ -21,7 +23,8 @@ The window is in Portuguese if Windows is, and in English otherwise. In the Sett
 names that the model cannot spell and the rest. The 50 newest commands are kept as WAV in `commands\`, in this folder; the
 settings can change that or keep none.
 
-`luna_engine.exe` is what listens, and works with no window too: `.\luna_engine.exe --help`.
+`luna_brain.exe` is what answers, and `luna_engine.exe`, which it opens, is what listens. Both work with no window too:
+`.\luna_engine.exe --help`.
 
 ## Licenses
 

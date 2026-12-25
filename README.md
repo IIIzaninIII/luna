@@ -2,8 +2,9 @@
 
 [![CI](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml/badge.svg)](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml)
 
-A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna listens and writes**: say "ei luna"
-and a command, and it comes out as text. Understanding, answering and acting come next, in this repository.
+A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna does little**: say "ei luna"
+and ask for the time, the date or another volume, and the answer appears in writing. Everything else only comes out as
+text. A language model that understands the rest, also on this computer, comes next, in this repository.
 
 Nothing leaves the computer: the microphone, the models and the text all stay on it, and the GPU is left free.
 
@@ -16,6 +17,9 @@ One program, `luna_engine` (Rust), listens 24 hours a day:
 | 1. "ei luna" | a wake-word model of our own, trained with livekit-wakeword | [`wakeword/`](wakeword) |
 | 2. where the command starts and ends | Silero VAD + Smart Turn v3.2, which waits through hesitations | [`vad/`](vad) |
 | 3. what was said | Cohere Transcribe 2 on the CPU, with a confidence and a list of names | [`stt/`](stt) |
+
+Another program, `luna_brain`, opens it, does what was said and answers. It knows only whole sentences, like "que horas
+são?", "que dia é hoje?", "volume em 30", "mais alto" and "tira o som" ([`brain/`](brain)).
 
 ## Install
 
@@ -36,12 +40,14 @@ Run it again after a `git pull`: it checks what is already here and downloads on
 ## Use
 
 Open `Luna.exe` and press Start (after `install.ps1`, it is in `target\release`). Say "ei luna" and a command: the text
-appears in the window. If the speech model is not here yet, the window offers to download it. Closing the window ends Luna.
+and the answer appear in the window. If the speech model is not here yet, the window offers to download it. Closing the
+window ends Luna.
 It is in Portuguese if Windows is, and in English otherwise (`--lang en` or `--lang pt` chooses).
 
 ### With no window
 
-`Luna.exe` only opens `luna_engine.exe`, which works alone too:
+`Luna.exe` only opens `luna_brain.exe`, which works alone too: it writes the lines of `luna_engine.exe`, and after them its
+own, `{"answer": true, "text": "Volume em 30%."}`. For the text alone, with no answers, there is `luna_engine.exe`:
 
 ```powershell
 .\target\release\luna_engine.exe --list              # the microphones
@@ -136,9 +142,10 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 |---|---|
 | `engine/` | `luna_engine.exe`, which listens. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
 | `wakeword/` | the "ei luna" model, how it was trained and tested |
-| `app/` | `Luna.exe`, the window: the download of the model, Start and Stop, what was said and the settings |
+| `brain/` | `luna_brain.exe`, which understands, does and answers, and `brain_bench/`, which compared the language models |
+| `app/` | `Luna.exe`, the window: the download of the model, Start and Stop, what was said and answered, and the settings |
 | `vad/` | where the command starts and ends: library, small program and the two models |
-| `common/` | what the programs share: finding their files, the settings, ONNX Runtime, JSON lines |
+| `common/` | what the programs share: finding their files, the settings, ONNX Runtime, JSON lines, opening each other |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
 | `scripts/` | what the release package needs: the license notices of the crates and its README |

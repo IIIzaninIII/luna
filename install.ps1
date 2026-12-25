@@ -128,13 +128,13 @@ if (-not (Test-Installed "onnxruntime.dll" $dll)) {
 
 foreach ($file in $new) {
     try { Move-Item -Force -LiteralPath "$here\$file.part" "$here\$file" }
-    catch { throw "$file cannot be replaced; close luna_engine if it is open and run this again: $_" }
+    catch { throw "$file cannot be replaced; close Luna if it is open and run this again: $_" }
 }
 
 $folder = ""
 if ($build) {
     Push-Location -LiteralPath $here
-    try { Invoke-Native { cargo build --release --locked --package luna_engine --package luna } } finally { Pop-Location }
+    try { Invoke-Native { cargo build --release --locked --package luna_engine --package luna_brain --package luna } } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "the build failed ($LASTEXITCODE)" }
     $folder = "target\release\"
 }

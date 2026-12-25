@@ -1,4 +1,5 @@
-"""Writes the license notices of the Rust crates that are linked into Luna.exe and luna_engine.exe, for the release package.
+"""Writes the license notices of the Rust crates that are linked into Luna.exe, luna_brain.exe and
+luna_engine.exe, for the release package.
 
     python scripts/crate_licenses.py OUT.txt [--offline]
 
@@ -13,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROGRAMS = ("--package", "luna_engine", "--package", "luna")
+PROGRAMS = ("--package", "luna_engine", "--package", "luna_brain", "--package", "luna")
 TARGET = "x86_64-pc-windows-msvc"
 LICENSE = re.compile(r"(licen[cs]e|copying|copyright|notice|unlicense)([-_.].*)?", re.IGNORECASE)
 

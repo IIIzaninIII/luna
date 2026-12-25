@@ -31,7 +31,7 @@ jobs:
           $name = if ($env:GITHUB_REF_TYPE -eq "tag") { "luna-$env:GITHUB_REF_NAME-windows-x64" } else { "luna-dev-windows-x64" }
           $d = "dist\$name"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item target\release\Luna.exe, target\release\luna_engine.exe, onnxruntime.dll, LICENSE, NOTICE $d
+          Copy-Item target\release\Luna.exe, target\release\luna_brain.exe, target\release\luna_engine.exe, onnxruntime.dll, LICENSE, NOTICE $d
           Copy-Item scripts\package-README.md $d\README.md
           Copy-Item -Recurse licenses $d
           Copy-Item vad\LICENSES\* $d\licenses
@@ -49,12 +49,14 @@ jobs:
         working-directory: dist/${{ env.NAME }}
         run: |
           python -c "import wave; w = wave.open('silence.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(320000)); w.close()"
-          $version = .\luna_engine.exe --version
-          if ($LASTEXITCODE -ne 0) { throw "luna_engine --version failed ($LASTEXITCODE)" }
-          $version
-          # tag v1.2.3: the program is to say 1.2.3 (engine/Cargo.toml, and app/Cargo.toml for Luna.exe)
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and ("$version" -split "\s+") -notcontains $env:GITHUB_REF_NAME.Substring(1)) {
-            throw "the tag is $env:GITHUB_REF_NAME, and the program says '$version'"
+          foreach ($program in "luna_engine", "luna_brain") {
+            $version = & ".\$program.exe" --version
+            if ($LASTEXITCODE -ne 0) { throw "$program --version failed ($LASTEXITCODE)" }
+            $version
+            # tag v1.2.3: the program is to say 1.2.3 (its Cargo.toml, and app/Cargo.toml for Luna.exe)
+            if ($env:GITHUB_REF_TYPE -eq "tag" -and ("$version" -split "\s+") -notcontains $env:GITHUB_REF_NAME.Substring(1)) {
+              throw "the tag is $env:GITHUB_REF_NAME, and the program says '$version'"
+            }
           }
           .\luna_engine.exe --wav silence.wav --command --no-wav
           if ($LASTEXITCODE -ne 0) { throw "luna_engine failed ($LASTEXITCODE)" }

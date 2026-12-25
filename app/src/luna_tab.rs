@@ -236,8 +236,8 @@ impl App {
         }
         if heard.entries.is_empty() && heard.partial.is_empty() {
             let nothing = self.say(
-                "What you say to Luna appears here, and is gone when this window closes.",
-                "O que você disser à Luna aparece aqui, e some quando esta janela fecha.",
+                "What you say to Luna and what she answers appear here, and are gone when this window closes.",
+                "O que você disser à Luna e o que ela responder aparecem aqui, e somem quando esta janela fecha.",
             );
             ui.label(RichText::new(nothing).weak());
             return;
@@ -245,7 +245,16 @@ impl App {
         ScrollArea::vertical().id_salt("said").stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
             for e in &heard.entries {
                 ui.horizontal_top(|ui| {
-                    ui.label(RichText::new(&e.time).weak());
+                    if e.answer {
+                        // the color of the moon, or a darker one where the window is light
+                        let moon = if ui.visuals().dark_mode { YELLOW } else { Color32::from_rgb(150, 95, 0) };
+                        let name = ui.label(RichText::new("Luna").color(moon));
+                        // as wide as the time, for what was said and the answer to start at the same place
+                        let time = egui::WidgetText::from(&e.time).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body);
+                        ui.add_space(time.size().x - name.rect.width());
+                    } else {
+                        ui.label(RichText::new(&e.time).weak());
+                    }
                     let text = match &e.text {
                         Ok(text) => text.clone(),
                         Err(s) => format!("{} {}", self.say("Command of", "Comando de"), self.lang.number(format!("{s:.1} s"))),
@@ -260,6 +269,9 @@ impl App {
                         r.on_hover_text(doubt);
                     }
                 });
+                if e.answer {
+                    ui.add_space(8.0);
+                }
             }
             if !heard.partial.is_empty() {
                 ui.label(RichText::new(format!("{}...", heard.partial)).size(16.0).weak());

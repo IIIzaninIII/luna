@@ -2,7 +2,6 @@
 
 use std::io::Read;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -31,31 +30,14 @@ pub fn system32(file: &str) -> PathBuf {
 
 /// "HH:MM".
 pub fn now() -> String {
-    unsafe {
-        let mut t = std::mem::zeroed();
-        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
-        format!("{:02}:{:02}", t.wHour, t.wMinute)
-    }
+    let t = luna_common::process::local_time();
+    format!("{:02}:{:02}", t.wHour, t.wMinute)
 }
 
 /// Starts a program with no console window, which ends when this one does, however that is.
 pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
-    use std::sync::OnceLock;
-    use windows_sys::Win32::System::JobObjects::*;
-    static JOB: OnceLock<usize> = OnceLock::new();
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // never closed: Windows does it at the end, and that is what ends the programs in it
-    let job = *JOB.get_or_init(|| unsafe {
-        let job = CreateJobObjectW(null(), null());
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let size = size_of_val(&limits) as u32;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits as *const _ as *const _, size);
-        job as usize
-    });
-    let child = command.creation_flags(CREATE_NO_WINDOW).spawn()?;
-    unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) };
-    Ok(child)
+    luna_common::process::spawn(command.creation_flags(CREATE_NO_WINDOW))
 }
 
 /// Bytes free for this user in the disk of a folder.

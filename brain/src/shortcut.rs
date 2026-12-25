@@ -1,0 +1,124 @@
+//! What needs no model: whole sentences, and only the ones with a single meaning. The answer is immediate.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::{Value, json};
+
+#[derive(Debug, PartialEq)]
+pub struct Call {
+    pub tool: &'static str,
+    pub args: Value,
+}
+
+/// Lower case, no accents, no punctuation.
+pub fn plain(text: &str) -> String {
+    let letter = |c| match c {
+        'à'..='å' => 'a',
+        'ç' => 'c',
+        'è'..='ë' => 'e',
+        'ì'..='ï' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' => 'o',
+        'ù'..='ü' => 'u',
+        'a'..='z' | '0'..='9' | '%' => c,
+        _ => ' ',
+    };
+    // an accent may also come after its letter
+    let text = text.to_lowercase();
+    let letters: String = text.chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).map(letter).collect();
+    letters.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The number, in digits or, as the engine writes the small ones, in words, up to a hundred.
+fn number(said: &str) -> Option<u32> {
+    const ONES: [&str; 20] = [
+        "zero", "um", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze",
+        "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove",
+    ];
+    const TENS: [&str; 8] = ["vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa"];
+    let find = |list: &[&str], word: &str| list.iter().position(|w| *w == word).map(|i| i as u32);
+    let tens = |word: &str| find(&TENS, word).map(|i| 20 + 10 * i);
+    if let Ok(n) = said.parse() {
+        return Some(n);
+    }
+    let said = if said == "catorze" { "quatorze" } else { said };
+    match said.split_once(" e ") {
+        Some((ten, one)) => Some(tens(ten)? + find(&ONES, one).filter(|n| (1..10).contains(n))?),
+        None if said == "cem" => Some(100),
+        None => find(&ONES, said).or_else(|| tens(said)),
+    }
+}
+
+/// The sentence, the tool and what it is asked.
+static SENTENCES: LazyLock<Vec<(Regex, &str, Value)>> = LazyLock::new(|| {
+    let list = [
+        ("(me )?(diz|diga|fala) (as horas|a hora)|que horas sao( agora)?", "datetime", json!({"what": "time"})),
+        ("que (dia|data) e hoje|hoje e que dia", "datetime", json!({"what": "date"})),
+        ("(hoje e )?que dia da semana( e hoje)?|hoje e que dia da semana", "datetime", json!({"what": "weekday"})),
+        ("(aumenta|aumente|sobe) (o )?(som|volume)|mais alto", "volume", json!({"action": "up"})),
+        ("(abaixa|abaixe|diminui|diminua) (o )?(som|volume)|mais baixo", "volume", json!({"action": "down"})),
+        ("(tira|desliga) o som|deixa (no )?mudo", "volume", json!({"action": "mute"})),
+        ("(volta|liga) o som", "volume", json!({"action": "unmute"})),
+        (
+            "((coloca|bota|poe|deixa) )?(o )?volume ((em|para|pra|a) )?(?<percent>.+?)( ?%| por cento)?",
+            "volume",
+            json!({"action": "set"}),
+        ),
+        ("pausa|(pausa|pause) (a )?musica", "media", json!({"action": "pause"})),
+        ("despausa|(continua|volta) a musica", "media", json!({"action": "play"})),
+        ("proxima( musica)?|(pula|passa) (essa|esta)( musica)?", "media", json!({"action": "next"})),
+        ("(volta (pra|para) )?(a )?musica anterior", "media", json!({"action": "previous"})),
+        ("(quais sao )?(os )?meus lembretes", "list_reminders", json!({})),
+    ];
+    list.into_iter().map(|(p, tool, args)| (Regex::new(&format!("^({p})$")).unwrap(), tool, args)).collect()
+});
+
+/// The sentence with no "luna" or "por favor" around it.
+fn asked(text: &str) -> String {
+    let said = plain(text);
+    let mut said = said.as_str();
+    for polite in ["luna", "por favor"] {
+        said = said.strip_prefix(polite).and_then(|s| s.strip_prefix(' ')).unwrap_or(said);
+        said = said.strip_suffix(polite).and_then(|s| s.strip_suffix(' ')).unwrap_or(said);
+    }
+    said.into()
+}
+
+pub fn find(text: &str) -> Option<Call> {
+    let said = asked(text);
+    let (found, (_, tool, args)) = SENTENCES.iter().find_map(|s| s.0.captures(&said).map(|c| (c, s)))?;
+    let mut args = args.clone();
+    if let Some(percent) = found.name("percent") {
+        args["percent"] = number(percent.as_str()).filter(|n| *n <= 100)?.into();
+    }
+    Some(Call { tool, args })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers() {
+        for (said, n) in [("30", 30), ("sete", 7), ("quinze", 15), ("cinquenta", 50), ("trinta e cinco", 35), ("cem", 100)] {
+            assert_eq!(number(said), Some(n), "{said}");
+        }
+        for said in ["", "e", "trinta e", "trinta e zero", "trinta e doze", "dois e um", "muito", "-3"] {
+            assert_eq!(number(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn whole_sentences_with_a_single_meaning() {
+        let volume = |args: Value| Some(Call { tool: "volume", args });
+        assert_eq!(find("Volume em 30%."), volume(json!({"action": "set", "percent": 30})));
+        assert_eq!(find("Põe o volume em sete, por favor."), volume(json!({"action": "set", "percent": 7})));
+        assert_eq!(find("Volume trinta e cinco por cento."), volume(json!({"action": "set", "percent": 35})));
+        assert_eq!(find("Luna, mais alto!"), volume(json!({"action": "up"})));
+        assert_eq!(find("Que horas são agora?"), Some(Call { tool: "datetime", args: json!({"what": "time"}) }));
+        for other in ["", "Luna.", "Volume.", "Volume em 300.", "Volume do carro.", "Que horas são em Tóquio?", "Não abaixa o volume."] {
+            assert_eq!(find(other), None, "{other}");
+        }
+    }
+}

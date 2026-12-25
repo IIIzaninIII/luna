@@ -1715,11 +1715,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna_brain"
+version = "0.2.0"
+dependencies = [
+ "luna_common",
+ "regex",
+ "serde_json",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "luna_common"
 version = "0.1.0"
 dependencies = [
  "ort",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,10 +1,12 @@
-//! luna_engine, open behind the window: starting it, ending it and understanding its lines.
+//! What is open behind the window, luna_brain (which opens luna_engine) or luna_engine alone: starting it, ending it and
+//! understanding its lines.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -26,12 +28,13 @@ pub enum Status {
     Failed(String),
 }
 
-/// A command, and what it said or, without the text, how long it was.
+/// A command, and what it said or, without the text, how long it was; or an answer of Luna.
 #[derive(Debug, PartialEq)]
 pub struct Entry {
     pub time: String,
     pub text: Result<String, f64>,
     pub doubtful: bool,
+    pub answer: bool,
 }
 
 /// What the lines of the engine say.
@@ -71,7 +74,7 @@ impl Heard {
             let seconds = v["dur_s"].as_f64();
             self.status = if self.with_text && seconds.is_some() { Status::Writing } else { Status::Listening };
             if let (false, Some(s)) = (self.with_text, seconds) {
-                push(&mut self.entries, Entry { time: win::now(), text: Err(s), doubtful: false });
+                push(&mut self.entries, Entry { time: win::now(), text: Err(s), doubtful: false, answer: false });
             }
             if seconds.is_none() {
                 self.partial.clear();
@@ -80,7 +83,8 @@ impl Heard {
             let text = v["full_text"].as_str().or(v["text"].as_str()).unwrap_or_default();
             if is("final") {
                 let text = if text.is_empty() { v["error"].as_str().unwrap_or_default() } else { text };
-                push(&mut self.entries, Entry { time: win::now(), text: Ok(text.into()), doubtful: is("doubtful") });
+                let doubtful = is("doubtful");
+                push(&mut self.entries, Entry { time: win::now(), text: Ok(text.into()), doubtful, answer: false });
                 self.partial.clear();
                 if self.status == Status::Writing {
                     self.status = Status::Listening;
@@ -89,6 +93,9 @@ impl Heard {
                 self.partial += if self.partial.is_empty() { "" } else { " " };
                 self.partial += text;
             }
+        } else if is("answer") {
+            let text = v["text"].as_str().unwrap_or_default();
+            push(&mut self.entries, Entry { time: win::now(), text: Ok(text.into()), doubtful: false, answer: true });
         }
     }
 
@@ -110,12 +117,12 @@ impl Heard {
         }
     }
 
-    fn end(&mut self, code: Option<i32>) {
+    fn end(&mut self, program: &str, code: Option<i32>) {
         self.partial.clear();
         self.status = match self.error.take() {
             Some(e) if e.contains("is already running") => Status::AlreadyRunning,
             Some(e) => Status::Failed(e),
-            None => Status::Failed(format!("luna_engine: {:#x}", code.unwrap_or_default())),
+            None => Status::Failed(format!("{program}: {:#x}", code.unwrap_or_default())),
         };
     }
 }
@@ -126,6 +133,8 @@ enum Line {
 }
 
 struct Running {
+    /// Its name, with no extension.
+    program: String,
     child: Child,
     lines: Receiver<Line>,
 }
@@ -168,13 +177,18 @@ impl Engine {
         read(child.stdout.take().unwrap(), Line::Out, send.clone(), repaint.clone());
         read(child.stderr.take().unwrap(), Line::Err, send, repaint);
         self.heard.status = Status::Loading;
-        self.running = Some(Running { child, lines });
+        let program = program.file_stem().unwrap_or_default().to_string_lossy().into();
+        self.running = Some(Running { program, child, lines });
     }
 
     pub fn stop(&mut self) {
         if let Some(mut r) = self.running.take() {
             let _ = r.child.kill();
             let _ = r.child.wait();
+            // the engine that luna_brain opened ends just after it, and only then may another one open: it writes to the
+            // same stderr, which ends with the last of them
+            let limit = Instant::now() + Duration::from_secs(3);
+            while r.lines.recv_timeout(limit.saturating_duration_since(Instant::now())).is_ok() {}
         }
         (self.heard.status, self.heard.mute) = (Status::Stopped, false);
         self.heard.partial.clear();
@@ -194,8 +208,9 @@ impl Engine {
                 // both were read to the end: it ended
                 Err(TryRecvError::Disconnected) => {
                     let code = r.child.wait().ok().and_then(|s| s.code());
+                    let program = std::mem::take(&mut r.program);
                     self.running = None;
-                    self.heard.end(code);
+                    self.heard.end(&program, code);
                 }
             }
         }
@@ -227,8 +242,9 @@ mod tests {
         assert_eq!(h.status, Status::Writing);
         h.out(r#"{"transcript": true, "final": true, "part": 4, "text": "fim", "full_text": "Era uma vez\u00e9 fim", "doubtful": true}"#);
         assert_eq!((&h.status, h.partial.as_str()), (&Status::Listening, ""));
-        let e = &h.entries[0];
-        assert_eq!((&e.text, e.doubtful), (&Ok("Era uma vezé fim".into()), true));
+        h.out(r#"{"answer": true, "text": "N\u00e3o entendi."}"#);
+        let said: Vec<_> = h.entries.iter().map(|e| (e.text.clone().unwrap(), e.doubtful, e.answer)).collect();
+        assert_eq!(said, [("Era uma vezé fim".into(), true, false), ("Não entendi.".into(), false, true)]);
     }
 
     #[test]
@@ -250,10 +266,10 @@ mod tests {
         h.err("2026-12-24 11:44:34 only digital silence from x for 10 min: normal");
         assert!(h.mute);
         h.err("error: luna_engine --mic --command (or --text) is already running, and both would do every command");
-        h.end(Some(1));
+        h.end("luna_brain", Some(1));
         assert_eq!(h.status, Status::AlreadyRunning);
-        h.end(Some(-1073741515));
-        assert_eq!(h.status, Status::Failed("luna_engine: 0xc0000135".into()));
+        h.end("luna_brain", Some(-1073741515));
+        assert_eq!(h.status, Status::Failed("luna_brain: 0xc0000135".into()));
         (0..300).for_each(|i| h.err(&i.to_string()));
         assert_eq!((h.log.len(), h.log.back().unwrap().as_str()), (KEEP, "299"));
     }
@@ -265,7 +281,7 @@ mod tests {
         assert!(e.on() && e.heard.status == Status::Loading);
         for _ in 0..500 {
             e.update();
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
             if !e.on() {
                 break;
             }
