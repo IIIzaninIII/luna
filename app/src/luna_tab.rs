@@ -218,6 +218,14 @@ impl App {
                 "The language model is opening. Until then, only the time, the date and the volume.",
                 "O modelo de linguagem está abrindo. Até lá, só a hora, a data e o volume.",
             ),
+            Model::Small => self.say(
+                "There is little free memory: the smaller language model is open, which takes longer to answer.",
+                "Há pouca memória livre: abri o modelo de linguagem menor, que demora mais para responder.",
+            ),
+            Model::Closed => self.say(
+                "The language model is closed, to leave the GPU free. It opens again when you call Luna, out of full screen.",
+                "O modelo de linguagem está fechado, para deixar a placa de vídeo livre. Ele volta quando você chamar a Luna, fora da tela cheia.",
+            ),
             Model::Missing => self.say(
                 "The language model is not here: only the time, the date and the volume.",
                 "O modelo de linguagem não está aqui: só a hora, a data e o volume.",

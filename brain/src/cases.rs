@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::heard::{Ear, Heard};
 use crate::llm::{self, Address, Call};
 use crate::persona::INSTRUCTIONS;
-use crate::server::Server;
+use crate::server::{BEST, SMALL, Server};
 use crate::{shortcut, talk, think, tools};
 
 const APPS: [&str; 12] = [
@@ -89,18 +89,23 @@ fn answer(case: &Value, model: &Address, tools: &Value) -> Value {
             out["finish"] = if t.replies.iter().any(|r| r.cut) { "length" } else { "stop" }.into();
             out["tokens"] = t.replies.iter().map(|r| r.tokens).sum::<u64>().into();
             out["total_s"] = start.elapsed().as_secs_f64().into();
+            if let Some(e) = t.failed {
+                (out["failed"], out["last_text"]) = (e.into(), t.answer.into());
+            }
         }
         Err(e) => out["error"] = e.into(),
     }
     out
 }
 
-pub fn run(file: &Path) -> Result<(), String> {
+/// `small`: with the model for when there is little memory.
+pub fn run(file: &Path, small: bool) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let cases = text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display())));
     let cases: Vec<Value> = cases.collect::<Result<_, _>>()?;
     let tools = tools::list::all(&APPS);
-    let server = Server::open(&[before(&json!({})), vec![talk::user("Oi.")]].concat(), &tools)?;
+    let first = [before(&json!({})), vec![talk::user("Oi.")]].concat();
+    let server = Server::open(if small { &SMALL } else { &BEST }, &first, &tools, || false)?.ok_or("it gave up")?;
     cases.iter().try_for_each(|case| send(&answer(case, &server.address, &tools).to_string()))
 }
 

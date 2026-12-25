@@ -1,0 +1,196 @@
+//! When the model is open. Not while a program is in full screen, nor after a long time with nobody calling: the GPU is of
+//! whoever needs it. And again when somebody calls, or when it falls.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+use luna_common::{note, process, send};
+use serde_json::Value;
+
+use crate::llm::Address;
+use crate::room::{self, Screen};
+use crate::server::{Model, SMALL, Server};
+
+const UNUSED: Duration = Duration::from_secs(15 * 60);
+/// What falls sooner than this would only fall again.
+pub const LIVED: Duration = Duration::from_secs(20);
+/// Before trying again, after it did not open.
+const AGAIN: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Why {
+    Missing,
+    Failed,
+    FullScreen,
+    Unused,
+}
+
+enum State {
+    Open(Server),
+    Closed(Why, Instant),
+}
+
+/// The state, as `decide` needs it.
+enum Seen {
+    Open,
+    /// How long it had been open.
+    Fell(Duration),
+    /// And for how long.
+    Closed(Why, Duration),
+}
+
+#[derive(Debug, PartialEq)]
+enum Do {
+    Nothing,
+    Open,
+    Close(Why),
+}
+
+/// `called`: somebody said "ei luna", or asked for something. `unused`: since the last time of that.
+fn decide(seen: Seen, full: bool, called: bool, unused: Duration) -> Do {
+    match seen {
+        Seen::Closed(Why::Missing | Why::FullScreen, _) if full => Do::Nothing,
+        _ if full => Do::Close(Why::FullScreen),
+        Seen::Open if unused > UNUSED => Do::Close(Why::Unused),
+        Seen::Fell(lived) if lived < LIVED => Do::Close(Why::Failed),
+        Seen::Fell(_) => Do::Open,
+        Seen::Closed(Why::FullScreen | Why::Unused, _) if called => Do::Open,
+        Seen::Closed(Why::Failed, since) if called && since > AGAIN => Do::Open,
+        _ => Do::Nothing,
+    }
+}
+
+pub struct Keeper {
+    state: State,
+    /// The instructions and a first message.
+    first: Vec<Value>,
+    pub tools: Value,
+    screen: Screen,
+    called: Instant,
+    /// How many times in a row it had no answer.
+    failures: u32,
+    /// The process of the ear, or 0.
+    ear: Arc<AtomicU32>,
+}
+
+impl Keeper {
+    pub fn new(first: Vec<Value>, tools: Value, ear: Arc<AtomicU32>) -> Keeper {
+        let (now, screen) = (Instant::now(), Screen::default());
+        Keeper { state: State::Closed(Why::Unused, now), first, tools, screen, called: now, failures: 0, ear }
+    }
+
+    /// Opens or closes it, if it is time to. To be asked every few seconds, and when somebody calls.
+    pub fn look(&mut self, called: bool) -> Result<(), String> {
+        if called {
+            self.called = Instant::now();
+        }
+        let seen = match &mut self.state {
+            State::Open(server) => {
+                if server.fell() {
+                    Seen::Fell(server.since.elapsed())
+                } else {
+                    Seen::Open
+                }
+            }
+            State::Closed(why, since) => Seen::Closed(*why, since.elapsed()),
+        };
+        if let Seen::Fell(_) = seen {
+            note!("{} the model fell", process::now());
+        }
+        match decide(seen, self.screen.full(), called, self.called.elapsed()) {
+            Do::Nothing => Ok(()),
+            Do::Open => self.open(),
+            Do::Close(why) => self.close(why),
+        }
+    }
+
+    fn close(&mut self, why: Why) -> Result<(), String> {
+        note!("{} the model is closed: {why:?}", process::now());
+        // the one that was open ends here
+        self.state = State::Closed(why, Instant::now());
+        send(match why {
+            Why::Missing => "{\"model\": \"missing\"}",
+            Why::Failed => "{\"model\": \"failed\"}",
+            Why::FullScreen | Why::Unused => "{\"model\": \"closed\"}",
+        })
+    }
+
+    fn open(&mut self) -> Result<(), String> {
+        // what is still in it has to end first
+        self.state = State::Closed(Why::Unused, Instant::now());
+        self.failures = 0;
+        // the ear is still opening, or already has its part
+        let free = room::free_memory() + room::memory_of(self.ear.load(Relaxed));
+        let Some(model) = Model::choose(free) else { return self.close(Why::Missing) };
+        note!("{} opening {}, with {} GiB of memory", process::now(), model.name, free >> 30);
+        send("{\"model\": \"loading\"}")?;
+        match Server::open(model, &self.first, &self.tools, || self.screen.full()) {
+            Ok(Some(server)) => {
+                self.state = State::Open(server);
+                self.called = Instant::now();
+                send(&format!("{{\"model\": \"ready\", \"small\": {}}}", model.name == SMALL.name))
+            }
+            Ok(None) => self.close(Why::FullScreen),
+            Err(e) => {
+                note!("{} the model did not open: {e}", process::now());
+                self.close(Why::Failed)
+            }
+        }
+    }
+
+    pub fn model(&self) -> Result<Address, Why> {
+        match &self.state {
+            State::Open(server) => Ok(server.address.clone()),
+            State::Closed(why, _) => Err(*why),
+        }
+    }
+
+    pub fn answered(&mut self) {
+        (self.failures, self.called) = (0, Instant::now());
+    }
+
+    /// It had no answer: whether it fell, and another one may have.
+    pub fn failed(&mut self) -> bool {
+        // the connection ends a little before the process
+        std::thread::sleep(Duration::from_millis(200));
+        let State::Open(server) = &mut self.state else { return false };
+        let fell = server.fell();
+        self.failures += 1;
+        if self.failures == 2 {
+            note!("{} the model is stuck", process::now());
+            server.end();
+        }
+        fell
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn when_it_opens_and_closes() {
+        let s = Duration::from_secs;
+        let closed = |why| Seen::Closed(why, s(5));
+        for (what, seen, full, called, unused, then) in [
+            ("in use", Seen::Open, false, false, s(60), Do::Nothing),
+            ("a game", Seen::Open, true, false, s(60), Do::Close(Why::FullScreen)),
+            ("nobody", Seen::Open, false, false, s(901), Do::Close(Why::Unused)),
+            ("it fell", Seen::Fell(s(60)), false, false, s(60), Do::Open),
+            ("it fell in a game", Seen::Fell(s(60)), true, false, s(60), Do::Close(Why::FullScreen)),
+            ("it always falls", Seen::Fell(s(3)), false, true, s(0), Do::Close(Why::Failed)),
+            ("still in the game", closed(Why::FullScreen), true, true, s(0), Do::Nothing),
+            ("after the game", closed(Why::FullScreen), false, false, s(60), Do::Nothing),
+            ("called after the game", closed(Why::FullScreen), false, true, s(0), Do::Open),
+            ("called", closed(Why::Unused), false, true, s(0), Do::Open),
+            ("called in a game", closed(Why::Unused), true, true, s(0), Do::Close(Why::FullScreen)),
+            ("it has just failed", closed(Why::Failed), false, true, s(0), Do::Nothing),
+            ("it failed before", Seen::Closed(Why::Failed, s(61)), false, true, s(0), Do::Open),
+            ("not here", closed(Why::Missing), true, true, s(0), Do::Nothing),
+            ("still not here", closed(Why::Missing), false, true, s(0), Do::Nothing),
+        ] {
+            assert_eq!(decide(seen, full, called, unused), then, "{what}");
+        }
+    }
+}

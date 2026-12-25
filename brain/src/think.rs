@@ -17,6 +17,8 @@ pub struct Thought {
     pub exchange: Vec<Value>,
     /// Each time the model answered.
     pub replies: Vec<Reply>,
+    /// Why it did not answer after using a tool: what came out of it is said as it is.
+    pub failed: Option<String>,
 }
 
 /// With no emoji, which the model is told not to write and sometimes does: an answer is to be said aloud.
@@ -38,8 +40,15 @@ pub fn think(
     let mut out = Thought { exchange: vec![talk::user(text)], ..Default::default() };
     let mut done = Vec::new();
     for _ in 0..STEPS {
-        let reply = ask(&messages)?;
-        let calls = reply.calls.clone();
+        let reply = match ask(&messages) {
+            Ok(reply) => reply,
+            Err(e) if !done.is_empty() => {
+                out.failed = Some(e);
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let (calls, reasoning) = (reply.calls.clone(), reply.reasoning.clone());
         let text = spoken(&reply.text);
         out.replies.push(reply);
         if calls.is_empty() {
@@ -54,9 +63,14 @@ pub fn think(
         }
         let results: Vec<String> = calls.iter().map(&mut *act).collect();
         let turn = talk::called(&calls, &results, &text);
+        let last = messages.len();
         messages.extend(turn.iter().cloned());
+        // it goes on from what it was thinking, and only until it answers
+        if !reasoning.is_empty() {
+            messages[last]["reasoning_content"] = reasoning.into();
+        }
         out.exchange.extend(turn);
-        done.extend(results);
+        done.extend(results.iter().map(|r| tools::plain(r)));
         // what the program says is enough, and faster
         if !calls.iter().any(|c| tools::goes_on(&c.0)) {
             break;
@@ -110,7 +124,7 @@ mod tests {
     fn what_is_done_needs_no_second_time() {
         let (asked, out) = run(vec![calls(&[("volume", json!({"action": "up"})), ("open_app", json!({}))])]);
         let out = out.unwrap();
-        assert_eq!((asked, out.answer.as_deref(), out.exchange.len()), (1, Some("volume. open_app."), 5));
+        assert_eq!((asked, out.answer.as_deref(), out.exchange.len()), (1, Some("Volume. Open_app."), 5));
     }
 
     #[test]
@@ -119,9 +133,27 @@ mod tests {
         let (asked, out) = run(vec![look(), says("Faltam 3 dias.")]);
         assert_eq!((asked, out.unwrap().answer.as_deref()), (2, Some("Faltam 3 dias.")));
         // with nothing to say in the end, what was done is said
-        assert_eq!(run(vec![look(), says("")]).1.unwrap().answer.as_deref(), Some("datetime. volume."));
+        assert_eq!(run(vec![look(), says("")]).1.unwrap().answer.as_deref(), Some("Datetime. Volume."));
+        // nor when it stops answering: nothing is done again
+        let (asked, out) = run(vec![look()]);
+        let out = out.unwrap();
+        assert_eq!((asked, out.answer.as_deref(), out.failed.as_deref()), (2, Some("Datetime. Volume."), Some("asked again")));
+        assert_eq!(run(vec![]).1.unwrap_err(), "asked again");
         let (asked, out) = run(vec![look(), look(), look(), look()]);
-        assert!(asked == STEPS && out.unwrap().answer.unwrap().ends_with("volume."));
+        assert!(asked == STEPS && out.unwrap().answer.unwrap().ends_with("Volume."));
+    }
+
+    #[test]
+    fn it_goes_on_from_what_it_was_thinking() {
+        let look = Reply { reasoning: "Que horas são?".into(), ..calls(&[("datetime", json!({}))]) };
+        let (mut left, mut seen) = (vec![look, says("São 14h.")].into_iter(), Vec::new());
+        let mut ask = |messages: &[Value]| {
+            seen = messages.to_vec();
+            left.next().ok_or(String::new())
+        };
+        let out = think(vec![], "Horas?", "Horas?", &mut ask, &mut |_| "14:00".into()).unwrap();
+        assert_eq!((&seen[1]["reasoning_content"], &seen[2]["role"]), (&json!("Que horas são?"), &json!("tool")));
+        assert!(out.exchange.len() == 4 && out.exchange.iter().all(|m| m.get("reasoning_content").is_none()));
     }
 
     #[test]

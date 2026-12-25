@@ -27,6 +27,8 @@ fn sentence(what: &str, today: Day, hour: u16, minute: u16) -> Result<String, St
 /// Goes with the day of today, or the model counts the days by itself, and gets it wrong.
 pub const NO_SUMS: &str = "De outro dia, não faça a conta: chame de novo com ele em date.";
 
+pub const AGAIN: &str = ": chame de novo";
+
 /// For the model to answer with: today and now, or another day and how far it is.
 pub fn look(date: &str) -> String {
     let (t, today) = (local_time(), Day::today());
@@ -38,7 +40,7 @@ fn other(date: &str, today: Day, now: &str) -> String {
     let next = match Day::read(date, today) {
         Some(day) if day == today => format!("é hoje, {now}"),
         Some(day) => distance(day, today),
-        None => return format!("não sei que dia é esse: chame de novo com o dia e o mês. Hoje é {now}"),
+        None => return format!("não sei que dia é esse{AGAIN} com o dia e o mês. Hoje é {now}"),
     };
     // "que dia da semana foi 7 de setembro?" is about the last one
     let last = Day::last(date, today).map(|day| format!(". O último: {}", distance(day, today)));

@@ -3,10 +3,11 @@
 [![CI](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml/badge.svg)](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml)
 
 A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna does little**: say "ei luna"
-and ask for the time, the date or another volume, and the answer appears in writing. Everything else only comes out as
-text. A language model that understands the rest, also on this computer, comes next, in this repository.
+and talk to her, or ask for the time, the date or another volume, and the answer appears in writing. Opening programs,
+music and reminders come next, in this repository.
 
-Nothing leaves the computer: the microphone, the models and the text all stay on it, and the GPU is left free.
+Nothing leaves the computer: the microphone, the models and the text all stay on it. Only the language model uses the GPU,
+and it leaves it to games.
 
 ## How it works
 
@@ -22,6 +23,11 @@ Another program, `luna_brain`, opens it, does what was said and answers ([`brain
 "que horas são?", "que dia é hoje?", "volume em 30" and "tira o som" by itself, at once. Everything else goes to a language
 model in this computer, Qwen4 35B in llama.cpp, which also talks and remembers the last minutes. For now it can only tell
 the time and the date and change the volume: of the rest, it says that it does not know how yet.
+
+The language model takes almost all of a GPU of 12 GB and 8 GB of RAM, so it is not always open. It closes when a program
+is in full screen, or after 15 minutes with nobody calling, and opens again at the next "ei luna", in 8 to 16 seconds; the
+whole sentences above still work. With less than 12 GB of RAM free, a smaller one opens, Gemma 4 12B, if it is here. If
+the model or `luna_engine` falls, `luna_brain` opens it again.
 
 ## Install
 

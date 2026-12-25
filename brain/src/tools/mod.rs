@@ -25,6 +25,16 @@ pub fn call_for_model(call: &Call) -> Result<String, String> {
     if call.0 == "datetime" { Ok(clock::look(text(&call.1, "date"))) } else { self::call(call) }
 }
 
+/// What came out of a tool, with nothing of what is only for the model.
+pub fn plain(result: &str) -> String {
+    let result = result.split(NO_SUMS).next().unwrap_or_default();
+    let result = result.split(clock::AGAIN).next().unwrap_or_default().trim();
+    let mut letters = result.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let end = if result.ends_with(['.', '?', '!']) { "" } else { "." };
+    first + letters.as_str() + end
+}
+
 /// Whether the model has something to do with what came out: to say it, or to use another tool.
 pub fn goes_on(tool: &str) -> bool {
     ["datetime", "list_reminders", "cancel_reminder"].contains(&tool)
@@ -79,6 +89,16 @@ mod tests {
     fn numbers_as_models_write_them() {
         for (v, n) in [(json!(30), Some(30)), (json!(30.0), Some(30)), (json!("30 %"), Some(30)), (json!(null), None), (json!(-3), None), (json!("x"), None)] {
             assert_eq!(whole(&json!({"percent": v}), "percent"), n, "{v}");
+        }
+    }
+
+    #[test]
+    fn nothing_that_is_only_for_the_model() {
+        for (args, starts) in [(json!({}), None), (json!({"date": "25/12"}), None), (json!({"date": "x"}), Some("Não sei que dia é esse."))] {
+            let said = plain(&call_for_model(&("datetime".into(), args)).unwrap());
+            assert!(!said.contains("chame") && said.ends_with('.') && !said.ends_with(".."), "{said}");
+            assert!(said.starts_with(char::is_uppercase) || said.starts_with(|c: char| c.is_ascii_digit()), "{said}");
+            assert!(starts.is_none_or(|s| s == said), "{said}");
         }
     }
 

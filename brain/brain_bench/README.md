@@ -16,6 +16,11 @@ Measured on 2026-12-24 and 25, on an RTX with 12 GB and 32 GB of RAM, with llama
   since the one before: 99.4% in the last, with no undue action in any. Half of the decisions take 0.6 s, 95% of them 1.4 s.
 - **With little memory: `gemma-4-12b` with reasoning, of 200 tokens at most.** As good (98.4%), all on the GPU, with
   0.8 GiB of RAM. Slower: 1.9 s, and one in five answers takes more than 3 s.
+  Inside `luna_brain` it got 95.6% in its only round, with 2 undue actions, none of them risky. Two of the errors were
+  answers that never came: after a tool, it may open and close its reasoning with nothing in it, without end. It did that
+  here too, once or twice in each round, and `score.py` does not see it, since it looks at the decision. `luna_brain` now
+  gives it back what it was thinking before the tool (stuck in 1 of 15, and not in 11 of 14) and, if it gets stuck, says
+  what came out of the tool.
 - `qwen3.8-flash-next` with reasoning is the best of all (99.7% in 2 rounds) and does not fit: it takes all the RAM,
   reads the SSD all the time, and half of its decisions take more than 3 s.
 - `qwen3.8-27b`, `muse-glimmer-1.5` and `mistral-5-nano` also get 98.8% (1 round), but take from 3 to 10 s.
@@ -136,6 +141,7 @@ The brain itself, with its own instructions and code, goes through the same case
 ```powershell
 mkdir brain\brain_bench\out\brain-1
 target\release\luna_brain.exe --cases brain\brain_bench\cases.jsonl > brain\brain_bench\out\brain-1\qwen4-35b.jsonl
+# with the model for when there is little RAM: --cases brain\brain_bench\cases.jsonl small
 ```
 
 and then `uv run python score.py --run brain-1`.

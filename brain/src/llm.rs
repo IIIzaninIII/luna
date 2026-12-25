@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 
 /// With nothing new for this long, the server is stuck.
 const SILENCE: Duration = Duration::from_secs(10);
+/// The same, after a tool: there is little to read, and what came out of it can be said without the model. Gemma 4 12B
+/// sometimes opens and closes its reasoning there with nothing in it, and never stops.
+const AFTER_TOOL: Duration = Duration::from_secs(4);
 const LONGEST: Duration = Duration::from_secs(60);
 /// The reasoning included: a story, and never the whole context.
 const MAX_TOKENS: u32 = 1200;
@@ -24,6 +27,8 @@ pub type Call = (String, Value);
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Reply {
+    /// What it thought before that, for itself.
+    pub reasoning: String,
     pub text: String,
     pub calls: Vec<Call>,
     /// It reached MAX_TOKENS.
@@ -108,7 +113,8 @@ pub fn ready(to: &Address) -> bool {
 }
 
 pub fn chat(to: &Address, messages: &[Value], tools: &Value) -> Result<Reply, String> {
-    ask(to, messages, tools, MAX_TOKENS, SILENCE)
+    let after_tool = messages.last().is_some_and(|m| m["role"] == "tool");
+    ask(to, messages, tools, MAX_TOKENS, if after_tool { AFTER_TOOL } else { SILENCE })
 }
 
 /// Reads the instructions and the tools, which stay read, for the first question not to wait for that.
@@ -153,6 +159,7 @@ fn ask(to: &Address, messages: &[Value], tools: &Value, max_tokens: u32, silence
         if let Some(why) = choice["finish_reason"].as_str() {
             (ended, reply.cut) = (true, why == "length");
         }
+        reply.reasoning += choice["delta"]["reasoning_content"].as_str().unwrap_or_default();
         reply.text += choice["delta"]["content"].as_str().unwrap_or_default();
         for piece in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
             let i = piece["index"].as_u64().unwrap_or(0) as usize;
@@ -242,7 +249,7 @@ pub mod tests {
     fn a_text_in_pieces() {
         let pieces = [json!({"role": "assistant"}), json!({"reasoning_content": "Hmm."}), json!({"content": " Olá, "}), json!({"content": "tudo bem?"})];
         let all: Vec<_> = pieces.into_iter().map(delta).chain([end("stop")]).collect();
-        assert_eq!(one(events(&all)), Ok(Reply { text: "Olá, tudo bem?".into(), tokens: 42, ..Default::default() }));
+        assert_eq!(one(events(&all)), Ok(Reply { reasoning: "Hmm.".into(), text: "Olá, tudo bem?".into(), tokens: 42, ..Default::default() }));
         let cut = one(events(&[delta(json!({"content": "Era uma"})), end("length")])).unwrap();
         assert!(cut.cut && cut.text == "Era uma");
     }

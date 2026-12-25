@@ -46,6 +46,10 @@ pub enum Model {
     #[default]
     Fine,
     Loading,
+    /// The one for when there is little memory, which takes longer to answer.
+    Small,
+    /// To leave the GPU free. It opens again when somebody calls.
+    Closed,
     Missing,
     Failed,
 }
@@ -119,8 +123,14 @@ impl Heard {
                 "loading" => Model::Loading,
                 "missing" => Model::Missing,
                 "failed" => Model::Failed,
+                "closed" => Model::Closed,
+                _ if is("small") => Model::Small,
                 _ => Model::Fine,
             };
+        } else if v["ear"] == "loading" {
+            // it fell, and the line of the microphone will tell that it is back
+            self.status = Status::Loading;
+            self.partial.clear();
         } else if is("answer") {
             self.thought();
             let text = v["text"].as_str().unwrap_or_default();
@@ -290,6 +300,10 @@ mod tests {
         assert_eq!(h.model, Model::Loading);
         h.out(r#"{"model": "ready"}"#);
         assert_eq!(h.model, Model::Fine);
+        h.out(r#"{"model": "closed"}"#);
+        assert_eq!(h.model, Model::Closed);
+        h.out(r#"{"model": "ready", "small": true}"#);
+        assert_eq!(h.model, Model::Small);
         h.status = Status::Listening;
         for end in [r#"{"answer": true, "text": "Oi!"}"#, r#"{"thinking": false}"#] {
             h.out(r#"{"thinking": true}"#);
@@ -323,6 +337,10 @@ mod tests {
         assert_eq!(h.status, Status::NoMicrophone);
         h.err("2026-12-24 11:44:34 only digital silence from x for 10 min: normal");
         assert!(h.mute);
+        h.out(r#"{"ear": "loading"}"#);
+        assert_eq!(h.status, Status::Loading);
+        h.err("2026-12-24 11:44:35 listening: Microfone (A50 Mic) (48000 Hz, 1 channel(s))");
+        assert!(h.status == Status::Listening && !h.mute);
         h.err("error: luna_engine --mic --command (or --text) is already running, and both would do every command");
         h.end("luna_brain", Some(1));
         assert_eq!(h.status, Status::AlreadyRunning);

@@ -2,19 +2,23 @@
 //!
 //!   luna_brain                              the microphone, as in `luna_engine --mic --text`
 //!   luna_brain [the options of luna_engine] the same, with them (without --text there is nothing to understand)
-//!   luna_brain --cases FILE                 the cases of brain_bench, with tools that do nothing (see cases.rs)
+//!   luna_brain --cases FILE [small]         the cases of brain_bench, with tools that do nothing (see cases.rs)
 //!   luna_brain --version
 //!
 //! The lines of the engine go on to stdout as they came, with those of the brain among them:
 //!   {"answer": true, "text": "São 14h32."}
 //!   {"thinking": true}     the model has something to answer; false: it was nothing to answer
-//!   {"model": "loading"}   and then "ready", or "failed"; "missing" if it is not installed
+//!   {"model": "loading"}   and then "ready", or "failed"; "missing" if it is not installed; "closed" to leave the GPU
+//!                          free, until somebody calls
+//!   {"ear": "loading"}     the engine fell, and is opening again
 //! In stderr are the messages of both, which never have what was said.
 
 mod cases;
 mod heard;
+mod keeper;
 mod llm;
 mod persona;
+mod room;
 mod server;
 mod shortcut;
 mod talk;
@@ -22,22 +26,25 @@ mod think;
 mod tools;
 
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::process::{ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use luna_common::{json, note, process, send};
 
 use heard::{Ear, Heard};
+use keeper::{Keeper, LIVED, Why};
 use llm::{Address, Call};
-use server::Server;
 use talk::Talk;
 
 const REPEAT: &str = "Não entendi. Pode repetir?";
 const LOST: &str = "Perdi um pedaço do que você disse. Pode repetir?";
 const UNKNOWN: &str = "Isso eu ainda não sei fazer.";
 const NO_MODEL: &str = "Agora só consigo o básico, porque o modelo de linguagem não abriu.";
+const FULL: &str = "Fechei o modelo de linguagem para deixar a placa de vídeo livre para o programa em tela cheia. Por \
+                    enquanto, só sei a hora, a data e o volume.";
 const STUCK: &str = "Não consegui pensar nisso agora. Pode tentar de novo?";
 
 /// Does it, and what to say. The log has which tool it was, and never what was said.
@@ -80,9 +87,10 @@ fn settle(heard: &Heard, talk: &Mutex<Talk>) -> Next {
     Next::Say(said)
 }
 
-/// What the model says to it, or None if it was not for Luna.
-fn ask(model: &Address, tools: &serde_json::Value, heard: &Heard, talk: &Mutex<Talk>) -> Option<String> {
-    let Heard::Ask { text, .. } = heard else { return None };
+/// What the model says to it, or None if it was not for Luna. The error is whether something was already done.
+fn ask(model: &Address, tools: &serde_json::Value, heard: &Heard, talk: &Mutex<Talk>) -> Result<Option<String>, bool> {
+    let Heard::Ask { text, .. } = heard else { return Ok(None) };
+    let mut done = false;
     let start = Instant::now();
     let before = talk.lock().unwrap().messages();
     let thought = think::think(
@@ -90,21 +98,27 @@ fn ask(model: &Address, tools: &serde_json::Value, heard: &Heard, talk: &Mutex<T
         &heard.with_notes(&[]),
         text,
         &mut |messages| llm::chat(model, messages, tools),
-        &mut |call| act(call, tools::call_for_model),
+        &mut |call| {
+            done = true;
+            act(call, tools::call_for_model)
+        },
     );
     let seconds = start.elapsed().as_secs_f64();
     match thought {
         Ok(t) => {
             let tokens: u64 = t.replies.iter().map(|r| r.tokens).sum();
             note!("{} thought {} time(s), {tokens} tokens ({seconds:.2} s)", process::now(), t.replies.len());
+            if let Some(e) = t.failed {
+                note!("{} the model failed after a tool: {e}", process::now());
+            }
             if t.answer.is_some() {
                 talk.lock().unwrap().add(t.exchange);
             }
-            t.answer
+            Ok(t.answer)
         }
         Err(e) => {
             note!("{} the model failed: {e} ({seconds:.2} s)", process::now());
-            Some(STUCK.into())
+            Err(done)
         }
     }
 }
@@ -113,39 +127,62 @@ fn say(text: &str) -> Result<(), String> {
     send(&format!("{{\"answer\": true, \"text\": {}}}", json::text(text)))
 }
 
-/// Opens the model, and answers what needs it, one at a time. It has a thread of its own, for the lines of the engine and
+/// The same, with the model that is open, or why there is none.
+fn think(keeper: &mut Keeper, heard: &Heard, talk: &Mutex<Talk>) -> Result<Option<String>, String> {
+    for first in [true, false] {
+        keeper.look(true)?;
+        let model = match keeper.model() {
+            Ok(model) => model,
+            Err(_) if matches!(heard, Heard::Ask { lost: true, .. }) => return Ok(Some(LOST.into())),
+            Err(Why::FullScreen) => return Ok(Some(FULL.into())),
+            Err(Why::Missing) => return Ok(Some(UNKNOWN.into())),
+            Err(Why::Failed | Why::Unused) => return Ok(Some(NO_MODEL.into())),
+        };
+        match ask(&model, &keeper.tools, heard, talk) {
+            Ok(answer) => {
+                keeper.answered();
+                return Ok(answer);
+            }
+            // it fell: another one may answer, if nothing is done twice
+            Err(done) if !keeper.failed() || done || !first => break,
+            Err(_) => {}
+        }
+    }
+    Ok(Some(STUCK.into()))
+}
+
+enum Event {
+    /// Somebody said "ei luna": the model may start to open before the end of the sentence.
+    Called,
+    Ask(Heard),
+}
+
+/// Keeps the model, and answers what needs it, one at a time. It has a thread of its own, for the lines of the engine and
 /// what needs no model never to wait.
-fn thinker(queue: Receiver<Heard>, talk: &Mutex<Talk>) -> Result<(), String> {
-    let tools = tools::list::all(&[]);
-    let mut without = UNKNOWN;
-    let server = if Server::installed().is_none() {
-        send("{\"model\": \"missing\"}")?;
-        None
-    } else {
-        send("{\"model\": \"loading\"}")?;
-        let first = [Talk::default().messages(), vec![talk::user("Oi.")]].concat();
-        let server = Server::open(&first, &tools);
-        send(if server.is_ok() { "{\"model\": \"ready\"}" } else { "{\"model\": \"failed\"}" })?;
-        server
-            .inspect_err(|e| {
-                note!("{} the model did not open: {e}", process::now());
-                without = NO_MODEL;
-            })
-            .ok()
-    };
-    for heard in queue {
+fn thinker(queue: Receiver<Event>, talk: &Mutex<Talk>, ear: Arc<AtomicU32>) -> Result<(), String> {
+    let first = [Talk::default().messages(), vec![talk::user("Oi.")]].concat();
+    let mut keeper = Keeper::new(first, tools::list::all(&[]), ear);
+    keeper.look(true)?;
+    loop {
+        let heard = match queue.recv_timeout(Duration::from_secs(1)) {
+            Ok(Event::Ask(heard)) => heard,
+            Ok(Event::Called) => {
+                keeper.look(true)?;
+                continue;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                keeper.look(false)?;
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        };
         // again, if the answer to another one has just ended it
         send("{\"thinking\": true}")?;
-        let answer = match &server {
-            Some(server) => ask(&server.address, &tools, &heard, talk),
-            None => Some(if matches!(heard, Heard::Ask { lost: true, .. }) { LOST } else { without }.into()),
-        };
-        match answer {
+        match think(&mut keeper, &heard, talk)? {
             Some(text) => say(&text)?,
             None => send("{\"thinking\": false}")?,
         }
     }
-    Ok(())
 }
 
 /// The code the engine ended with.
@@ -153,51 +190,75 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
     if args.is_empty() {
         args = ["--mic", "--text"].map(String::from).to_vec();
     }
-    let listens = args.iter().any(|a| a == "--text");
+    let has = |option: &str| args.iter().any(|a| a == option);
+    let (listens, live) = (has("--text"), has("--mic"));
     let program = std::env::current_exe().unwrap_or_default().with_file_name("luna_engine.exe");
     let mut command = Command::new(&program);
     // its messages go straight to stderr
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped());
-    let mut engine = process::spawn(&mut command).map_err(|e| format!("{}: {e}", program.display()))?;
     let talk = Arc::new(Mutex::new(Talk::default()));
-    let (to_think, queue) = channel();
-    let thinking = listens.then(|| {
-        let talk = talk.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = thinker(queue, &talk) {
-                note!("error: {e}");
-                std::process::exit(1);
+    let ear = Arc::new(AtomicU32::new(0));
+    let (events, queue) = channel();
+    let mut queue = Some(queue);
+    let mut thinking = None;
+    loop {
+        let start = Instant::now();
+        let mut engine = process::spawn(&mut command).map_err(|e| format!("{}: {e}", program.display()))?;
+        ear.store(engine.id(), Relaxed);
+        if let (true, Some(queue)) = (listens, queue.take()) {
+            let (talk, ear) = (talk.clone(), ear.clone());
+            thinking = Some(std::thread::spawn(move || {
+                if let Err(e) = thinker(queue, &talk, ear) {
+                    note!("error: {e}");
+                    std::process::exit(1);
+                }
+            }));
+        }
+        listen(engine.stdout.take().unwrap(), &events, &talk)?;
+        let end = engine.wait().map_err(|e| format!("luna_engine: {e}"))?;
+        ear.store(0, Relaxed);
+        if end.success() || !live || start.elapsed() < LIVED {
+            // the end of a file: what was asked is still answered
+            drop(events);
+            if let (true, Some(thinking)) = (end.success(), thinking) {
+                let _ = thinking.join();
             }
-        })
-    });
+            return Ok(end.code().unwrap_or(1));
+        }
+        note!("{} luna_engine fell ({end}): opening it again", process::now());
+        send("{\"ear\": \"loading\"}")?;
+    }
+}
+
+/// The lines of the engine, until it ends.
+fn listen(from: ChildStdout, events: &Sender<Event>, talk: &Mutex<Talk>) -> Result<(), String> {
     let mut ear = Ear::default();
-    for line in BufReader::new(engine.stdout.take().unwrap()).lines() {
+    for line in BufReader::new(from).lines() {
         let line = line.map_err(|e| format!("luna_engine: {e}"))?;
         send(&line)?;
+        // with no --text, nobody takes them
+        if line.starts_with("{\"det\": true") {
+            let _ = events.send(Event::Called);
+        }
         let Some(heard) = ear.line(&line) else { continue };
-        match settle(&heard, &talk) {
+        match settle(&heard, talk) {
             Next::Say(text) => say(&text)?,
             Next::Nothing => {}
             Next::Think => {
                 send("{\"thinking\": true}")?;
-                to_think.send(heard).map_err(|e| e.to_string())?;
+                events.send(Event::Ask(heard)).map_err(|e| e.to_string())?;
             }
         }
     }
-    let end = engine.wait().map_err(|e| format!("luna_engine: {e}"))?;
-    // the end of a file: what was asked is still answered
-    if end.success() {
-        drop(to_think);
-        let _ = thinking.map(|t| t.join());
-    }
-    Ok(end.code().unwrap_or(1))
+    Ok(())
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let end = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--version"] => return println!("luna_brain {}", env!("CARGO_PKG_VERSION")),
-        ["--cases", file] => cases::run(file.as_ref()).map(|_| 0),
+        ["--cases", file] => cases::run(file.as_ref(), false).map(|_| 0),
+        ["--cases", file, "small"] => cases::run(file.as_ref(), true).map(|_| 0),
         _ => run(args),
     };
     match end {
@@ -283,10 +344,10 @@ mod tests {
         let answer = |text: &str, unsure| {
             ask(&address, &tools::list::all(&[]), &Heard::Ask { text: text.into(), unsure, lost: false }, &talk)
         };
-        assert_eq!(answer("Quanto falta pro Natal?", true).as_deref(), Some("Faltam 3 dias."));
-        assert_eq!(answer("E aí ela saiu.", false), None);
-        assert_eq!(answer("Obrigada.", false).as_deref(), Some("De nada!"));
-        assert_eq!(answer("Oi.", false).as_deref(), Some(STUCK));
+        assert_eq!(answer("Quanto falta pro Natal?", true), Ok(Some("Faltam 3 dias.".into())));
+        assert_eq!(answer("E aí ela saiu.", false), Ok(None));
+        assert_eq!(answer("Obrigada.", false), Ok(Some("De nada!".into())));
+        assert_eq!(answer("Oi.", false), Err(false));
         let asked = asked.join().unwrap();
         // the notes only while it thinks; what was looked up, in the second time; and what was not for Luna, never again
         assert!(asked[0].contains("[transcrição incerta]\\nQuanto falta") && asked[1].contains("\"tool_call_id\""));
