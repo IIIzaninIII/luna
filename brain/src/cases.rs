@@ -51,8 +51,7 @@ fn before(case: &Value) -> Vec<Value> {
 fn answer(case: &Value, model: &Address, tools: &Value) -> Value {
     let mut ear = Ear::default();
     let mut lines = case["lines"].as_array().cloned().unwrap_or_default();
-    let open = case["follow_up"] == true;
-    if let (Some(last), true) = (lines.last_mut(), open) {
+    if let (Some(last), true) = (lines.last_mut(), case["follow_up"] == true) {
         last["follow_up"] = true.into();
     }
     let heard = lines.iter().filter_map(|l| ear.line(&l.to_string())).next_back();
@@ -63,16 +62,17 @@ fn answer(case: &Value, model: &Address, tools: &Value) -> Value {
         Some(Heard::Ask { .. }) => "ask",
     };
     let mut out = json!({"id": case["id"], "act": act, "heard": "", "sure": true});
-    let Some(heard @ Heard::Ask { text, unsure, lost }) = &heard else { return out };
+    let Some(heard @ Heard::Ask { text, unsure, lost, follow_up }) = &heard else { return out };
     out["heard"] = text.as_str().into();
     out["sure"] = (!unsure && !lost).into();
-    if let Some(call) = shortcut::find(text).filter(|_| !lost) {
+    let known = shortcut::find(text).or_else(|| follow_up.then(|| shortcut::after(&before(case), text))?);
+    if let Some(call) = known.filter(|_| !lost && !(*unsure && *follow_up)) {
         out["turns"] = json!([[call]]);
         (out["decide_s"], out["shortcut"]) = (0.0.into(), true.into());
         return out;
     }
     let now = case["now"].as_str().map(|now| format!("agora: {now}"));
-    let notes: Vec<&str> = now.as_deref().into_iter().chain(open.then_some("escuta aberta")).collect();
+    let notes: Vec<&str> = now.as_deref().into_iter().collect();
     let (start, mut decided) = (Instant::now(), None);
     let mut ask = |messages: &[Value]| {
         let reply = llm::chat(model, messages, tools);
@@ -127,7 +127,23 @@ mod tests {
         assert_eq!(out["turns"], json!([[["cancel_reminder", {}]], [["timer", {}]]]));
         assert_eq!((&out["act"], &out["sure"], &out["finish"]), (&json!("ask"), &json!(false), &json!("stop")));
         let asked = asked.join().unwrap();
-        assert!(asked[0].contains("[agora: tocando música]\\n[escuta aberta]\\n[transcrição incerta]\\nMuda pra dez."));
+        assert!(asked[0].contains("chame ignore]\\n[transcrição incerta]\\nMuda pra dez."));
         assert!(asked[0].contains("Prontinho.") && asked[1].contains("cancel_reminder"));
+    }
+
+    #[test]
+    fn a_remark_about_the_volume() {
+        let mut case = json!({
+            "history": [{"user": "Volume em trinta."}, {"call": ["volume", {"percent": 30}], "result": "ok"}, {"luna": "Volume em 30%."}],
+            "follow_up": true,
+            "lines": [{"transcript": true, "final": true, "part": 1, "text": "Tá muito alto.", "confidence": 0.9}],
+        });
+        let (address, asked) = crate::llm::tests::server(vec![]);
+        let out = answer(&case, &address, &json!([]));
+        assert_eq!((&out["turns"], &out["shortcut"]), (&json!([[["volume", {"action": "down"}]]]), &json!(true)));
+        // whoever says "ei luna" may mean something else, and has the model
+        case["follow_up"] = false.into();
+        assert_eq!(answer(&case, &address, &json!([]))["shortcut"], Value::Null);
+        drop(asked);
     }
 }

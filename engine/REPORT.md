@@ -473,6 +473,22 @@ The code and both models live in [`vad/`](../vad). The models are looked for nex
   Until 2026-12-23 any detection in the middle of a command dropped what was said before. Measured with "ei luna" put
   inside 24 recorded commands, with 0 to 1.5 s before it and 0.06 to 1 s after it: nothing was dropped, and 286 of 288
   came out as one command.
+- **Follow-ups (since 2026-12-25).** With `--mic`, the line `follow_up S` on stdin opens a command with no "ei luna", for S
+  seconds (`{"follow_up_open": true, "t"}`). `luna_brain` sends it after each answer. How it differs from other commands is in
+  [`vad/README.md`](../vad/README.md); its lines have `"follow_up": true`, or `"called_later": true` if "ei luna" came in the
+  middle. In the middle of a command the order does nothing.
+  - Without it nothing changes: on 558 recordings (12 of 5 to 12 min with commands, TV or the house, and 546 commands),
+    the 727 commands and all the other lines are the same as before, apart from the timings.
+  - From one command to the next, in four recordings of 15 to 79 commands, the voice fell 6 dB at most (in a fifth, made to
+    vary, 15 dB). Of 32 commands said after another one with no "ei luna", all were heard with their volume 6 dB lower,
+    27 at 9 dB and 4 at 12 dB.
+  - With the TV on after a recorded command, some 30 times in each volume: 20 dB below the voice, it never started a
+    command; at 16 dB, the median of the TV in the recording at its usual volume, once; at 11 dB, 14 times, and 9 of them
+    gave a text. With a single block of 32 ms at that volume, instead of 128 ms, they were 4 and 20, and the voice was
+    heard 31 times at 9 dB.
+  - The TV as loud as the voice is the worst case. In 8 min of it, with an order each 6 s and nothing to compare the voice
+    with, 171 follow-ups opened: 149 were given up after 10 s, 1 text was `doubtful` and 20 were not. It is for
+    `luna_brain` to tell that those are not for Luna. `--wav --follow-up-at` repeats this.
 - **End of the audio.** If the audio ends in the middle of a command, it is delivered with what was said until then
   (`end`). The same goes for a microphone that drops or a computer that sleeps (`microphone`), because the audio has a
   gap there. Before any speech, the line has no WAV, like `no_speech`.

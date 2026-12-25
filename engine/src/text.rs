@@ -8,14 +8,14 @@ use std::time::Instant;
 use luna_common::json::text as json_text;
 use luna_common::{round_to, send};
 use luna_stt::{Pieces, Stt, Transcript};
-use luna_vad::{Cut, Event};
+use luna_vad::{Called, Cut, Event};
 
 use crate::detector::RATE;
 use crate::process;
 
 enum Job {
     /// A piece of the command, and whether it is the last one.
-    Piece { part: u32, start: u64, trigger: u64, audio: Vec<i16>, last: bool },
+    Piece { part: u32, start: u64, trigger: u64, called: Called, audio: Vec<i16>, last: bool },
     /// The command was given up (new trigger, no speech): its pieces are not part of the next one.
     Forget,
     /// Answers when everything sent before it is done.
@@ -41,12 +41,14 @@ impl Writer {
 
     /// Queues what the event brings to transcribe. The line comes out on stdout when it is ready.
     pub fn event(&self, ev: Event) {
-        let piece = |c: Cut, trigger, last| Job::Piece { part: c.part, start: c.start, trigger, audio: c.audio, last };
+        let piece = |c: Cut, trigger, last| {
+            Job::Piece { part: c.part, start: c.start, trigger, called: c.called, audio: c.audio, last }
+        };
         let job = match ev {
             Event::Partial { trigger, cut } => piece(cut, trigger, false),
             Event::Command { trigger, cut: Some(cut), .. } => piece(cut, trigger, true),
             Event::Command { cut: None, .. } => Job::Forget,
-            Event::SpeechStart { .. } | Event::Dropped { .. } | Event::Joined { .. } => return,
+            Event::FollowUp { .. } | Event::SpeechStart { .. } | Event::Dropped { .. } | Event::Joined { .. } => return,
         };
         let _ = self.jobs.send(job);
     }
@@ -68,7 +70,7 @@ fn work(mut stt: Stt, queue: Receiver<Job>, eco: bool) {
             Job::Sync(done) => {
                 let _ = done.send(());
             }
-            Job::Piece { part, start, trigger, audio, last } => {
+            Job::Piece { part, start, trigger, called, audio, last } => {
                 if eco {
                     process::set_eco(false);
                 }
@@ -78,7 +80,7 @@ fn work(mut stt: Stt, queue: Receiver<Job>, eco: bool) {
                 if eco {
                     process::set_eco(true);
                 }
-                let line = line(&mut pieces, part, last, (start, trigger), result, ms);
+                let line = line(&mut pieces, part, last, (start, trigger, called), result, ms);
                 // stdout is gone: the main thread finds out on its next line
                 let _ = send(&line);
             }
@@ -86,14 +88,15 @@ fn work(mut stt: Stt, queue: Receiver<Job>, eco: bool) {
     }
 }
 
-/// What is said of a piece that starts and was triggered at `at`. The last one speaks for all of them: until then they
-/// are in `pieces`.
-fn line(pieces: &mut Pieces, part: u32, last: bool, at: (u64, u64), result: Result<Transcript, String>, ms: f64) -> String {
+/// What is said of a piece that starts and was triggered at `at`, and when "ei luna" was said. The last one speaks for all of
+/// them: until then they are in `pieces`.
+fn line(pieces: &mut Pieces, part: u32, last: bool, at: (u64, u64, Called), result: Result<Transcript, String>, ms: f64) -> String {
     let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
     let mut line = format!(
-        "{{\"transcript\": true, \"final\": {last}, \"part\": {part}, \"start_s\": {:?}, \"trigger_s\": {:?}",
+        "{{\"transcript\": true, \"final\": {last}, \"part\": {part}, \"start_s\": {:?}, \"trigger_s\": {:?}{}",
         s(at.0),
-        s(at.1)
+        s(at.1),
+        at.2.json()
     );
     let long = last && part > 1;
     match result {
@@ -178,7 +181,7 @@ mod tests {
         let noise = || Transcript { text: "Hum.".into(), confidence: 0.3, ..Default::default() };
         let sure = Transcript { text: "Era uma vez".into(), confidence: 0.9, ..Default::default() };
         let mut pieces = Pieces::default();
-        let mut line = |part, last, result| line(&mut pieces, part, last, (16_000, 8_000), result, 7.0);
+        let mut line = |part, last, result| line(&mut pieces, part, last, (16_000, 8_000, Called::First), result, 7.0);
         line(1, false, Ok(sure));
         assert_eq!(
             line(2, false, Err("x".into())),
@@ -193,5 +196,8 @@ mod tests {
         assert!(next.ends_with(r#""confidence": 0.3, "doubtful": true, "stt_ms": 7}"#), "{next}");
         let next = line(2, true, Ok(noise()));
         assert!(next.ends_with(r#""stt_ms": 7, "full_text": "Hum.", "doubtful": true}"#), "{next}");
+        assert!(!next.contains("follow_up"));
+        let follow_up = super::line(&mut Pieces::default(), 1, true, (16_000, 8_000, Called::Never), Ok(noise()), 7.0);
+        assert!(follow_up.contains(r#""trigger_s": 0.5, "follow_up": true, "text": "Hum.""#), "{follow_up}");
     }
 }

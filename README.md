@@ -24,6 +24,10 @@ Another program, `luna_brain`, opens it, does what was said and answers ([`brain
 model in this computer, Qwen4 35B in llama.cpp, which also talks and remembers the last minutes. For now it can only tell
 the time and the date and change the volume: of the rest, it says that it does not know how yet.
 
+After each answer Luna listens for 5 seconds more with no "ei luna": "volume em 30", and then "mais um pouco". Only a voice
+about as loud as the last command counts, a speech of more than 10 seconds with no end is given up, and what is noise or
+is not for Luna gets no answer, so that the TV does not start anything. "Ei luna" always works in the meantime.
+
 The language model takes almost all of a GPU of 12 GB and 8 GB of RAM, so it is not always open. It closes when a program
 is in full screen, or after 15 minutes with nobody calling, and opens again at the next "ei luna", in 8 to 16 seconds; the
 whole sentences above still work. With less than 12 GB of RAM free, a smaller one opens, Gemma 4 12B, if it is here. If
@@ -58,7 +62,8 @@ It is in Portuguese if Windows is, and in English otherwise (`--lang en` or `--l
 ### With no window
 
 `Luna.exe` only opens `luna_brain.exe`, which works alone too: it writes the lines of `luna_engine.exe`, and after them its
-own, `{"answer": true, "text": "Volume em 30%."}`. For the text alone, with no answers, there is `luna_engine.exe`:
+own, `{"answer": true, "text": "Volume em 30%."}`. What is said with no "ei luna" after an answer has `"follow_up": true`. For
+the text alone, with no answers, there is `luna_engine.exe`:
 
 ```powershell
 .\target\release\luna_engine.exe --list              # the microphones

@@ -91,6 +91,21 @@ pub fn find(text: &str) -> Option<Call> {
     Some((tool.to_string(), args))
 }
 
+/// What is clear only because of the last answer: "tá muito alto", when it was about the volume. In `before`, all that was
+/// said. The model often takes such a remark for the TV.
+pub fn after(before: &[Value], text: &str) -> Option<Call> {
+    static LEVEL: LazyLock<Regex> = LazyLock::new(|| {
+        let is = "(mas )?(ainda )?(ta|esta|ficou|continua) (ainda )?(muito |bem |meio |um pouco )?";
+        Regex::new(&format!("^{is}(alto|(?<low>baixo))( demais| ainda)?$")).unwrap()
+    });
+    if !before.iter().rev().take_while(|m| m["role"] != "user").any(|m| m["name"] == "volume") {
+        return None;
+    }
+    let said = asked(text);
+    let action = if LEVEL.captures(&said)?.name("low").is_some() { "up" } else { "down" };
+    Some(("volume".into(), json!({"action": action})))
+}
+
 /// "O que você sabe fazer?". The model would answer with every tool it was told about, the ones that do not work yet too.
 pub fn about(text: &str) -> bool {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
@@ -103,6 +118,7 @@ pub fn about(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::talk;
 
     #[test]
     fn numbers() {
@@ -121,6 +137,29 @@ mod tests {
         }
         for text in ["O que você sabe fazer com ovo?", "O que você faz amanhã?", "Você pode fazer?", "O que eu posso fazer?"] {
             assert!(!about(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_the_last_answer_explains() {
+        let said = |tool: &str| {
+            let call = (tool.to_string(), json!({}));
+            [vec![talk::user("Oi.")], talk::called(&[call], &["Tá.".into()], ""), vec![talk::luna("Tá.")]].concat()
+        };
+        let volume = |action: &str| Some(("volume".to_string(), json!({"action": action})));
+        for text in ["Tá muito alto.", "Ainda está alto, Luna.", "Ficou alto demais!"] {
+            assert_eq!(after(&said("volume"), text), volume("down"), "{text}");
+        }
+        for text in ["Tá baixo.", "Mas ainda tá muito baixo.", "Continua baixo ainda."] {
+            assert_eq!(after(&said("volume"), text), volume("up"), "{text}");
+        }
+        for text in ["Não tá alto.", "O preço tá muito alto.", "Tá muito alto o dólar.", "Tá bom.", "Alto."] {
+            assert_eq!(after(&said("volume"), text), None, "{text}");
+        }
+        // the volume has to be the last thing it was about
+        let other = [said("volume"), vec![talk::user("Conta uma curiosidade."), talk::luna("O polvo tem três corações.")]].concat();
+        for before in [vec![], said("datetime"), other] {
+            assert_eq!(after(&before, "Tá muito alto."), None);
         }
     }
 

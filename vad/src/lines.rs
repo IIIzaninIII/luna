@@ -26,6 +26,7 @@ impl Lines {
     pub fn line(&mut self, ev: &Event) -> String {
         let s = |pos: u64| round_to(pos as f64 / RATE as f64, 3);
         match *ev {
+            Event::FollowUp { at } => format!("{{\"follow_up_open\": true, \"t\": {:?}}}", s(at)),
             Event::SpeechStart { at } => format!("{{\"speech_start\": true, \"t\": {:?}}}", s(at)),
             Event::Dropped { start, end } => {
                 format!("{{\"short_waiting\": true, \"start_s\": {:?}, \"end_s\": {:?}}}", s(start), s(end))
@@ -49,14 +50,15 @@ impl Lines {
                 let wav = self.save(c);
                 let st = c.smart_turn.map_or("null".to_string(), |p| format!("{:?}", round_to(p as f64, 3)));
                 format!(
-                    "{{\"command\": true, \"part\": {}, \"start_s\": {:?}, \"end_s\": {:?}, \"dur_s\": {:?}, \"decision_s\": {:?}, \"reason\": \"{}\", \"smart_turn\": {st}, \"trigger_s\": {:?}, {wav}}}",
+                    "{{\"command\": true, \"part\": {}, \"start_s\": {:?}, \"end_s\": {:?}, \"dur_s\": {:?}, \"decision_s\": {:?}, \"reason\": \"{}\", \"smart_turn\": {st}, \"trigger_s\": {:?}{}, {wav}}}",
                     c.part,
                     s(c.start),
                     s(c.end),
                     round_to((c.end - c.start) as f64 / RATE as f64, 3),
                     s(c.decision),
                     reason.name(),
-                    s(trigger)
+                    s(trigger),
+                    c.called.json()
                 )
             }
         }

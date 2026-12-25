@@ -18,6 +18,8 @@ pub enum Status {
     Stopped,
     Loading,
     Listening,
+    /// After an answer: for some seconds, "ei luna" is not needed.
+    FollowUp,
     /// After "ei luna".
     Hearing,
     /// The command ended, and its text is on the way.
@@ -37,6 +39,15 @@ pub struct Entry {
     pub text: Result<String, f64>,
     pub doubtful: bool,
     pub answer: bool,
+    /// Said with no "ei luna", and whether Luna took it for the TV, or for somebody else's.
+    pub follow_up: bool,
+    pub ignored: bool,
+}
+
+impl Entry {
+    fn new(text: Result<String, f64>) -> Self {
+        Entry { time: win::now(), text, doubtful: false, answer: false, follow_up: false, ignored: false }
+    }
 }
 
 /// The language model, which takes some seconds to open: without it, Luna only knows a few sentences.
@@ -92,7 +103,7 @@ impl Heard {
             let seconds = v["dur_s"].as_f64();
             self.status = if self.with_text && seconds.is_some() { Status::Writing } else { Status::Listening };
             if let (false, Some(s)) = (self.with_text, seconds) {
-                push(&mut self.entries, Entry { time: win::now(), text: Err(s), doubtful: false, answer: false });
+                push(&mut self.entries, Entry::new(Err(s)));
             }
             if seconds.is_none() {
                 self.partial.clear();
@@ -101,8 +112,8 @@ impl Heard {
             let text = v["full_text"].as_str().or(v["text"].as_str()).unwrap_or_default();
             if is("final") {
                 let text = if text.is_empty() { v["error"].as_str().unwrap_or_default() } else { text };
-                let doubtful = is("doubtful");
-                push(&mut self.entries, Entry { time: win::now(), text: Ok(text.into()), doubtful, answer: false });
+                let (doubtful, follow_up) = (is("doubtful"), is("follow_up"));
+                push(&mut self.entries, Entry { doubtful, follow_up, ..Entry::new(Ok(text.into())) });
                 self.partial.clear();
                 if self.status == Status::Writing {
                     self.status = Status::Listening;
@@ -118,6 +129,13 @@ impl Heard {
             }
         } else if v["thinking"] == false {
             self.thought();
+            if let Some(e) = self.entries.iter_mut().rev().find(|e| e.follow_up && !e.ignored) {
+                e.ignored = true;
+            }
+        } else if is("follow_up_open") {
+            if self.status == Status::Listening {
+                self.status = Status::FollowUp;
+            }
         } else if let Some(model) = v["model"].as_str() {
             self.model = match model {
                 "loading" => Model::Loading,
@@ -134,7 +152,7 @@ impl Heard {
         } else if is("answer") {
             self.thought();
             let text = v["text"].as_str().unwrap_or_default();
-            push(&mut self.entries, Entry { time: win::now(), text: Ok(text.into()), doubtful: false, answer: true });
+            push(&mut self.entries, Entry { answer: true, ..Entry::new(Ok(text.into())) });
         }
     }
 
@@ -317,6 +335,37 @@ mod tests {
         h.out(r#"{"det": true, "pos": 1, "score": 0.5}"#);
         h.out(r#"{"answer": true, "text": "Oi!"}"#);
         assert_eq!(h.status, Status::Hearing);
+    }
+
+    #[test]
+    fn what_comes_after_an_answer() {
+        let mut h = heard(true);
+        h.status = Status::Listening;
+        let said = r#"{"transcript": true, "final": true, "part": 1, "follow_up": true, "text": "Mais um pouco."}"#;
+        for (end, ignored) in [(r#"{"answer": true, "text": "Pronto."}"#, false), (r#"{"thinking": false}"#, true)] {
+            h.out(r#"{"follow_up_open": true, "t": 7.5}"#);
+            assert_eq!(h.status, Status::FollowUp);
+            h.out(r#"{"speech_start": true, "t": 8.0}"#);
+            assert_eq!(h.status, Status::Hearing);
+            h.out(r#"{"command": true, "part": 1, "dur_s": 1.0, "reason": "turn", "follow_up": true, "wav": null}"#);
+            h.out(said);
+            h.out(r#"{"thinking": true}"#);
+            h.out(end);
+            assert_eq!(h.status, Status::Listening);
+            assert_eq!(h.entries.iter().rev().find(|e| !e.answer).unwrap().ignored, ignored);
+        }
+        // nobody says anything
+        h.out(r#"{"follow_up_open": true, "t": 9.5}"#);
+        h.out(r#"{"command": true, "reason": "no_speech", "trigger_s": 9.5}"#);
+        assert_eq!(h.status, Status::Listening);
+        // somebody has already called again
+        h.out(r#"{"det": true, "pos": 1, "score": 0.5}"#);
+        h.out(r#"{"follow_up_open": true, "t": 9.5}"#);
+        assert_eq!(h.status, Status::Hearing);
+        // the answer to a command that is not one of these
+        h.out(&said.replace(", \"follow_up\": true", ""));
+        h.out(r#"{"thinking": false}"#);
+        assert!(!h.entries.back().unwrap().ignored);
     }
 
     #[test]

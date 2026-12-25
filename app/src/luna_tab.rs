@@ -170,6 +170,7 @@ impl App {
             Status::Listening => {
                 (GREEN, self.say("Listening: say \"ei luna\" and a command", "Ouvindo: diga \"ei luna\" e um comando"), "")
             }
+            Status::FollowUp => (GREEN, self.say("Go on, with no \"ei luna\"...", "Pode continuar, sem \"ei luna\"..."), ""),
             Status::Hearing => (GREEN, self.say("Go on...", "Pode falar..."), ""),
             Status::Writing => (YELLOW, self.say("Writing...", "Escrevendo..."), ""),
             Status::Thinking => (YELLOW, self.say("Thinking...", "Pensando..."), ""),
@@ -289,13 +290,15 @@ impl App {
                         Err(s) => format!("{} {}", self.say("Command of", "Comando de"), self.lang.number(format!("{s:.1} s"))),
                     };
                     let mut text = RichText::new(text).size(16.0);
-                    if e.doubtful {
+                    if e.doubtful || e.ignored {
                         text = text.weak().italics();
                     }
-                    let doubt = self.say("Luna is not sure of this text.", "A Luna não tem certeza deste texto.");
                     let r = ui.add(egui::Label::new(text).wrap());
-                    if e.doubtful {
-                        r.on_hover_text(doubt);
+                    if e.ignored {
+                        let why = "Nobody called Luna, and she took this for the TV or for somebody else's.";
+                        r.on_hover_text(self.say(why, "Ninguém chamou a Luna, e ela achou que isto era da TV ou de outra pessoa."));
+                    } else if e.doubtful {
+                        r.on_hover_text(self.say("Luna is not sure of this text.", "A Luna não tem certeza deste texto."));
                     }
                 });
                 if e.answer {

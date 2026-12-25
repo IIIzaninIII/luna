@@ -53,6 +53,7 @@ pub struct Options {
     pub params: Params,
     pub tail_s: f32,
     pub trim_end_ms: u32,
+    pub follow_up_at: Vec<f32>,
 }
 
 const HELP: &str = "\
@@ -77,7 +78,10 @@ leave a file, are then an error (not in --protocol). So are two of --list, --mic
                     wakes the standard model when it goes above --suspect (default 0.1)
   --command         after each detection, Silero VAD + Smart Turn v3.2 cut the spoken command out:
                     JSON lines {\"speech_start\"...} and {\"command\": true, \"reason\": ..., \"wav\": ...}
-                    (--protocol, --mic, --wav); with --mic, only one at a time
+                    (--protocol, --mic, --wav); with --mic, only one at a time, and the line \"follow_up S\" on stdin
+                    listens for S seconds with no \"ei luna\": {\"follow_up_open\"...}, and what is said has
+                    \"follow_up\": true, or \"called_later\": true if \"ei luna\" comes in the middle. It takes a voice
+                    about as loud as the last command's (--far-db), for up to 10 s
     --out DIR       folder for the command WAVs (default: commands); --no-wav writes none
     --keep N        keeps the N newest commands in --out (default 50), up to 500 MB; other WAVs there are not touched
     --turn-threshold P   Smart Turn probability that ends the command (default 0.95)
@@ -108,6 +112,7 @@ leave a file, are then an error (not in --protocol). So are two of --list, --mic
     --no-trigger    (--wav) starts already triggered, for recordings with no \"ei luna\"
     --tail-s S      (--wav) silence added after the file (default 3)
     --trim-end-ms MS (--wav) drops the end of the file (e.g. the click of the key that stopped it)
+    --follow-up-at S,S (--wav) at these seconds, listens for 5 s with no \"ei luna\", as stdin asks in --mic
   --text            --command, and after each piece a JSON line with what was said, from Cohere Transcribe 2
                     on the CPU: {\"transcript\": true, \"final\": .., \"text\": .., \"confidence\": ..}
                     (\"doubtful\": probably noise, or a text that the model, in a loop, never finished; in the last
@@ -144,7 +149,7 @@ fn needs(o: &Options, option: &str) -> Option<&'static str> {
             "with --command"
         }
         "--keep" if o.out_dir.is_none() => "without --no-wav",
-        "--tail-s" | "--trim-end-ms" if !wav || !o.command => "with --wav --command",
+        "--tail-s" | "--trim-end-ms" | "--follow-up-at" if !wav || !o.command => "with --wav --command",
         _ => return None,
     };
     Some(only)
@@ -200,6 +205,7 @@ fn defaults() -> Options {
         params: Params::default(),
         tail_s: 3.0,
         trim_end_ms: 0,
+        follow_up_at: Vec::new(),
     }
 }
 
@@ -354,6 +360,11 @@ fn apply(o: &mut Options, args: Vec<String>) -> Result<Vec<String>, String> {
             }
             "--tail-s" => o.tail_s = number(value(&mut a, "--tail-s")?, "--tail-s")?.min(3600.0),
             "--trim-end-ms" => o.trim_end_ms = number(value(&mut a, "--trim-end-ms")?, "--trim-end-ms")? as u32,
+            "--follow-up-at" => {
+                let v = value(&mut a, "--follow-up-at")?;
+                o.follow_up_at = v.split(',').map(|x| number(x.trim().into(), "--follow-up-at")).collect::<Result<_, _>>()?;
+                o.follow_up_at.sort_by(f32::total_cmp);
+            }
             "--no-settings" => {}
             "--verbose" => o.verbose = true,
             "-h" | "--help" => {
@@ -414,6 +425,12 @@ mod tests {
         for op in below("--text") {
             assert!(needs(&command, op).is_some(), "{op}");
         }
+    }
+
+    #[test]
+    fn when_a_file_has_follow_ups() {
+        assert_eq!(options("--wav a.wav --command --follow-up-at 12.5,3").unwrap().follow_up_at, [3.0, 12.5]);
+        assert!(options("--wav a.wav --command --follow-up-at 3,x").is_err());
     }
 
     fn with(line: &str, saved: &str) -> Result<Options, String> {

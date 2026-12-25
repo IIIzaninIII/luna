@@ -18,6 +18,9 @@ use crate::mining;
 /// Thresholds at which --wav mode lists detections in the JSON.
 const THRESHOLDS: [f64; 10] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95];
 
+/// How long --follow-up-at listens, as luna_brain asks.
+const FOLLOW_UP_S: f32 = 5.0;
+
 /// Detections: score >= threshold and >= 2 s since the last one.
 fn detections(times: &[f64], scores: &[f32], threshold: f64) -> Vec<f64> {
     let (mut out, mut last) = (Vec::new(), -1e9f64);
@@ -148,6 +151,7 @@ fn wav_command_mode(o: &Options, env: &Environment, file: &Path, mut audio: Vec<
     let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = CommandOut::new(o, env, Some(stem))?;
     let (mut spent_wake, mut spent_cmd) = (Duration::ZERO, Duration::ZERO);
+    let mut follow_ups = o.follow_up_at.iter().peekable();
     if o.no_trigger {
         for ev in cmd.trigger(0, false)? {
             out.emit(ev)?;
@@ -162,7 +166,10 @@ fn wav_command_mode(o: &Options, env: &Environment, file: &Path, mut audio: Vec<
         let t1 = Instant::now();
         spent_wake += t1 - t0;
         // the protocol's order: the events of this block, the detection, then what it started
-        let evs = cmd.feed(block)?;
+        let mut evs = cmd.feed(block)?;
+        while follow_ups.next_if(|&&at| cmd.pos as f64 >= at as f64 * RATE as f64).is_some() {
+            evs.extend(cmd.follow_up(FOLLOW_UP_S)?);
+        }
         let started = match &det {
             Some(d) => cmd.trigger(d.pos, d.repeated)?,
             None => match trigger.as_ref().and_then(|t| t.too_soon) {

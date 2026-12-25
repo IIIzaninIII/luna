@@ -10,6 +10,10 @@ use crate::shortcut::plain;
 /// Below this confidence, the text may be wrong.
 const UNSURE: f64 = 0.85;
 
+/// With only the first two words, which the instructions explain, "agora abaixa um pouco" was often taken for the TV.
+pub const OPEN: &str = "escuta aberta: se continua a conversa ou é um pedido que você atende, é com você. Se é a TV ou outra \
+                        pessoa, chame ignore";
+
 #[derive(Debug, PartialEq)]
 pub enum Heard {
     /// Something was said to Luna, and it is not clear what.
@@ -21,15 +25,18 @@ pub enum Heard {
         unsure: bool,
         /// A piece of it could not be written.
         lost: bool,
+        /// With no "ei luna", after an answer: it may be the TV.
+        follow_up: bool,
     },
 }
 
 impl Heard {
     /// What the model reads: what it has to know, and what was said. `now`: what is going on.
     pub fn with_notes(&self, now: &[&str]) -> String {
-        let Heard::Ask { text, unsure, lost } = self else { return String::new() };
+        let Heard::Ask { text, unsure, lost, follow_up } = self else { return String::new() };
+        let open = follow_up.then_some(OPEN);
         let doubt = if *lost { Some("faltou um pedaço") } else { unsure.then_some("transcrição incerta") };
-        now.iter().copied().chain(doubt).map(|n| format!("[{n}]\n")).collect::<String>() + text
+        now.iter().copied().chain(open).chain(doubt).map(|n| format!("[{n}]\n")).collect::<String>() + text
     }
 }
 
@@ -62,13 +69,19 @@ fn hear(pieces: &[Value]) -> Heard {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[\s,]*\bei,? luna\b[\s,]*").unwrap());
     let last = &pieces[pieces.len() - 1];
     let whole = last["full_text"].as_str().or(last["text"].as_str()).unwrap_or_default();
-    let text = NAME.replace_all(whole, " ").trim().to_string();
+    let mut text = NAME.replace_all(whole, " ").trim().to_string();
+    if last["called_later"] == true {
+        // what came before the name may be the TV: with the name there, it is clear what is for Luna
+        let parts: Vec<&str> = NAME.split(whole).map(str::trim).filter(|p| !plain(p).is_empty()).collect();
+        text = parts.join(" Ei Luna, ");
+    }
+    let follow_up = last["follow_up"] == true;
     if last["doubtful"] == true || plain(&text).is_empty() {
-        return if last["follow_up"] == true { Heard::Ignore } else { Heard::Repeat };
+        return if follow_up { Heard::Ignore } else { Heard::Repeat };
     }
     // the last line has the confidence of the last piece alone
     let confidence = pieces.iter().filter_map(|p| p["confidence"].as_f64()).reduce(f64::min).unwrap_or(0.0);
-    Heard::Ask { text, unsure: confidence < UNSURE, lost: last["failed_parts"].as_u64().unwrap_or(0) > 0 }
+    Heard::Ask { text, unsure: confidence < UNSURE, lost: last["failed_parts"].as_u64().unwrap_or(0) > 0, follow_up }
 }
 
 #[cfg(test)]
@@ -76,7 +89,7 @@ mod tests {
     use super::*;
 
     fn ask(text: &str, unsure: bool, lost: bool) -> Option<Heard> {
-        Some(Heard::Ask { text: text.into(), unsure, lost })
+        Some(Heard::Ask { text: text.into(), unsure, lost, follow_up: false })
     }
 
     #[test]
@@ -94,11 +107,28 @@ mod tests {
     }
 
     #[test]
+    fn called_after_something_else() {
+        let line = |text: &str| {
+            let line = r#"{"transcript": true, "final": true, "part": 1, "called_later": true, "confidence": 0.9, "text": "X"}"#;
+            Ear::default().line(&line.replace('X', text))
+        };
+        let tv = "E agora, o esporte. Ei Luna, que horas são?";
+        assert_eq!(line(tv), ask(tv, false, false));
+        // with nothing before it, or after it, there is only one thing said
+        for (text, clean) in [("Ei, Luna, que horas são?", "que horas são?"), ("Mais um pouco, ei Luna.", "Mais um pouco")] {
+            assert_eq!(line(text), ask(clean, false, false));
+        }
+        assert_eq!(line("Ei Luna."), Some(Heard::Repeat));
+    }
+
+    #[test]
     fn what_the_model_reads() {
-        let read = |unsure, lost, now: &[&str]| Heard::Ask { text: "Oi.".into(), unsure, lost }.with_notes(now);
-        assert_eq!(read(false, false, &[]), "Oi.");
-        assert_eq!(read(true, false, &["escuta aberta"]), "[escuta aberta]\n[transcrição incerta]\nOi.");
-        assert_eq!(read(true, true, &[]), "[faltou um pedaço]\nOi.");
+        let read = |unsure, lost, follow_up, now: &[&str]| {
+            Heard::Ask { text: "Oi.".into(), unsure, lost, follow_up }.with_notes(now)
+        };
+        assert_eq!(read(false, false, false, &[]), "Oi.");
+        assert_eq!(read(true, false, true, &["agora: x"]), format!("[agora: x]\n[{OPEN}]\n[transcrição incerta]\nOi."));
+        assert_eq!(read(true, true, false, &[]), "[faltou um pedaço]\nOi.");
     }
 
     #[test]
@@ -113,7 +143,10 @@ mod tests {
     fn noise_and_nothing() {
         let noise = r#"{"transcript": true, "final": true, "part": 1, "text": "Hum.", "confidence": 0.3, "doubtful": true}"#;
         assert_eq!(Ear::default().line(noise), Some(Heard::Repeat));
-        assert_eq!(Ear::default().line(&noise.replace("true}", "true, \"follow_up\": true}")), Some(Heard::Ignore));
+        let follow_up = noise.replace("\"part\": 1", "\"part\": 1, \"follow_up\": true");
+        assert_eq!(Ear::default().line(&follow_up), Some(Heard::Ignore));
+        let clear = follow_up.replace(", \"doubtful\": true", "");
+        assert_eq!(Ear::default().line(&clear), Some(Heard::Ask { text: "Hum.".into(), unsure: true, lost: false, follow_up: true }));
         for nothing in [r#""error": "the model gave no text""#, r#""text": "Ei Luna.", "confidence": 0.9"#] {
             let line = format!("{{\"transcript\": true, \"final\": true, \"part\": 1, {nothing}}}");
             assert_eq!(Ear::default().line(&line), Some(Heard::Repeat), "{line}");

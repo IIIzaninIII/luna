@@ -209,9 +209,11 @@ pub mod tests {
             }
             let mut body = vec![0; size];
             from.read_exact(&mut body).unwrap();
-            // in small pieces, as the network may do
+            // in small pieces, as the network may do. Who asked leaves at the end of the answer, before the last of them
             for piece in answer.as_bytes().chunks(7) {
-                stream.write_all(piece).unwrap();
+                if stream.write_all(piece).is_err() {
+                    break;
+                }
             }
             head + &String::from_utf8(body).unwrap()
         };

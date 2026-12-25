@@ -25,6 +25,13 @@ After the trigger it waits up to 4 s for speech (else `no_speech`). Once speech 
   moment in the first 3 s), the command ends (`background`), and its WAV goes up to 2 s after that voice;
 - the WAV keeps 300 ms before the speech and 100 ms after it.
 
+With no trigger, after an answer (`Cutter::follow_up`, which `luna_engine --mic` calls when stdin asks), it waits as long as it
+is told, and everything above is the same, but for this:
+- it is still the voice of the last command: speech opens it only with 128 ms within 12 dB of that voice;
+- speech that began up to 1 s before is heard from its start, but not from before the end of the last command;
+- after 10 s of speech with no end it is given up (`max`, with no WAV): people on TV, or talking to each other;
+- a trigger in the middle makes it a command, with all that was said, marked `called_later`. Without one it is `follow_up`.
+
 Nearly every value is an option (`luna_vad --help`).
 
 ## Use

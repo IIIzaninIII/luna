@@ -20,7 +20,7 @@ mod silero;
 mod smart_turn;
 pub mod wav;
 
-pub use command::{Cutter, Cut, Event, Params, Reason};
+pub use command::{Called, Cut, Cutter, Event, Params, Reason};
 pub use silero::{SileroVad, VAD_HOP, VadLight};
 pub use smart_turn::{N_FRAMES, SmartTurn, TURN_WINDOW, WhisperMel};
 

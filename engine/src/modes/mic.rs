@@ -1,6 +1,6 @@
 //! --mic: the microphone, live.
 
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use luna_common::onnx::environment;
@@ -29,6 +29,28 @@ fn lose(cmd: &mut Option<luna_vad::Cutter>, out: &mut Option<CommandOut>) -> Res
         }
     }
     Ok(())
+}
+
+/// For how long a line of stdin asks to listen with no "ei luna".
+fn follow_up(line: &str) -> Option<f32> {
+    let wait_s = line.trim().strip_prefix("follow_up ")?.parse().ok()?;
+    (0.0..=60.0).contains(&wait_s).then_some(wait_s)
+}
+
+/// What luna_brain asks on stdin. With nobody there, it only ends.
+fn orders() -> Result<Receiver<f32>, String> {
+    let (orders, queue) = channel();
+    let read = move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            match follow_up(&line) {
+                Some(wait_s) if orders.send(wait_s).is_err() => return,
+                Some(_) => {}
+                None => note!("{} warning: a line on stdin that is not \"follow_up S\", up to 60; ignored", process::now()),
+            }
+        }
+    };
+    std::thread::Builder::new().name("orders".into()).spawn(read).map_err(|e| format!("orders thread: {e}"))?;
+    Ok(queue)
 }
 
 /// Notices a microphone that gives nothing but zeros: on mute, or a headset that cuts the noise while nobody speaks.
@@ -68,6 +90,7 @@ pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), Strin
     let mut trigger = new_trigger(o, &env, false)?;
     let mut cmd = new_cutter(o, &env)?;
     let mut cmd_out = if cmd.is_some() { Some(CommandOut::new(o, &env, None)?) } else { None };
+    let follow_ups = if cmd.is_some() { orders()? } else { channel().1 };
     note!("{} model {} loaded; threshold {}", process::now(), o.model.display(), o.threshold);
     let mut audio16 = Vec::with_capacity(2 * FRAME);
     let mut block: Vec<i16> = Vec::with_capacity(2 * FRAME);
@@ -109,6 +132,7 @@ pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), Strin
         }
         let mut res = (cap.rate as usize != RATE).then(|| resample::Resampler::new(cap.rate));
         trigger.reset();
+        follow_ups.try_iter().for_each(drop); // from when there was no microphone
         let (mut window_max, mut window_samples) = (0f32, 0usize);
         let mut samples_since_open = 0usize;
         loop {
@@ -154,7 +178,11 @@ pub fn run(o: &Options, selector: Option<capture::Selector>) -> Result<(), Strin
                         }
                     }
                     if let (Some(c), Some(w)) = (cmd.as_mut(), cmd_out.as_mut()) {
-                        for ev in c.feed(&block)? {
+                        let mut events = c.feed(&block)?;
+                        if let Some(wait_s) = follow_ups.try_iter().last() {
+                            events.extend(c.follow_up(wait_s)?);
+                        }
+                        for ev in events {
                             w.emit(ev)?;
                         }
                     }
@@ -228,6 +256,14 @@ mod tests {
         assert_eq!(minutes(1, 1e-6), 0);
         assert_eq!(minutes(9, 0.0), 0);
         assert_eq!(minutes(20, 0.0), 1);
+    }
+
+    #[test]
+    fn the_orders_of_stdin() {
+        assert_eq!((follow_up("follow_up 5"), follow_up("follow_up 2.5\r")), (Some(5.0), Some(2.5)));
+        for line in ["", "follow_up", "follow_up -1", "follow_up 61", "follow_up NaN", "follow_up x", "ei luna 5"] {
+            assert_eq!(follow_up(line), None, "{line}");
+        }
     }
 
     #[test]
