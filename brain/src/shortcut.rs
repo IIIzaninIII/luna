@@ -6,6 +6,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::llm::Call;
+use crate::tools::{self, apps};
 
 /// Lower case, no accents, no punctuation.
 pub fn plain(text: &str) -> String {
@@ -38,7 +39,12 @@ pub fn number(said: &str) -> Option<u32> {
     if let Ok(n) = said.parse() {
         return Some(n);
     }
-    let said = if said == "catorze" { "quatorze" } else { said };
+    let said = match said {
+        "catorze" => "quatorze",
+        "uma" => "um",
+        "duas" => "dois",
+        _ => said,
+    };
     match said.split_once(" e ") {
         Some((ten, one)) => Some(tens(ten)? + find(&ONES, one).filter(|n| (1..10).contains(n))?),
         None if said == "cem" => Some(100),
@@ -65,7 +71,20 @@ static SENTENCES: LazyLock<Vec<(Regex, &str, Value)>> = LazyLock::new(|| {
         ("despausa|(continua|volta) a musica", "media", json!({"action": "play"})),
         ("proxima( musica)?|(pula|passa) (essa|esta)( musica)?", "media", json!({"action": "next"})),
         ("(volta (pra|para) )?(a )?musica anterior", "media", json!({"action": "previous"})),
-        ("(quais sao )?(os )?meus lembretes", "list_reminders", json!({})),
+        ("(quais sao )?(os )?meus lembretes|quanto (tempo )?falta (pro|para o|do|no) timer( acabar)?", "list_reminders", json!({})),
+        ("(cancela|cancele|para|tira) o timer", "cancel_reminder", json!({"which": "timer"})),
+        // none of these does it: Luna asks before
+        ("(desliga|desligue|desligar) o (computador|pc)( agora)?", "power", json!({"action": "off"})),
+        ("(reinicia|reinicie|reiniciar) o (computador|pc)( agora)?", "power", json!({"action": "restart"})),
+        ("(suspende|suspenda|suspender) o (computador|pc)( agora)?", "power", json!({"action": "sleep"})),
+        ("(fecha|feche) (tudo|todos os programas)", "close_app", json!({"name": "todos"})),
+        ("(cancela|cancele) o desligamento|nao desliga( mais)? o computador", "cancel_reminder", json!({"which": "desligamento"})),
+        (
+            "((coloca|bota|poe|cria|marca|faz|liga) )?(um )?(timer|temporizador) (de|pra|para|em) (?<time>.+)\
+             |(me )?avis[ae] (daqui a|em) (?<time2>.+)",
+            "timer",
+            json!({}),
+        ),
     ];
     list.into_iter().map(|(p, tool, args)| (Regex::new(&format!("^({p})$")).unwrap(), tool, args)).collect()
 });
@@ -88,7 +107,36 @@ pub fn find(text: &str) -> Option<Call> {
     if let Some(percent) = found.name("percent") {
         args["percent"] = number(percent.as_str()).filter(|n| *n <= 100)?.into();
     }
+    if let Some(time) = found.name("time").or(found.name("time2")) {
+        let seconds = tools::length(time.as_str())?;
+        for (unit, n) in [("hours", seconds / 3600), ("minutes", seconds / 60 % 60), ("seconds", seconds % 60)] {
+            if n > 0 {
+                args[unit] = n.into();
+            }
+        }
+    }
     Some((tool.to_string(), args))
+}
+
+/// "Abre o Chrome" or "fecha o Chrome", when there is only one program that it can be.
+pub fn program<'a>(text: &str, names: impl Iterator<Item = &'a str> + Clone) -> Option<Call> {
+    static PROGRAM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("^((?<open>abre|abra|abrir)|fecha|feche|fechar) ((o|a|os|as) )?(?<name>.+)$").unwrap());
+    let said = asked(text);
+    let found = PROGRAM.captures(&said)?;
+    let i = apps::pick(names.clone(), &found["name"])?;
+    let tool = if found.name("open").is_some() { "open_app" } else { "close_app" };
+    Some((tool.into(), json!({"name": names.clone().nth(i)?})))
+}
+
+/// While an alarm rings, what makes it stop.
+pub fn stops(text: &str) -> bool {
+    static STOP: LazyLock<Regex> = LazyLock::new(|| {
+        let what = "(o |esse |este |a )?(alarme|timer|som|barulho|lembrete|isso)";
+        let thanks = "ok|ta( bom)?|certo|obrigad[oa]|beleza|ja (vi|ouvi|sei|vou)|chega|silencio|quieta";
+        Regex::new(&format!("^((ja )?(para|pare|parar|desliga|desligue|cancela|pode parar)( {what})?|{thanks})$")).unwrap()
+    });
+    STOP.is_match(&asked(text))
 }
 
 /// What is clear only because of the last answer: "tá muito alto", when it was about the volume. In `before`, all that was
@@ -160,6 +208,25 @@ mod tests {
         let other = [said("volume"), vec![talk::user("Conta uma curiosidade."), talk::luna("O polvo tem três corações.")]].concat();
         for before in [vec![], said("datetime"), other] {
             assert_eq!(after(&before, "Tá muito alto."), None);
+        }
+    }
+
+    #[test]
+    fn timers_and_alarms() {
+        let timer = |args: Value| Some(("timer".to_string(), args));
+        assert_eq!(find("Coloca um timer de 10 minutos."), timer(json!({"minutes": 10})));
+        assert_eq!(find("Timer de uma hora e quinze."), timer(json!({"hours": 1, "minutes": 15})));
+        assert_eq!(find("Me avisa daqui a meia hora."), timer(json!({"minutes": 30})));
+        assert_eq!(find("Me avisa em noventa segundos."), timer(json!({"minutes": 1, "seconds": 30})));
+        for other in ["Timer de 8 minutos pro macarrão.", "Me avisa em casa.", "Coloca um timer.", "Timer de manhã."] {
+            assert_eq!(find(other), None, "{other}");
+        }
+        assert_eq!(find("Cancela o timer."), Some(("cancel_reminder".into(), json!({"which": "timer"}))));
+        for text in ["Para.", "Luna, para o alarme!", "Pode parar.", "Tá bom, Luna.", "Desliga isso.", "Obrigado."] {
+            assert!(stops(text), "{text}");
+        }
+        for text in ["Para de falar disso.", "Para amanhã.", "Desliga o computador.", "Mais cinco minutos.", ""] {
+            assert!(!stops(text), "{text}");
         }
     }
 

@@ -11,8 +11,9 @@ use crate::persona::INSTRUCTIONS;
 
 /// After this long with nothing said, it is another conversation.
 const OVER: Duration = Duration::from_secs(10 * 60);
-/// About 3 thousand tokens, of the 8 thousand that the model has for everything.
-const MOST: usize = 12_000;
+/// About 2500 tokens, of the 8 thousand that the model has for everything: the instructions, the tools and the names of the
+/// programs take almost 4.
+const MOST: usize = 10_000;
 
 pub fn user(text: &str) -> Value {
     json!({"role": "user", "content": text})

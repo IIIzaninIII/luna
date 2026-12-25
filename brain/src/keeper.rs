@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::llm::Address;
 use crate::room::{self, Screen};
 use crate::server::{Model, SMALL, Server};
+use crate::tools::Tools;
 
 const UNUSED: Duration = Duration::from_secs(15 * 60);
 /// What falls sooner than this would only fall again.
@@ -27,7 +28,7 @@ pub enum Why {
 }
 
 enum State {
-    Open(Server),
+    Open(Server, &'static Model),
     Closed(Why, Instant),
 }
 
@@ -65,7 +66,9 @@ pub struct Keeper {
     state: State,
     /// The instructions and a first message.
     first: Vec<Value>,
-    pub tools: Value,
+    tools: Arc<Tools>,
+    /// What the model knows of them.
+    pub list: Value,
     screen: Screen,
     called: Instant,
     /// How many times in a row it had no answer.
@@ -75,9 +78,9 @@ pub struct Keeper {
 }
 
 impl Keeper {
-    pub fn new(first: Vec<Value>, tools: Value, ear: Arc<AtomicU32>) -> Keeper {
-        let (now, screen) = (Instant::now(), Screen::default());
-        Keeper { state: State::Closed(Why::Unused, now), first, tools, screen, called: now, failures: 0, ear }
+    pub fn new(first: Vec<Value>, tools: Arc<Tools>, ear: Arc<AtomicU32>) -> Keeper {
+        let (now, screen, list) = (Instant::now(), Screen::default(), tools.list());
+        Keeper { state: State::Closed(Why::Unused, now), first, tools, list, screen, called: now, failures: 0, ear }
     }
 
     /// Opens or closes it, if it is time to. To be asked every few seconds, and when somebody calls.
@@ -86,7 +89,7 @@ impl Keeper {
             self.called = Instant::now();
         }
         let seen = match &mut self.state {
-            State::Open(server) => {
+            State::Open(server, _) => {
                 if server.fell() {
                     Seen::Fell(server.since.elapsed())
                 } else {
@@ -125,9 +128,11 @@ impl Keeper {
         let Some(model) = Model::choose(free) else { return self.close(Why::Missing) };
         note!("{} opening {}, with {} GiB of memory", process::now(), model.name, free >> 30);
         send("{\"model\": \"loading\"}")?;
-        match Server::open(model, &self.first, &self.tools, || self.screen.full()) {
+        // some programs may be new
+        self.list = self.tools.list();
+        match Server::open(model, &self.first, &self.list, || self.screen.full()) {
             Ok(Some(server)) => {
-                self.state = State::Open(server);
+                self.state = State::Open(server, model);
                 self.called = Instant::now();
                 send(&format!("{{\"model\": \"ready\", \"small\": {}}}", model.name == SMALL.name))
             }
@@ -139,9 +144,10 @@ impl Keeper {
         }
     }
 
-    pub fn model(&self) -> Result<Address, Why> {
+    /// Where it is, and which.
+    pub fn model(&self) -> Result<(Address, &'static Model), Why> {
         match &self.state {
-            State::Open(server) => Ok(server.address.clone()),
+            State::Open(server, model) => Ok((server.address.clone(), model)),
             State::Closed(why, _) => Err(*why),
         }
     }
@@ -154,7 +160,7 @@ impl Keeper {
     pub fn failed(&mut self) -> bool {
         // the connection ends a little before the process
         std::thread::sleep(Duration::from_millis(200));
-        let State::Open(server) = &mut self.state else { return false };
+        let State::Open(server, _) = &mut self.state else { return false };
         let fell = server.fell();
         self.failures += 1;
         if self.failures == 2 {

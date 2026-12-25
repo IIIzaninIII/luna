@@ -27,7 +27,6 @@ fn tool(name: &str, description: &str, required: &[&str], properties: &[(&str, V
 
 /// `apps`: the programs that can be opened. With none, it takes any name.
 pub fn all(apps: &[&str]) -> Value {
-    let closing: Vec<&str> = if apps.is_empty() { vec![] } else { apps.iter().copied().chain(["todos"]).collect() };
     json!([
         tool(
             "datetime",
@@ -48,7 +47,8 @@ pub fn all(apps: &[&str]) -> Value {
         ]),
         tool("open_app", "Abre um programa instalado.", &["name"], &[("name", text("O programa", apps))]),
         tool("close_app", "Fecha um programa. O usuário confirma antes, em outra pergunta que não é sua.", &["name"], &[
-            ("name", text("O programa, ou \"todos\"", &closing)),
+            // not the list again: it is long, and what matters is what is open
+            ("name", text("O programa, com o nome que ele tem em open_app, ou \"todos\"", &[])),
         ]),
         tool("media", "Controla o que já está tocando.", &["action"], &[
             ("action", text("play: continua; info: diz que música é", &["play", "pause", "next", "previous", "info"])),

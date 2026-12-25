@@ -70,14 +70,20 @@ pub fn think(
             messages[last]["reasoning_content"] = reasoning.into();
         }
         out.exchange.extend(turn);
-        done.extend(results.iter().map(|r| tools::plain(r)));
+        done.extend(results.iter().map(|r| tools::plain_result(r)));
         // what the program says is enough, and faster
-        if !calls.iter().any(|c| tools::goes_on(&c.0)) {
+        if !calls.iter().any(|c| tools::goes_on(&c.0)) || results.iter().any(|r| tools::is_question(r)) {
             break;
         }
     }
     if done.is_empty() {
         return Err("no text and no tool".into());
+    }
+    // of the questions, the last one has all of what they were about. It comes after what was done
+    if let Some(i) = done.iter().rposition(|d| tools::is_question(d)) {
+        let question = done.remove(i);
+        done.retain(|d| !tools::is_question(d));
+        done.push(question);
     }
     let answer = done.join(" ");
     out.exchange.push(talk::luna(&answer));

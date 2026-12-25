@@ -5,7 +5,7 @@ use luna_common::process::local_time;
 use super::day::Day;
 
 /// "14h05".
-fn time(hour: u16, minute: u16) -> String {
+pub fn time(hour: u16, minute: u16) -> String {
     if minute == 0 { format!("{hour}h") } else { format!("{hour}h{minute:02}") }
 }
 

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use luna_common::{files, process};
 use serde_json::Value;
 
+use crate::heard;
 use crate::llm::{self, Address};
 
 #[derive(Debug)]
@@ -18,6 +19,8 @@ pub struct Model {
     pub name: &'static str,
     file: &'static str,
     args: &'static [&'static str],
+    /// What it is told when nobody called Luna.
+    pub open: &'static str,
 }
 
 /// What did best in `brain_bench/`, and as it did: little reasoning, and the part of the file that guesses the next words,
@@ -26,12 +29,14 @@ pub const BEST: Model = Model {
     name: "qwen4-35b",
     file: "Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf",
     args: &["--reasoning-effort", "low", "--spec-type", "draft-mtp", "--reasoning-budget", "400"],
+    open: heard::OPEN,
 };
 /// Almost as good and slower, all on the GPU: 0.8 GiB of memory, and not 8.
 pub const SMALL: Model = Model {
     name: "gemma-4-12b",
     file: "gemma-4-12b-it-qat-q4_0.gguf",
     args: &["--reasoning-budget", "200"],
+    open: heard::OPEN_SMALL,
 };
 /// What has to be free for the best one and the ear: it was measured with that, and there was nothing left.
 const NEEDS: u64 = 12 << 30;

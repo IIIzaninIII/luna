@@ -2,9 +2,9 @@
 //! understanding its lines.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -73,6 +73,8 @@ pub struct Heard {
     pub microphone: String,
     /// Nothing but zeros comes from the microphone.
     pub mute: bool,
+    /// The alarm of a timer or of a reminder, that nobody stopped yet.
+    pub alarm: bool,
     pub entries: VecDeque<Entry>,
     /// The pieces of a long speech so far.
     pub partial: String,
@@ -149,6 +151,8 @@ impl Heard {
             // it fell, and the line of the microphone will tell that it is back
             self.status = Status::Loading;
             self.partial.clear();
+        } else if let Some(alarm) = v["alarm"].as_bool() {
+            self.alarm = alarm;
         } else if is("answer") {
             self.thought();
             let text = v["text"].as_str().unwrap_or_default();
@@ -182,7 +186,7 @@ impl Heard {
 
     fn end(&mut self, program: &str, code: Option<i32>) {
         self.partial.clear();
-        self.model = Model::Fine;
+        (self.model, self.alarm) = (Model::Fine, false);
         self.status = match self.error.take() {
             Some(e) if e.contains("is already running") => Status::AlreadyRunning,
             Some(e) => Status::Failed(e),
@@ -200,6 +204,7 @@ struct Running {
     /// Its name, with no extension.
     program: String,
     child: Child,
+    orders: Option<ChildStdin>,
     lines: Receiver<Line>,
 }
 
@@ -232,7 +237,7 @@ impl Engine {
         self.heard.with_text = args.contains(&"--text");
         self.heard.error = None;
         let mut command = Command::new(program);
-        command.args(args).current_dir(home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.args(args).current_dir(home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = match win::spawn(&mut command) {
             Ok(child) => child,
             Err(e) => return self.heard.status = Status::Failed(format!("{}: {e}", program.display())),
@@ -242,7 +247,16 @@ impl Engine {
         read(child.stderr.take().unwrap(), Line::Err, send, repaint);
         self.heard.status = Status::Loading;
         let program = program.file_stem().unwrap_or_default().to_string_lossy().into();
-        self.running = Some(Running { program, child, lines });
+        let orders = child.stdin.take();
+        self.running = Some(Running { program, child, orders, lines });
+    }
+
+    /// Stops the alarm.
+    pub fn quiet(&mut self) {
+        if let Some(orders) = self.running.as_mut().and_then(|r| r.orders.as_mut()) {
+            // an error: it ended, and the alarm with it
+            let _ = orders.write_all(b"quiet\n");
+        }
     }
 
     pub fn stop(&mut self) {
@@ -256,6 +270,7 @@ impl Engine {
         }
         (self.heard.status, self.heard.mute, self.heard.model) = (Status::Stopped, false, Model::Fine);
         self.heard.partial.clear();
+        self.heard.alarm = false;
     }
 
     pub fn on(&self) -> bool {
@@ -335,6 +350,27 @@ mod tests {
         h.out(r#"{"det": true, "pos": 1, "score": 0.5}"#);
         h.out(r#"{"answer": true, "text": "Oi!"}"#);
         assert_eq!(h.status, Status::Hearing);
+    }
+
+    #[test]
+    fn an_alarm() {
+        let mut h = heard(true);
+        h.out(r#"{"answer": true, "text": "Acabou o timer de 1 minuto."}"#);
+        h.out(r#"{"alarm": true}"#);
+        assert!(h.alarm && h.entries.len() == 1);
+        h.out(r#"{"alarm": false}"#);
+        assert!(!h.alarm);
+        h.out(r#"{"alarm": true}"#);
+        h.end("luna_brain", Some(1));
+        assert!(!h.alarm);
+        // what is said to stop it is what the brain reads
+        let mut e = Engine::default();
+        e.start(&win::system32("findstr.exe"), &std::env::temp_dir(), &["/n", "quiet"], || {});
+        e.quiet();
+        let mut r = e.running.take().unwrap();
+        drop(r.orders.take());
+        assert!(matches!(r.lines.recv_timeout(Duration::from_secs(5)), Ok(Line::Out(line)) if line == "1:quiet"));
+        let _ = r.child.wait();
     }
 
     #[test]

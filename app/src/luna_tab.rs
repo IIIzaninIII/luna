@@ -206,6 +206,9 @@ impl App {
             ui.painter().circle_filled(dot.center(), 6.0, color);
             ui.add(egui::Label::new(RichText::new(text).size(16.0)).wrap());
         });
+        if self.engine.heard.alarm && Self::big(ui, self.say("Stop the alarm", "Parar o alarme")) {
+            self.engine.quiet();
+        }
         let (.., help) = self.status();
         if !help.is_empty() {
             ui.label(help);
@@ -216,8 +219,8 @@ impl App {
         let few = match self.engine.heard.model {
             Model::Fine => "",
             Model::Loading => self.say(
-                "The language model is opening. Until then, only the time, the date and the volume.",
-                "O modelo de linguagem está abrindo. Até lá, só a hora, a data e o volume.",
+                "The language model is opening. Until then, only the simplest requests.",
+                "O modelo de linguagem está abrindo. Até lá, só os pedidos mais simples.",
             ),
             Model::Small => self.say(
                 "There is little free memory: the smaller language model is open, which takes longer to answer.",
@@ -228,12 +231,12 @@ impl App {
                 "O modelo de linguagem está fechado, para deixar a placa de vídeo livre. Ele volta quando você chamar a Luna, fora da tela cheia.",
             ),
             Model::Missing => self.say(
-                "The language model is not here: only the time, the date and the volume.",
-                "O modelo de linguagem não está aqui: só a hora, a data e o volume.",
+                "The language model is not here: only the simplest requests.",
+                "O modelo de linguagem não está aqui: só os pedidos mais simples.",
             ),
             Model::Failed => self.say(
-                "The language model did not open: only the time, the date and the volume. The reason is in Details.",
-                "O modelo de linguagem não abriu: só a hora, a data e o volume. O motivo está em Detalhes.",
+                "The language model did not open: only the simplest requests. The reason is in Details.",
+                "O modelo de linguagem não abriu: só os pedidos mais simples. O motivo está em Detalhes.",
             ),
         };
         if self.engine.heard.model == Model::Failed {

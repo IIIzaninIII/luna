@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml/badge.svg)](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml)
 
-A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna does little**: say "ei luna"
-and talk to her, or ask for the time, the date or another volume, and the answer appears in writing. Opening programs,
-music and reminders come next, in this repository.
+A local voice assistant in Brazilian Portuguese, for Windows. Say "ei luna" and talk to her, or ask for the time, the
+date, another volume, a program, a timer or a reminder: the answer appears in writing. Music comes next, in this
+repository.
 
 Nothing leaves the computer: the microphone, the models and the text all stay on it. Only the language model uses the GPU,
 and it leaves it to games.
@@ -20,9 +20,19 @@ One program, `luna_engine` (Rust), listens 24 hours a day:
 | 3. what was said | Cohere Transcribe 2 on the CPU, with a confidence and a list of names | [`stt/`](stt) |
 
 Another program, `luna_brain`, opens it, does what was said and answers ([`brain/`](brain)). It does whole sentences like
-"que horas são?", "que dia é hoje?", "volume em 30" and "tira o som" by itself, at once. Everything else goes to a language
-model in this computer, Qwen4 35B in llama.cpp, which also talks and remembers the last minutes. For now it can only tell
-the time and the date and change the volume: of the rest, it says that it does not know how yet.
+"que horas são?", "volume em 30", "abre a calculadora" and "timer de 10 minutos" by itself, at once. Everything else goes to
+a language model in this computer, Qwen4 35B in llama.cpp, which also talks and remembers the last minutes. Of music, it
+says that it does not know how yet.
+
+- **Programs**: it opens those of the Start menu, and closes them as their own button does. What has something to save
+  still asks.
+- **Timers and reminders** ("me avisa em 20 minutos", "me lembra amanhã às nove de ligar pro dentista"): a notification of
+  Windows and a sound, until "para", "ei luna" or the button in the window. They outlive a restart, and what was missed
+  with Luna closed is told when she opens; while she is closed, nothing rings.
+- **What cannot be undone** (closing programs, erasing all the reminders, turning the computer off, restarting it or
+  putting it to sleep) waits for its own word, "pode fechar" or "pode desligar", in the next 30 seconds. "Sim" is not
+  enough, and neither is a text that Luna is not sure of. The model can only ask for it: in the code, what does it needs a
+  value that only that word makes.
 
 After each answer Luna listens for 5 seconds more with no "ei luna": "volume em 30", and then "mais um pouco". Only a voice
 about as loud as the last command counts, a speech of more than 10 seconds with no end is given up, and what is noise or
@@ -94,8 +104,8 @@ Say "ei luna" and a command. The text is in the `transcript` line:
 The Settings tab has the microphone, the speech model, how easily "ei luna" wakes it, the pauses, the TV, the recordings
 and the names. The rest is under Advanced. Saving opens Luna again with them.
 
-They go to `settings.json`, in this folder (git ignores it), with only what is not the default. `luna_engine --mic` reads
-the file when it opens. With that file:
+They go to `settings.json`, in this folder (git ignores it, as it does `reminders.json`, where the reminders are), with
+only what is not the default. `luna_engine --mic` reads the file when it opens. With that file:
 
 - `--mic` alone is enough: the text comes unless you turned it off.
 - What you give on the command line wins, and `--no-settings` ignores the file.

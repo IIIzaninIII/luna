@@ -13,10 +13,18 @@ use crate::persona::INSTRUCTIONS;
 use crate::server::{BEST, SMALL, Server};
 use crate::{shortcut, talk, think, tools};
 
+/// The programs of the cases.
 const APPS: [&str; 12] = [
     "Bloco de Notas", "Calculadora", "Chrome", "Configurações", "E-mail", "Excel", "Explorador de Arquivos", "PowerPoint",
     "Spotify", "Steam", "Word", "YouTube",
 ];
+
+/// Among as many others as a computer has: names that everybody knows, and games that do not exist.
+fn apps() -> Vec<&'static str> {
+    let mut out: Vec<&str> = include_str!("../brain_bench/apps.txt").lines().chain(APPS).collect();
+    out.sort_by_key(|n| shortcut::plain(n));
+    out
+}
 
 fn result(call: &Call) -> String {
     match call.0.as_str() {
@@ -48,7 +56,7 @@ fn before(case: &Value) -> Vec<Value> {
     out
 }
 
-fn answer(case: &Value, model: &Address, tools: &Value) -> Value {
+fn answer(case: &Value, model: &Address, open: &str, tools: &Value) -> Value {
     let mut ear = Ear::default();
     let mut lines = case["lines"].as_array().cloned().unwrap_or_default();
     if let (Some(last), true) = (lines.last_mut(), case["follow_up"] == true) {
@@ -79,7 +87,7 @@ fn answer(case: &Value, model: &Address, tools: &Value) -> Value {
         decided.get_or_insert(start.elapsed().as_secs_f64());
         reply
     };
-    let thought = think::think(before(case), &heard.with_notes(&notes), text, &mut ask, &mut result);
+    let thought = think::think(before(case), &heard.with_notes(&notes, open), text, &mut ask, &mut result);
     out["decide_s"] = decided.into();
     match thought {
         Ok(t) => {
@@ -103,15 +111,17 @@ pub fn run(file: &Path, small: bool) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let cases = text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display())));
     let cases: Vec<Value> = cases.collect::<Result<_, _>>()?;
-    let tools = tools::list::all(&APPS);
+    let tools = tools::list::all(&apps());
     let first = [before(&json!({})), vec![talk::user("Oi.")]].concat();
-    let server = Server::open(if small { &SMALL } else { &BEST }, &first, &tools, || false)?.ok_or("it gave up")?;
-    cases.iter().try_for_each(|case| send(&answer(case, &server.address, &tools).to_string()))
+    let model = if small { &SMALL } else { &BEST };
+    let server = Server::open(model, &first, &tools, || false)?.ok_or("it gave up")?;
+    cases.iter().try_for_each(|case| send(&answer(case, &server.address, model.open, &tools).to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::heard::OPEN;
 
     #[test]
     fn a_case_with_everything() {
@@ -123,7 +133,7 @@ mod tests {
         use crate::llm::tests::{delta, end, events, server};
         let call = |name: &str| events(&[delta(json!({"tool_calls": [{"index": 0, "function": {"name": name, "arguments": "{}"}}]})), end("tool_calls")]);
         let (address, asked) = server(vec![call("cancel_reminder"), call("timer")]);
-        let out = answer(&case, &address, &tools::list::all(&APPS));
+        let out = answer(&case, &address, OPEN, &tools::list::all(&APPS));
         assert_eq!(out["turns"], json!([[["cancel_reminder", {}]], [["timer", {}]]]));
         assert_eq!((&out["act"], &out["sure"], &out["finish"]), (&json!("ask"), &json!(false), &json!("stop")));
         let asked = asked.join().unwrap();
@@ -139,11 +149,11 @@ mod tests {
             "lines": [{"transcript": true, "final": true, "part": 1, "text": "Tá muito alto.", "confidence": 0.9}],
         });
         let (address, asked) = crate::llm::tests::server(vec![]);
-        let out = answer(&case, &address, &json!([]));
+        let out = answer(&case, &address, OPEN, &json!([]));
         assert_eq!((&out["turns"], &out["shortcut"]), (&json!([[["volume", {"action": "down"}]]]), &json!(true)));
         // whoever says "ei luna" may mean something else, and has the model
         case["follow_up"] = false.into();
-        assert_eq!(answer(&case, &address, &json!([]))["shortcut"], Value::Null);
+        assert_eq!(answer(&case, &address, OPEN, &json!([]))["shortcut"], Value::Null);
         drop(asked);
     }
 }

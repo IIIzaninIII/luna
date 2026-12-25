@@ -10,9 +10,13 @@ use crate::shortcut::plain;
 /// Below this confidence, the text may be wrong.
 const UNSURE: f64 = 0.85;
 
-/// With only the first two words, which the instructions explain, "agora abaixa um pouco" was often taken for the TV.
+/// With only the first two words, which the instructions explain, "agora abaixa um pouco" was often taken for the TV. Each
+/// model has the one that it understood best: with this one, the smaller answered 9 of 27 things that the TV said.
 pub const OPEN: &str = "escuta aberta: se continua a conversa ou é um pedido que você atende, é com você. Se é a TV ou outra \
                         pessoa, chame ignore";
+/// And with this one, 4 of 27.
+pub const OPEN_SMALL: &str = "escuta aberta: ninguém chamou você. Pode ser a TV ou outra pessoa: nesse caso, chame ignore e não \
+                              escreva nada. Só responda se a fala continua a conversa ou é um pedido que você atende";
 
 #[derive(Debug, PartialEq)]
 pub enum Heard {
@@ -31,10 +35,10 @@ pub enum Heard {
 }
 
 impl Heard {
-    /// What the model reads: what it has to know, and what was said. `now`: what is going on.
-    pub fn with_notes(&self, now: &[&str]) -> String {
+    /// What the model reads: what it has to know, and what was said. `now`: what is going on. `open`: when nobody called.
+    pub fn with_notes(&self, now: &[&str], open: &str) -> String {
         let Heard::Ask { text, unsure, lost, follow_up } = self else { return String::new() };
-        let open = follow_up.then_some(OPEN);
+        let open = follow_up.then_some(open);
         let doubt = if *lost { Some("faltou um pedaço") } else { unsure.then_some("transcrição incerta") };
         now.iter().copied().chain(open).chain(doubt).map(|n| format!("[{n}]\n")).collect::<String>() + text
     }
@@ -124,7 +128,7 @@ mod tests {
     #[test]
     fn what_the_model_reads() {
         let read = |unsure, lost, follow_up, now: &[&str]| {
-            Heard::Ask { text: "Oi.".into(), unsure, lost, follow_up }.with_notes(now)
+            Heard::Ask { text: "Oi.".into(), unsure, lost, follow_up }.with_notes(now, OPEN)
         };
         assert_eq!(read(false, false, false, &[]), "Oi.");
         assert_eq!(read(true, false, true, &["agora: x"]), format!("[agora: x]\n[{OPEN}]\n[transcrição incerta]\nOi."));

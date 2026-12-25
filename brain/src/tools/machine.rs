@@ -1,0 +1,443 @@
+//! What Luna does to this computer. The tests have another one, which does nothing and writes down what it was asked.
+
+use std::ffi::c_void;
+use std::path::Path;
+use std::ptr::null;
+use std::time::{Duration, Instant};
+
+use luna_common::{note, process};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IDispatch, IServiceProvider};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PSGetPropertyKeyFromName, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellItem, IShellItem2,
+    IShellWindows, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SID_STopLevelBrowser,
+    SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+};
+use windows::core::{BSTR, Interface, PWSTR, w};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HWND, LPARAM};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_LOOP, SND_NODEFAULT};
+use windows_sys::Win32::Security::{
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIVILEGES,
+};
+use windows_sys::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows_sys::Win32::System::Power::SetSuspendState;
+use windows_sys::Win32::System::Shutdown::{EWX_POWEROFF, EWX_REBOOT, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+use windows_sys::Win32::UI::Shell::{
+    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow,
+    GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE, IDI_INFORMATION, IsIconic, IsWindowVisible,
+    LoadIconW, PM_REMOVE, PeekMessageW, PostMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WM_CLOSE,
+    WS_EX_TOOLWINDOW,
+};
+
+use super::apps::{App, Window};
+use super::confirm::{Power, Yes};
+
+/// How long the window of a program may take to appear.
+const OPENS: Duration = Duration::from_secs(10);
+/// With no new window until then, it was already open.
+const THERE: Duration = Duration::from_secs(2);
+/// How long a program has to close, before it is said that it did not.
+const CLOSES: Duration = Duration::from_secs(3);
+/// A notification goes away with its icon, by the clock.
+const SHOWN: Duration = Duration::from_secs(30);
+
+pub trait Machine: Send + Sync {
+    fn volume(&self, action: &str, percent: Option<u64>) -> Result<String, String>;
+    /// All that is in the Start menu.
+    fn apps(&self) -> Result<Vec<App>, String>;
+    fn open(&self, app: &App) -> Result<(), String>;
+    /// The file of the program that opens a page.
+    fn browser(&self) -> String;
+    /// The windows of programs, but for those of Luna.
+    fn windows(&self) -> Vec<Window>;
+    /// Asks them to close, as their own button does, and says how many did: a program may ask whether to save.
+    fn close(&self, windows: &[Window], yes: &Yes) -> usize;
+    fn power(&self, how: Power, yes: &Yes) -> Result<(), String>;
+    fn notify(&self, text: &str);
+    /// The sound of an alarm, until it is told to stop.
+    fn ring(&self, on: bool);
+}
+
+/// This computer.
+pub struct Windows {
+    /// For the tests, which are not to be heard.
+    silent: bool,
+}
+
+impl Windows {
+    pub fn new() -> Windows {
+        Windows { silent: std::env::var_os("LUNA_SILENT").is_some() }
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+fn narrow(text: &[u16]) -> String {
+    String::from_utf16_lossy(&text[..text.iter().position(|c| *c == 0).unwrap_or(text.len())])
+}
+
+fn com() -> windows::core::Result<()> {
+    // already done in this thread is not an error
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
+}
+
+fn taken(text: PWSTR) -> String {
+    unsafe {
+        let out = text.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(text.0 as *const c_void));
+        out
+    }
+}
+
+fn menu() -> windows::core::Result<Vec<App>> {
+    com()?;
+    let mut out = Vec::new();
+    unsafe {
+        let mut target = Default::default();
+        PSGetPropertyKeyFromName(w!("System.Link.TargetParsingPath"), &mut target)?;
+        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+        loop {
+            let mut one = [None];
+            if items.Next(&mut one, None).is_err() {
+                break;
+            }
+            let [Some(item)] = one else { break };
+            let name = |how: SIGDN| item.GetDisplayName(how).map(taken).unwrap_or_default();
+            let file = item.cast::<IShellItem2>().and_then(|i| i.GetString(&target)).map(taken).unwrap_or_default();
+            out.push(App { name: name(SIGDN_NORMALDISPLAY), id: name(SIGDN_PARENTRELATIVEPARSING), file });
+        }
+    }
+    Ok(out)
+}
+
+/// By the Explorer, and not from here: what this program opens ends with it, and has its environment.
+fn explorer(what: &str) -> windows::core::Result<()> {
+    com()?;
+    unsafe {
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        let (none, mut window) = (VARIANT::default(), 0);
+        let desktop: IDispatch = windows.FindWindowSW(&VARIANT::from(0), &none, SWC_DESKTOP, &mut window, SWFO_NEEDDISPATCH)?;
+        let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+        let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+        let shell: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
+        shell.ShellExecute(&BSTR::from(what), &none, &none, &none, &VARIANT::from(SW_SHOWNORMAL))
+    }
+}
+
+/// The windows of programs, the ones in front first.
+fn programs() -> Vec<Window> {
+    let mut list: Vec<HWND> = Vec::new();
+    unsafe { EnumWindows(Some(each), &raw mut list as LPARAM) };
+    let ours = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("Luna.exe"))).unwrap_or_default();
+    let one = |window: HWND| {
+        let (mut pid, mut title) = (0, [0; 512]);
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32);
+        }
+        let (file, id) = program(pid);
+        // the window's own comes first: many programs of the Store are in the window of another
+        let id = id_of(window).ok().filter(|i| !i.is_empty()).unwrap_or(id);
+        Window { handle: window as isize, title: narrow(&title), file, id }
+    };
+    list.into_iter().map(one).filter(|w| !w.title.is_empty() && Path::new(&w.file) != ours).collect()
+}
+
+/// Windows only lets a window come to the front if who asks for it has just had some input: this one moves nothing.
+fn to_front(window: HWND) {
+    unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        let mut nothing: INPUT = std::mem::zeroed();
+        nothing.r#type = INPUT_MOUSE;
+        SendInput(1, &nothing, size_of::<INPUT>() as i32);
+        SetForegroundWindow(window);
+    }
+}
+
+/// What was asked for by voice would open behind what the user has in front.
+fn bring(app: &App, before: &[Window]) {
+    let start = Instant::now();
+    while start.elapsed() < OPENS {
+        std::thread::sleep(Duration::from_millis(100));
+        let now = programs();
+        let new = now.iter().find(|w| !before.iter().any(|b| b.handle == w.handle));
+        let there = now.iter().find(|w| w.is_of(app)).filter(|_| start.elapsed() > THERE);
+        if let Some(w) = new.or(there) {
+            // some do come by themselves
+            std::thread::sleep(Duration::from_millis(300));
+            if unsafe { GetForegroundWindow() } != w.handle as HWND {
+                to_front(w.handle as HWND);
+            }
+            return;
+        }
+    }
+}
+
+/// The program of a process, and its AppUserModelID if it is one of the Store.
+fn program(pid: u32) -> (String, String) {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Default::default();
+        }
+        let (mut file, mut n) = ([0; 1024], 1024);
+        let file = if QueryFullProcessImageNameW(process, 0, file.as_mut_ptr(), &mut n) != 0 { narrow(&file) } else { String::new() };
+        let (mut id, mut n) = ([0; 256], 256);
+        let id = if GetApplicationUserModelId(process, &mut n, id.as_mut_ptr()) == ERROR_SUCCESS { narrow(&id) } else { String::new() };
+        CloseHandle(process);
+        (file, id)
+    }
+}
+
+/// The AppUserModelID that a window says it has.
+fn id_of(window: HWND) -> windows::core::Result<String> {
+    unsafe {
+        let mut key = Default::default();
+        PSGetPropertyKeyFromName(w!("System.AppUserModel.ID"), &mut key)?;
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(windows::Win32::Foundation::HWND(window))?;
+        Ok(store.GetValue(&key)?.to_string())
+    }
+}
+
+/// Whether the user sees it as the window of a program, as Alt+Tab does.
+fn is_program(window: HWND) -> bool {
+    // the desktop and the taskbar
+    const WINDOWS: [&str; 5] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"];
+    unsafe {
+        let (mut cloaked, mut class) = (0u32, [0; 64]);
+        DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
+        GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+        IsWindowVisible(window) != 0
+            && cloaked == 0
+            && GetWindow(window, GW_OWNER).is_null()
+            && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
+            && !WINDOWS.contains(&narrow(&class).as_str())
+    }
+}
+
+unsafe extern "system" fn each(window: HWND, list: LPARAM) -> i32 {
+    if is_program(window) {
+        unsafe { (*(list as *mut Vec<HWND>)).push(window) };
+    }
+    1
+}
+
+fn may_shut_down() -> Result<(), String> {
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) == 0 {
+            return Err(format!("OpenProcessToken: {}", GetLastError()));
+        }
+        let mut one: LUID_AND_ATTRIBUTES = std::mem::zeroed();
+        one.Attributes = SE_PRIVILEGE_ENABLED;
+        LookupPrivilegeValueW(null(), SE_SHUTDOWN_NAME, &mut one.Luid);
+        let all = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [one] };
+        AdjustTokenPrivileges(token, 0, &all, 0, std::ptr::null_mut(), std::ptr::null_mut());
+        // it says that it went well when it did not
+        let error = GetLastError();
+        CloseHandle(token);
+        if error == ERROR_SUCCESS { Ok(()) } else { Err(format!("SeShutdownPrivilege: {error}")) }
+    }
+}
+
+/// A notification of Windows, for as long as this takes.
+fn show(text: &str) {
+    unsafe {
+        let window = CreateWindowExW(0, wide("STATIC").as_ptr(), null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), std::ptr::null_mut(), null());
+        let mut icon: NOTIFYICONDATAW = std::mem::zeroed();
+        (icon.cbSize, icon.hWnd, icon.uID) = (size_of::<NOTIFYICONDATAW>() as u32, window, 1);
+        // the alarm has its own sound
+        (icon.uFlags, icon.dwInfoFlags) = (NIF_ICON | NIF_TIP, NIIF_INFO | NIIF_NOSOUND);
+        icon.hIcon = LoadIconW(std::ptr::null_mut(), IDI_INFORMATION);
+        let fill = |to: &mut [u16], text: &str| {
+            let text = text.encode_utf16().take(to.len() - 1);
+            to.iter_mut().zip(text).for_each(|(to, c)| *to = c);
+        };
+        fill(&mut icon.szInfo, text);
+        fill(&mut icon.szInfoTitle, "Luna");
+        fill(&mut icon.szTip, "Luna");
+        let there = Shell_NotifyIconW(NIM_ADD, &icon);
+        icon.uFlags = NIF_INFO;
+        if there == 0 || Shell_NotifyIconW(NIM_MODIFY, &icon) == 0 {
+            note!("{} no notification: {}", process::now(), GetLastError());
+        }
+        let end = Instant::now() + SHOWN;
+        while Instant::now() < end {
+            let mut message = std::mem::zeroed();
+            while PeekMessageW(&mut message, window, 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&message);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Shell_NotifyIconW(NIM_DELETE, &icon);
+        DestroyWindow(window);
+    }
+}
+
+impl Machine for Windows {
+    fn volume(&self, action: &str, percent: Option<u64>) -> Result<String, String> {
+        super::volume::change(action, percent)
+    }
+
+    fn apps(&self) -> Result<Vec<App>, String> {
+        menu().map_err(|e| format!("the Start menu: {e}"))
+    }
+
+    fn open(&self, app: &App) -> Result<(), String> {
+        // an address and the file of a program are opened as they are
+        let plain = app.id.contains("://") || app.id == app.file;
+        let what = if plain { app.id.clone() } else { format!("shell:AppsFolder\\{}", app.id) };
+        let (app, before) = (app.clone(), programs());
+        explorer(&what).map_err(|e| e.to_string())?;
+        std::thread::spawn(move || bring(&app, &before));
+        Ok(())
+    }
+
+    fn browser(&self) -> String {
+        let (mut file, mut n) = ([0; 1024], 1024);
+        let done = unsafe {
+            AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, wide("https").as_ptr(), wide("open").as_ptr(), file.as_mut_ptr(), &mut n)
+        };
+        if done == 0 { narrow(&file) } else { String::new() }
+    }
+
+    fn windows(&self) -> Vec<Window> {
+        programs()
+    }
+
+    fn close(&self, windows: &[Window], _: &Yes) -> usize {
+        for w in windows {
+            unsafe { PostMessageW(w.handle as HWND, WM_CLOSE, 0, 0) };
+        }
+        let end = Instant::now() + CLOSES;
+        loop {
+            // some of them only hide, which is the same to who sees it
+            let closed = windows.iter().filter(|w| unsafe { IsWindowVisible(w.handle as HWND) } == 0).count();
+            if closed == windows.len() || Instant::now() > end {
+                return closed;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Never by force: a program that has something to save still asks.
+    fn power(&self, how: Power, _: &Yes) -> Result<(), String> {
+        may_shut_down()?;
+        let done = match how {
+            Power::Off => unsafe { ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_FLAG_PLANNED) != 0 },
+            Power::Restart => unsafe { ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_FLAG_PLANNED) != 0 },
+            Power::Sleep => {
+                // it only comes back when the computer does, and there is an answer to show before
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_secs(2));
+                    unsafe { SetSuspendState(false, false, false) }
+                });
+                true
+            }
+        };
+        if done { Ok(()) } else { Err(format!("ExitWindowsEx: {}", unsafe { GetLastError() })) }
+    }
+
+    fn notify(&self, text: &str) {
+        let (text, silent) = (text.to_string(), self.silent);
+        if !silent {
+            std::thread::spawn(move || show(&text));
+        }
+    }
+
+    fn ring(&self, on: bool) {
+        let windows = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
+        let sound = wide(&format!("{windows}\\Media\\Alarm01.wav"));
+        unsafe {
+            if on && !self.silent {
+                PlaySoundW(sound.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT);
+            } else {
+                PlaySoundW(null(), std::ptr::null_mut(), 0);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::apps;
+    use super::*;
+
+    /// By the Explorer, with nothing to see: a script that writes who opened it, and whether it has what this one has.
+    #[test]
+    #[ignore = "it opens a program"]
+    fn what_opens_a_program() {
+        let folder = std::env::temp_dir().join(format!("luna_open_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (script, out) = (folder.join("a.vbs"), folder.join("a.txt"));
+        let wmi = "GetObject(\"winmgmts:\").ExecQuery(\"SELECT * FROM Win32_Process WHERE Name='explorer.exe'\")";
+        let text = format!(
+            "Set f = CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"{}\")\r\n\
+             Set e = CreateObject(\"WScript.Shell\").Environment(\"Process\")\r\n\
+             f.Write \"cargo=\" & e(\"CARGO\") & \" explorers=\" & {wmi}.Count\r\nf.Close\r\n",
+            out.display()
+        );
+        std::fs::write(&script, text).unwrap();
+        let script = script.display().to_string();
+        Windows { silent: true }.open(&App { name: "x".into(), id: script.clone(), file: script }).unwrap();
+        let read = || std::fs::read_to_string(&out).unwrap_or_default();
+        for _ in 0..100 {
+            if read().contains("explorers") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("{:?}", read());
+        // cargo gives its own path to what it runs, and the Explorer knows nothing of it
+        assert!(read().starts_with("cargo= "));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// It only asks for the right to: nothing is turned off.
+    #[test]
+    fn it_may_turn_the_computer_off() {
+        may_shut_down().unwrap();
+    }
+
+    /// It is there for some seconds, and an error is written.
+    #[test]
+    #[ignore = "it shows a notification"]
+    fn a_notification() {
+        show("Isto é só um teste.");
+    }
+
+    /// What this computer has: cargo test -p luna_brain -- --ignored --nocapture this_computer
+    #[test]
+    #[ignore = "it depends on the computer"]
+    fn this_computer() {
+        let computer = Windows { silent: true };
+        let start = Instant::now();
+        let all = computer.apps().unwrap();
+        let (n, browser) = (all.len(), computer.browser());
+        let apps = apps::choose(all, browser.clone());
+        let told = apps::told(&apps).len();
+        println!("{n} in the menu, {} programs ({} ms), {told} for the model", apps.len(), start.elapsed().as_millis());
+        println!("pages open with {browser}");
+        apps.iter().for_each(|a| println!("  {} | {} | {}", a.name, a.id, a.file));
+        let start = Instant::now();
+        let windows = computer.windows();
+        println!("{} windows ({} ms): {:?}", windows.len(), start.elapsed().as_millis(), apps::open_now(&windows, &apps));
+        assert!(!apps.is_empty() && !browser.is_empty());
+    }
+}

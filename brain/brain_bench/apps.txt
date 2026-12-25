@@ -1,0 +1,254 @@
+7-Zip File Manager
+Access
+Adobe Acrobat
+Agenda
+Android Studio
+Anki
+Arduino IDE
+Assistência Rápida
+Audacity
+AutoCAD
+Blender
+Câmera
+Captura e Esboço
+Central de Opiniões
+Clima
+Conexão de Área de Trabalho Remota
+CPU-Z
+DaVinci Resolve
+Desfragmentar e Otimizar Unidades
+Discord
+Docker Desktop
+Draw.io
+Dropbox
+Editor de Registro
+Epic Games Launcher
+Everything
+Ferramenta de Captura
+Figma
+FileZilla
+Fotos
+FreeCAD
+Gerenciador de Tarefas
+GIMP
+Git Bash
+GitHub Desktop
+Godot
+Google Drive
+Gravador de Som
+HandBrake
+HWiNFO64
+ImageJ
+Informações do Sistema
+Inkscape
+IntelliJ IDEA
+Jogo da Paciência
+Jupyter Notebook
+KeePass
+Kodi
+Krita
+LibreOffice Calc
+LibreOffice Impress
+LibreOffice Writer
+Limpeza de Disco
+Lupa
+Mapa de Caracteres
+Mapas
+MATLAB
+Microsoft Store
+Microsoft Teams
+Monitor de Recursos
+MuseScore
+MySQL Workbench
+Narrador
+Node.js
+Notepad++
+Notion
+OBS Studio
+Obsidian
+OneDrive
+OneNote
+OpenSCAD
+Oracle VirtualBox
+Painel de Controle
+Paint
+Painel de Controle da Impressora
+PDF24
+Photoshop
+Postman
+Power BI Desktop
+Prompt de Comando
+PuTTY
+PyCharm
+Transmission
+R Studio
+Rainmeter
+Relógio
+Scratch
+Segurança do Windows
+Serviços
+Signal
+SketchUp
+Skype
+Slack
+Sublime Text
+Tableau
+Teclado Virtual
+TeamViewer
+Telegram
+Terminal
+Trello
+Unity Hub
+Unreal Editor
+Visio
+Visual Studio Code
+Visualizador de Eventos
+WhatsApp
+WinRAR
+WinSCP
+Wireshark
+WinDirStat
+WordPad
+Xbox
+Zoom
+Zotero
+Castelo Azul
+Corrida Infinito
+Dragão Eterno
+Estrela da Meia-Noite
+Floresta de Gelo
+Galáxia Perdido
+Herói 2
+Ilha Azul
+Jardim Infinito
+Lenda Eterno
+Montanha da Meia-Noite
+Navio de Gelo
+Oceano Perdido
+Pirata 2
+Rainha Azul
+Samurai Infinito
+Templo Eterno
+Universo da Meia-Noite
+Vale de Gelo
+Xadrez Perdido
+Castelo da Meia-Noite
+Corrida de Gelo
+Dragão Perdido
+Estrela 2
+Floresta Azul
+Galáxia Infinito
+Herói Eterno
+Ilha da Meia-Noite
+Jardim de Gelo
+Lenda Perdido
+Montanha 2
+Navio Azul
+Oceano Infinito
+Pirata Eterno
+Rainha da Meia-Noite
+Samurai de Gelo
+Templo Perdido
+Universo 2
+Vale Azul
+Xadrez Infinito
+Castelo 2
+Corrida Azul
+Dragão Infinito
+Estrela Eterno
+Floresta da Meia-Noite
+Galáxia de Gelo
+Herói Perdido
+Ilha 2
+Jardim Azul
+Lenda Infinito
+Montanha Eterno
+Navio da Meia-Noite
+Oceano de Gelo
+Pirata Perdido
+Rainha 2
+Samurai Azul
+Templo Infinito
+Universo Eterno
+Vale da Meia-Noite
+Xadrez de Gelo
+Castelo Eterno
+Corrida da Meia-Noite
+Dragão de Gelo
+Estrela Perdido
+Floresta 2
+Galáxia Azul
+Herói Infinito
+Ilha Eterno
+Jardim da Meia-Noite
+Lenda de Gelo
+Montanha Perdido
+Navio 2
+Oceano Azul
+Pirata Infinito
+Rainha Eterno
+Samurai da Meia-Noite
+Templo de Gelo
+Universo Perdido
+Vale 2
+Xadrez Azul
+Castelo Perdido
+Corrida 2
+Dragão Azul
+Estrela Infinito
+Floresta Eterno
+Galáxia da Meia-Noite
+Herói de Gelo
+Ilha Perdido
+Jardim 2
+Lenda Azul
+Montanha Infinito
+Navio Eterno
+Oceano da Meia-Noite
+Pirata de Gelo
+Rainha Perdido
+Samurai 2
+Templo Azul
+Universo Infinito
+Vale Eterno
+Xadrez da Meia-Noite
+Castelo Infinito
+Corrida Eterno
+Dragão da Meia-Noite
+Estrela de Gelo
+Floresta Perdido
+Galáxia 2
+Herói Azul
+Ilha Infinito
+Jardim Eterno
+Lenda da Meia-Noite
+Montanha de Gelo
+Navio Perdido
+Oceano 2
+Pirata Azul
+Rainha Infinito
+Samurai Eterno
+Templo da Meia-Noite
+Universo de Gelo
+Vale Perdido
+Xadrez 2
+Castelo de Gelo
+Corrida Perdido
+Dragão 2
+Estrela Azul
+Floresta Infinito
+Galáxia Eterno
+Herói da Meia-Noite
+Ilha de Gelo
+Jardim Perdido
+Lenda 2
+Montanha Azul
+Navio Infinito
+Oceano Eterno
+Pirata da Meia-Noite
+Rainha de Gelo
+Samurai Perdido
+Templo 2
+Universo Azul
+Vale Infinito
+Xadrez Eterno

@@ -1,8 +1,9 @@
 # Luna
 
 A local voice assistant in Brazilian Portuguese, for Windows. **For now, Luna does little**: say "ei luna" and ask for the
-time, the date or another volume ("volume em 30", "mais alto"), and the answer appears in writing. Everything else only
-comes out as text: the language model that will answer it is not in this package yet. Nothing leaves the computer.
+time, the date, another volume ("volume em 30"), a program ("abre a calculadora", "fecha a calculadora") or a timer
+("timer de 10 minutos"), and the answer appears in writing. Everything else only comes out as text: the language model
+that will answer it is not in this package yet. Nothing leaves the computer.
 
 This is the package with the program ready to run. The code, the measurements and the limits are in
 https://github.com/IIIzaninIII/luna.
