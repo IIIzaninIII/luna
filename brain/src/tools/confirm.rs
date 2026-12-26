@@ -103,8 +103,8 @@ impl Waiting {
 
     pub fn hear(&self, text: &str) -> Said {
         const AGREES: [&str; 22] = [
-            "sim", "isso", "claro", "ok", "ta", "bom", "certo", "confirmo", "confirma", "quero", "pode", "uhum", "aham", "manda", "ver",
-            "vai", "com", "certeza", "positivo", "beleza", "e", "exato",
+            "sim", "isso", "claro", "ok", "ta", "bom", "certo", "confirmo", "confirma", "quero", "pode", "uhum", "aham",
+            "manda", "ver", "vai", "com", "certeza", "positivo", "beleza", "e", "exato",
         ];
         const AROUND: [&str; 14] =
             ["o", "a", "os", "as", "por", "favor", "agora", "ja", "luna", "ei", "mesmo", "assim", "esse", "eu"];
@@ -146,18 +146,34 @@ mod tests {
     #[test]
     fn only_the_word_of_the_action() {
         let off = Act::Power(Power::Off, 0);
-        for text in ["Pode desligar.", "Desliga.", "Sim, desliga o computador.", "Pode desligar agora, por favor.", "Confirmo, pode desligar!"] {
+        for text in [
+            "Pode desligar.",
+            "Desliga.",
+            "Sim, desliga o computador.",
+            "Pode desligar agora, por favor.",
+            "Confirmo, pode desligar!",
+        ] {
             assert_eq!(said(&off, text), "yes", "{text}");
         }
         for text in ["Sim.", "Pode.", "Isso.", "Claro, pode sim.", "Tá bom.", "Confirmo."] {
             assert_eq!(said(&off, text), "almost", "{text}");
         }
-        for text in ["Não.", "Não desliga.", "Não, pode desligar não.", "Pode desligar não.", "Cancela.", "Deixa pra lá.", "Espera."] {
+        for text in
+            ["Não.", "Não desliga.", "Não, pode desligar não.", "Pode desligar não.", "Cancela.", "Deixa pra lá.", "Espera."]
+        {
             assert_eq!(said(&off, text), "no", "{text}");
         }
         for text in [
-            "", "Pode desligar a TV.", "Pode fechar.", "Pode reiniciar.", "Desliga o som.", "Que horas são?", "Ele mandou desligar o motor.",
-            "Quando pode desligar?", "Desligar", "o",
+            "",
+            "Pode desligar a TV.",
+            "Pode fechar.",
+            "Pode reiniciar.",
+            "Desliga o som.",
+            "Que horas são?",
+            "Ele mandou desligar o motor.",
+            "Quando pode desligar?",
+            "Desligar",
+            "o",
         ] {
             let right = if text == "Desligar" { "yes" } else { "other" };
             assert_eq!(said(&off, text), right, "{text}");
@@ -167,7 +183,14 @@ mod tests {
     #[test]
     fn each_action_has_its_own() {
         let word = Act::Close(Some(vec!["Word".into(), "Google Chrome".into()]));
-        let acts = [word.clone(), Act::Close(None), Act::Power(Power::Off, 5), Act::Power(Power::Restart, 0), Act::Power(Power::Sleep, 0), Act::Forget];
+        let acts = [
+            word.clone(),
+            Act::Close(None),
+            Act::Power(Power::Off, 5),
+            Act::Power(Power::Restart, 0),
+            Act::Power(Power::Sleep, 0),
+            Act::Forget,
+        ];
         for act in &acts {
             assert!(is_question(&how(act)));
             for other in &acts {
@@ -175,8 +198,17 @@ mod tests {
                 assert_eq!(said(act, &format!("Pode {}.", other.word())), right, "{act:?} {other:?}");
             }
         }
-        assert_eq!([said(&word, "Pode fechar o Word e o Chrome."), said(&word, "Pode fechar o Excel."), said(&word, "Fecha tudo.")], ["yes", "other", "other"]);
-        for (act, text) in [(&acts[3], "Reinicia."), (&acts[4], "Pode suspender."), (&acts[4], "Suspende."), (&acts[5], "Apaga tudo."), (&acts[1], "Feche.")] {
+        assert_eq!(
+            [said(&word, "Pode fechar o Word e o Chrome."), said(&word, "Pode fechar o Excel."), said(&word, "Fecha tudo.")],
+            ["yes", "other", "other"]
+        );
+        for (act, text) in [
+            (&acts[3], "Reinicia."),
+            (&acts[4], "Pode suspender."),
+            (&acts[4], "Suspende."),
+            (&acts[5], "Apaga tudo."),
+            (&acts[1], "Feche."),
+        ] {
             assert_eq!(said(act, text), "yes", "{text}");
         }
     }

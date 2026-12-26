@@ -50,7 +50,7 @@ fn before(case: &Value) -> Vec<Value> {
             out.push(talk::luna(text));
         } else {
             let call = (item["call"][0].as_str().unwrap_or_default().to_string(), item["call"][1].clone());
-            out.extend(talk::called(&[call], &[item["result"].as_str().unwrap_or_default().into()], ""));
+            out.extend(talk::called(&[call], &[item["result"].as_str().unwrap_or_default()], ""));
         }
     }
     out
@@ -87,10 +87,11 @@ fn answer(case: &Value, model: &Address, open: &str, tools: &Value) -> Value {
         decided.get_or_insert(start.elapsed().as_secs_f64());
         reply
     };
-    let thought = think::think(before(case), &heard.with_notes(&notes, open), text, &mut ask, &mut result);
+    let thought = think::think(before(case), &heard.with_notes(&notes, open), text, heard.music(), &mut ask, &mut result);
     out["decide_s"] = decided.into();
     match thought {
         Ok(t) => {
+            out["helped"] = t.helped.into();
             out["turns"] = t.replies.iter().map(|r| json!(r.calls)).collect();
             out["text"] = t.replies[0].text.as_str().into();
             out["last_text"] = t.replies[t.replies.len() - 1].text.as_str().into();

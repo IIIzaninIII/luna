@@ -1,28 +1,35 @@
 //! What Luna does to this computer. The tests have another one, which does nothing and writes down what it was asked.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::null;
 use std::time::{Duration, Instant};
 
+use luna_common::vault::{self, Access};
 use luna_common::{note, process};
-use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IDispatch, IServiceProvider};
+use windows::Win32::System::Com::{
+    CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IDispatch, IServiceProvider,
+};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PSGetPropertyKeyFromName, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellItem, IShellItem2,
-    IShellWindows, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SID_STopLevelBrowser,
-    SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellItem,
+    IShellItem2, IShellWindows, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SID_STopLevelBrowser, SIGDN, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
 };
 use windows::core::{BSTR, Interface, PWSTR, w};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HWND, LPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HWND, INVALID_HANDLE_VALUE, LPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_LOOP, SND_NODEFAULT};
 use windows_sys::Win32::Security::{
-    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES,
-    TOKEN_PRIVILEGES,
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
 };
 use windows_sys::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Power::SetSuspendState;
 use windows_sys::Win32::System::Shutdown::{EWX_POWEROFF, EWX_REBOOT, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED};
 use windows_sys::Win32::System::Threading::{
@@ -30,18 +37,21 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows_sys::Win32::UI::Shell::{
-    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow,
-    GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE, IDI_INFORMATION, IsIconic, IsWindowVisible,
-    LoadIconW, PM_REMOVE, PeekMessageW, PostMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WM_CLOSE,
-    WS_EX_TOOLWINDOW,
+    GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE, IDI_INFORMATION, IsIconic,
+    IsWindowVisible, LoadIconW, PM_REMOVE, PeekMessageW, PostMessageW, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL,
+    SetForegroundWindow, ShowWindow, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
 
-use super::apps::{App, Window};
+use super::apps::{App, Sound, Window};
 use super::confirm::{Power, Yes};
+use super::media::{self, Key, Player};
+use super::volume::{self, Change};
+use crate::web::{self, Answer, Ask};
 
 /// How long the window of a program may take to appear.
 const OPENS: Duration = Duration::from_secs(10);
@@ -54,9 +64,13 @@ const SHOWN: Duration = Duration::from_secs(30);
 
 pub trait Machine: Send + Sync {
     fn volume(&self, action: &str, percent: Option<u64>) -> Result<String, String>;
+    /// The programs that have a sound open.
+    fn sounds(&self) -> Result<Vec<Sound>, String>;
+    fn mix(&self, sounds: &[Sound], change: Change) -> Result<(), String>;
     /// All that is in the Start menu.
     fn apps(&self) -> Result<Vec<App>, String>;
-    fn open(&self, app: &App) -> Result<(), String>;
+    /// `front`: it was what was asked for, and not only what has to be open for it.
+    fn open(&self, app: &App, front: bool) -> Result<(), String>;
     /// The file of the program that opens a page.
     fn browser(&self) -> String;
     /// The windows of programs, but for those of Luna.
@@ -67,6 +81,14 @@ pub trait Machine: Send + Sync {
     fn notify(&self, text: &str);
     /// The sound of an alarm, until it is told to stop.
     fn ring(&self, on: bool);
+    /// The programs that play something, the one that Windows would control first.
+    fn players(&self) -> Result<Vec<Player>, String>;
+    /// Whether the program took it.
+    fn press(&self, player: &str, key: Key) -> Result<bool, String>;
+    /// To the Spotify of the user.
+    fn access(&self) -> Option<Access>;
+    fn keep(&self, access: &Access) -> Result<(), String>;
+    fn web(&self, ask: &Ask) -> Result<Answer, String>;
 }
 
 /// This computer.
@@ -89,7 +111,7 @@ fn narrow(text: &[u16]) -> String {
     String::from_utf16_lossy(&text[..text.iter().position(|c| *c == 0).unwrap_or(text.len())])
 }
 
-fn com() -> windows::core::Result<()> {
+pub fn com() -> windows::core::Result<()> {
     // already done in this thread is not an error
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
 }
@@ -125,7 +147,8 @@ fn menu() -> windows::core::Result<Vec<App>> {
 }
 
 /// By the Explorer, and not from here: what this program opens ends with it, and has its environment.
-fn explorer(what: &str) -> windows::core::Result<()> {
+/// `front`: or else behind what the user has there, if the program lets it.
+pub fn explorer(what: &str, front: bool) -> windows::core::Result<()> {
     com()?;
     unsafe {
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
@@ -134,7 +157,13 @@ fn explorer(what: &str) -> windows::core::Result<()> {
         let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
         let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
         let shell: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
-        shell.ShellExecute(&BSTR::from(what), &none, &none, &none, &VARIANT::from(SW_SHOWNORMAL))
+        shell.ShellExecute(
+            &BSTR::from(what),
+            &none,
+            &none,
+            &none,
+            &VARIANT::from(if front { SW_SHOWNORMAL } else { SW_SHOWMINNOACTIVE }),
+        )
     }
 }
 
@@ -197,12 +226,53 @@ fn program(pid: u32) -> (String, String) {
             return Default::default();
         }
         let (mut file, mut n) = ([0; 1024], 1024);
-        let file = if QueryFullProcessImageNameW(process, 0, file.as_mut_ptr(), &mut n) != 0 { narrow(&file) } else { String::new() };
+        let file =
+            if QueryFullProcessImageNameW(process, 0, file.as_mut_ptr(), &mut n) != 0 { narrow(&file) } else { String::new() };
         let (mut id, mut n) = ([0; 256], 256);
-        let id = if GetApplicationUserModelId(process, &mut n, id.as_mut_ptr()) == ERROR_SUCCESS { narrow(&id) } else { String::new() };
+        let id = if GetApplicationUserModelId(process, &mut n, id.as_mut_ptr()) == ERROR_SUCCESS {
+            narrow(&id)
+        } else {
+            String::new()
+        };
         CloseHandle(process);
         (file, id)
     }
+}
+
+/// Each process, and the one that opened it.
+fn parents() -> HashMap<u32, u32> {
+    let mut out = HashMap::new();
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if all == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut one: PROCESSENTRY32W = std::mem::zeroed();
+        one.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(all, &mut one);
+        while more != 0 {
+            out.insert(one.th32ProcessID, one.th32ParentProcessID);
+            more = Process32NextW(all, &mut one);
+        }
+        CloseHandle(all);
+    }
+    out
+}
+
+/// The program that a process is of. The ones made of pages play through the Edge that they have inside.
+fn owner(mut pid: u32, parents: &HashMap<u32, u32>) -> (String, String) {
+    const DEEP: usize = 5;
+    let first = program(pid);
+    let mut now = first.clone();
+    for _ in 0..DEEP {
+        if !now.0.to_lowercase().ends_with("\\msedgewebview2.exe") {
+            return now;
+        }
+        let Some(up) = parents.get(&pid) else { break };
+        pid = *up;
+        now = program(pid);
+    }
+    first
 }
 
 /// The AppUserModelID that a window says it has.
@@ -259,7 +329,20 @@ fn may_shut_down() -> Result<(), String> {
 /// A notification of Windows, for as long as this takes.
 fn show(text: &str) {
     unsafe {
-        let window = CreateWindowExW(0, wide("STATIC").as_ptr(), null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), std::ptr::null_mut(), null());
+        let window = CreateWindowExW(
+            0,
+            wide("STATIC").as_ptr(),
+            null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            null(),
+        );
         let mut icon: NOTIFYICONDATAW = std::mem::zeroed();
         (icon.cbSize, icon.hWnd, icon.uID) = (size_of::<NOTIFYICONDATAW>() as u32, window, 1);
         // the alarm has its own sound
@@ -292,27 +375,49 @@ fn show(text: &str) {
 
 impl Machine for Windows {
     fn volume(&self, action: &str, percent: Option<u64>) -> Result<String, String> {
-        super::volume::change(action, percent)
+        volume::change(action, percent)
+    }
+
+    fn sounds(&self) -> Result<Vec<Sound>, String> {
+        let parents = parents();
+        let one = |(pid, volume)| {
+            let (file, id) = owner(pid, &parents);
+            Sound { pid, file, id, volume }
+        };
+        Ok(volume::mixer()?.into_iter().map(one).collect())
+    }
+
+    fn mix(&self, sounds: &[Sound], change: Change) -> Result<(), String> {
+        volume::mix(&sounds.iter().map(|s| s.pid).collect::<Vec<_>>(), change)
     }
 
     fn apps(&self) -> Result<Vec<App>, String> {
         menu().map_err(|e| format!("the Start menu: {e}"))
     }
 
-    fn open(&self, app: &App) -> Result<(), String> {
+    fn open(&self, app: &App, front: bool) -> Result<(), String> {
         // an address and the file of a program are opened as they are
         let plain = app.id.contains("://") || app.id == app.file;
         let what = if plain { app.id.clone() } else { format!("shell:AppsFolder\\{}", app.id) };
         let (app, before) = (app.clone(), programs());
-        explorer(&what).map_err(|e| e.to_string())?;
-        std::thread::spawn(move || bring(&app, &before));
+        explorer(&what, front).map_err(|e| e.to_string())?;
+        if front {
+            std::thread::spawn(move || bring(&app, &before));
+        }
         Ok(())
     }
 
     fn browser(&self) -> String {
         let (mut file, mut n) = ([0; 1024], 1024);
         let done = unsafe {
-            AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, wide("https").as_ptr(), wide("open").as_ptr(), file.as_mut_ptr(), &mut n)
+            AssocQueryStringW(
+                ASSOCF_NONE,
+                ASSOCSTR_EXECUTABLE,
+                wide("https").as_ptr(),
+                wide("open").as_ptr(),
+                file.as_mut_ptr(),
+                &mut n,
+            )
         };
         if done == 0 { narrow(&file) } else { String::new() }
     }
@@ -372,6 +477,26 @@ impl Machine for Windows {
             }
         }
     }
+
+    fn players(&self) -> Result<Vec<Player>, String> {
+        media::players().map_err(|e| format!("what is playing: {e}"))
+    }
+
+    fn press(&self, player: &str, key: Key) -> Result<bool, String> {
+        media::press(player, key).map_err(|e| format!("{key:?}: {e}"))
+    }
+
+    fn access(&self) -> Option<Access> {
+        vault::read(vault::SPOTIFY)
+    }
+
+    fn keep(&self, access: &Access) -> Result<(), String> {
+        vault::write(vault::SPOTIFY, access)
+    }
+
+    fn web(&self, ask: &Ask) -> Result<Answer, String> {
+        web::send(ask)
+    }
 }
 
 #[cfg(test)]
@@ -395,7 +520,7 @@ mod tests {
         );
         std::fs::write(&script, text).unwrap();
         let script = script.display().to_string();
-        Windows { silent: true }.open(&App { name: "x".into(), id: script.clone(), file: script }).unwrap();
+        Windows { silent: true }.open(&App { name: "x".into(), id: script.clone(), file: script }, true).unwrap();
         let read = || std::fs::read_to_string(&out).unwrap_or_default();
         for _ in 0..100 {
             if read().contains("explorers") {
@@ -413,6 +538,33 @@ mod tests {
     #[test]
     fn it_may_turn_the_computer_off() {
         may_shut_down().unwrap();
+    }
+
+    /// Only how many: what plays here is of whoever uses this computer.
+    #[test]
+    #[ignore = "it reads what this computer is playing"]
+    fn what_plays_here() {
+        let start = Instant::now();
+        let all = Windows::new().players().unwrap();
+        println!(
+            "{} player(s), {} with a title, in {} ms",
+            all.len(),
+            all.iter().filter(|p| !p.title.is_empty()).count(),
+            start.elapsed().as_millis()
+        );
+    }
+
+    /// With a login that does not exist: it is how one that is over looks.
+    #[test]
+    #[ignore = "it uses the internet"]
+    fn spotify_answers() {
+        let body = web::form(&[("grant_type", "refresh_token"), ("refresh_token", "none"), ("client_id", &"0".repeat(32))]);
+        let start = Instant::now();
+        let answer = Windows::new()
+            .web(&Ask { method: "POST", url: super::super::spotify::TOKEN, token: None, body: Some((web::FORM, &body)) })
+            .unwrap();
+        println!("{} {} in {} ms", answer.status, answer.body, start.elapsed().as_millis());
+        assert!(answer.status == 400 && answer.body.contains("\"error\":\"invalid_grant\""));
     }
 
     /// It is there for some seconds, and an error is written.

@@ -9,8 +9,9 @@ description = "Luna's brain: opens luna_engine, understands what was said, does 
 luna_common = { path = "../common" }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
-# the volume and the Start menu are COM interfaces, and windows-sys has none
+# the volume, the Start menu and what is playing are COM interfaces, and windows-sys has none
 windows = { version = "0.62", features = [
+    "Media_Control",
     "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
@@ -26,8 +27,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_Packaging_Appx",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_System_Shutdown",

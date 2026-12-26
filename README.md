@@ -3,11 +3,11 @@
 [![CI](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml/badge.svg)](https://github.com/IIIzaninIII/luna/actions/workflows/ci.yml)
 
 A local voice assistant in Brazilian Portuguese, for Windows. Say "ei luna" and talk to her, or ask for the time, the
-date, another volume, a program, a timer or a reminder: the answer appears in writing. Music comes next, in this
-repository.
+date, another volume, a program, a timer, a reminder or music: the answer appears in writing.
 
-Nothing leaves the computer: the microphone, the models and the text all stay on it. Only the language model uses the GPU,
-and it leaves it to games.
+Nothing leaves the computer: the microphone, the models and the text all stay on it. The only exception is Spotify, off
+until you connect it: the name of what you ask to play goes to its search. Only the language model uses the GPU, and it
+leaves it to games.
 
 ## How it works
 
@@ -21,14 +21,19 @@ One program, `luna_engine` (Rust), listens 24 hours a day:
 
 Another program, `luna_brain`, opens it, does what was said and answers ([`brain/`](brain)). It does whole sentences like
 "que horas são?", "volume em 30", "abre a calculadora" and "timer de 10 minutos" by itself, at once. Everything else goes to
-a language model in this computer, Qwen4 35B in llama.cpp, which also talks and remembers the last minutes. Of music, it
-says that it does not know how yet.
+a language model in this computer, Qwen4 35B in llama.cpp, which also talks and remembers the last minutes.
 
 - **Programs**: it opens those of the Start menu, and closes them as their own button does. What has something to save
   still asks.
 - **Timers and reminders** ("me avisa em 20 minutos", "me lembra amanhã às nove de ligar pro dentista"): a notification of
   Windows and a sound, until "para", "ei luna" or the button in the window. They outlive a restart, and what was missed
   with Luna closed is told when she opens; while she is closed, nothing rings.
+- **Volume**: of the computer, or of one program that has its sound open ("abaixa o Chrome", "muta o Discord"). "Diminui
+  em 80%" takes 80% of what there is, so 50 becomes 10, and "diminui para 80%" leaves it at 80%.
+  Spotify has a volume of its own, and "no Windows" is for the one of the mixer: "abaixa o Spotify no Windows".
+- **Music**: "pausa", "próxima" and "que música é essa?" work with whatever plays, as the keys of the keyboard do. "Toca
+  Gal Costa", "põe essa na fila", "curte essa música" and "toca minhas curtidas" are with Spotify: see
+  [Spotify](#spotify).
 - **What cannot be undone** (closing programs, erasing all the reminders, turning the computer off, restarting it or
   putting it to sleep) waits for its own word, "pode fechar" or "pode desligar", in the next 30 seconds. "Sim" is not
   enough, and neither is a text that Luna is not sure of. The model can only ask for it: in the code, what does it needs a
@@ -104,7 +109,23 @@ Say "ei luna" and a command. The text is in the `transcript` line:
 The Settings tab has the microphone, the speech model, how easily "ei luna" wakes it, the pauses, the TV, the recordings
 and the names. The rest is under Advanced. Saving opens Luna again with them.
 
-They go to `settings.json`, in this folder (git ignores it, as it does `reminders.json`, where the reminders are), with
+### Spotify
+
+To play by the name, and for the queue, the order, the time, the volume of Spotify alone, the other devices, what you like,
+your playlists and podcasts, Luna uses the Web API of Spotify with an app that you create, and it takes a Premium account. The
+Settings tab has the steps: create the app in the [panel](https://developer.spotify.com/dashboard) with the Redirect URI
+`http://127.0.0.1:8817/callback`, paste its Client ID (never the Client Secret) and log in in the browser. Spotify asks for
+the login again every 180 days.
+
+- The access is in the Credential Manager of Windows, and in no file. "Disconnect" erases it.
+- What Spotify answers is only shown to you. The language model does not read it, as their terms ask, so it does not know
+  the name of what is playing. The same goes for "que música é essa?", with any program.
+- **Their [policy](https://developer.spotify.com/policy) does not allow voice control**, so they may cut the access of your
+  app. Pausing and skipping do not depend on it.
+
+### The file
+
+The other settings go to `settings.json`, in this folder (git ignores it, as it does `reminders.json`, where the reminders are), with
 only what is not the default. `luna_engine --mic` reads the file when it opens. With that file:
 
 - `--mic` alone is enough: the text comes unless you turned it off.

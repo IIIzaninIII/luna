@@ -10,6 +10,7 @@ mod engine;
 mod luna_tab;
 mod models;
 mod settings_tab;
+mod spotify;
 mod state;
 mod texts;
 mod win;
@@ -21,6 +22,7 @@ use eframe::egui::{self, Button, CentralPanel, Color32, Panel, ScrollArea, Ui};
 
 use engine::Engine;
 use models::{Download, Failure, MODELS, installed};
+use spotify::Spotify;
 use state::State;
 use texts::Language;
 
@@ -48,6 +50,7 @@ struct App {
     download: Option<Download>,
     failure: Option<Failure>,
     has_visual_cpp: bool,
+    spotify: Spotify,
     closing: bool,
 }
 
@@ -74,6 +77,7 @@ impl App {
             download: None,
             failure: None,
             has_visual_cpp: win::has_visual_cpp(),
+            spotify: Spotify::new(if cfg!(test) { "Luna/test window" } else { luna_common::vault::SPOTIFY }),
             closing: false,
         }
     }
@@ -119,6 +123,7 @@ impl App {
     /// What came from the other threads since the last frame.
     fn update(&mut self) {
         self.engine.update();
+        self.spotify.update();
         if let Some(mics) = self.listing.as_ref().and_then(|l| l.try_recv().ok()) {
             (self.mics, self.listing) = (mics, None);
         }
@@ -295,6 +300,61 @@ mod tests {
             self.frame(vec![key(true)]);
             self.frame(vec![key(false)]);
         }
+    }
+
+    #[test]
+    fn connecting_spotify() {
+        use luna_common::vault::{self, Access, SCOPES};
+        const NAME: &str = "Luna/test window";
+        let folder = std::env::temp_dir().join(format!("luna_spotify_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        vault::forget(NAME);
+        for lang in [Language::English, Language::Portuguese] {
+            let ctx = egui::Context::default();
+            let mut s = Screen { app: App::new(lang, folder.clone(), &ctx), ctx, shapes: vec![], time: 0.0 };
+            s.app.tab = Tab::Settings;
+            (0..3).for_each(|_| s.frame(vec![]));
+            let fits = |s: &Screen| {
+                for shape in &s.shapes {
+                    if let Shape::Text(t) = &shape.shape {
+                        assert!(t.pos.x + t.galley.size().x < 610.0, "{}", t.galley.text());
+                    }
+                }
+            };
+            fits(&s);
+            let connect = lang.pick("Connect", "Conectar");
+            s.click(connect); // with nothing written, nothing happens
+            assert!(s.app.spotify.failed().is_none());
+            let field = s.find(lang.pick("3. Paste its Client ID here:", "3. Cole aqui o Client ID dele:")).unwrap();
+            s.click_at(field + egui::vec2(250.0, 0.0));
+            s.frame(vec![Event::Text("0123456789abcdef0123456789abcdef".into())]);
+            s.frame(vec![]);
+            // there is no luna_brain here
+            s.click(connect);
+            assert_eq!(s.app.spotify.failed(), Some("fell"));
+            assert!(s.find(lang.pick("The login did not work. Try again.", "O login não funcionou. Tente de novo.")).is_some());
+            // from before Luna could do more than playing
+            let since = vault::now() - 86_400 * 100 - 60;
+            let mut access = Access { client: "c".into(), refresh: "r".into(), since, scopes: String::new() };
+            vault::write(NAME, &access).unwrap();
+            s.app.spotify = Spotify::new(NAME);
+            s.frame(vec![]);
+            let text = lang.pick("Connected. You will have to log in again in 79 day(s).", "Conectado. Você vai precisar entrar de novo daqui a 79 dia(s).");
+            let more = lang.pick(
+                "To like songs and to use your playlists, log in again once.",
+                "Para curtir músicas e usar as suas playlists, entre de novo uma vez.",
+            );
+            assert!(s.find(text).is_some() && s.find(more).is_some());
+            fits(&s);
+            access.scopes = SCOPES.into();
+            vault::write(NAME, &access).unwrap();
+            s.app.spotify = Spotify::new(NAME);
+            s.frame(vec![]);
+            assert!(s.find(text).is_some() && s.find(more).is_none());
+            s.click(lang.pick("Disconnect", "Desconectar"));
+            assert!(vault::read(NAME).is_none() && s.find(connect).is_some());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

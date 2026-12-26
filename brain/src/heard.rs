@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::shortcut::plain;
+use crate::llm::Call;
+use crate::shortcut::{self, plain};
 
 /// Below this confidence, the text may be wrong.
 const UNSURE: f64 = 0.85;
@@ -42,6 +43,17 @@ impl Heard {
         let doubt = if *lost { Some("faltou um pedaço") } else { unsure.then_some("transcrição incerta") };
         now.iter().copied().chain(open).chain(doubt).map(|n| format!("[{n}]\n")).collect::<String>() + text
     }
+
+    /// What it clearly asks to play. The names of songs, in any language, are what the engine is most unsure of, and then the
+    /// model asks instead of looking. When nobody called and it was well heard, the model is right: "toca a bola" is of the TV.
+    pub fn music(&self) -> Option<Call> {
+        match self {
+            Heard::Ask { text, lost: false, unsure, follow_up } if (*unsure || !follow_up) && !text.contains('?') => {
+                shortcut::play(text)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Keeps the pieces of a long speech until the last one: half a command is not a command.
@@ -71,6 +83,9 @@ impl Ear {
 fn hear(pieces: &[Value]) -> Heard {
     // said again in the middle of a command, it is not part of it
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[\s,]*\bei,? luna\b[\s,]*").unwrap());
+    // how the engine writes it when it did not expect the name
+    static CALLED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^[\s,]*((ei|hey),? (luna|lana)|elana|eluna)\b[\s,.!]*").unwrap());
     let last = &pieces[pieces.len() - 1];
     let whole = last["full_text"].as_str().or(last["text"].as_str()).unwrap_or_default();
     let mut text = NAME.replace_all(whole, " ").trim().to_string();
@@ -79,9 +94,17 @@ fn hear(pieces: &[Value]) -> Heard {
         let parts: Vec<&str> = NAME.split(whole).map(str::trim).filter(|p| !plain(p).is_empty()).collect();
         text = parts.join(" Ei Luna, ");
     }
-    let follow_up = last["follow_up"] == true;
+    let mut follow_up = last["follow_up"] == true;
     if last["doubtful"] == true || plain(&text).is_empty() {
         return if follow_up { Heard::Ignore } else { Heard::Repeat };
+    }
+    // said again while the engine was already listening: somebody did call
+    if follow_up && CALLED.is_match(whole) {
+        let rest = CALLED.replace(&text, "").trim().to_string();
+        if plain(&rest).is_empty() {
+            return Heard::Ignore;
+        }
+        (text, follow_up) = (rest, false);
     }
     // the last line has the confidence of the last piece alone
     let confidence = pieces.iter().filter_map(|p| p["confidence"].as_f64()).reduce(f64::min).unwrap_or(0.0);
@@ -113,7 +136,8 @@ mod tests {
     #[test]
     fn called_after_something_else() {
         let line = |text: &str| {
-            let line = r#"{"transcript": true, "final": true, "part": 1, "called_later": true, "confidence": 0.9, "text": "X"}"#;
+            let line =
+                r#"{"transcript": true, "final": true, "part": 1, "called_later": true, "confidence": 0.9, "text": "X"}"#;
             Ear::default().line(&line.replace('X', text))
         };
         let tv = "E agora, o esporte. Ei Luna, que horas são?";
@@ -123,6 +147,30 @@ mod tests {
             assert_eq!(line(text), ask(clean, false, false));
         }
         assert_eq!(line("Ei Luna."), Some(Heard::Repeat));
+    }
+
+    #[test]
+    fn called_again_while_it_listens() {
+        let line = |text: &str| {
+            let line = r#"{"transcript": true, "final": true, "part": 1, "follow_up": true, "confidence": 0.9, "text": "X"}"#;
+            Ear::default().line(&line.replace('X', text))
+        };
+        for text in ["Ei Luna, mais alto.", "Elana, mais alto.", "Ei, Lana. mais alto."] {
+            assert_eq!(line(text), ask("mais alto.", false, false), "{text}");
+        }
+        for text in ["Mais alto, Elana.", "A Elana chegou.", "Luna, mais alto."] {
+            assert!(matches!(line(text), Some(Heard::Ask { follow_up: true, .. })), "{text}");
+        }
+        assert_eq!(line("Elana."), Some(Heard::Ignore));
+    }
+
+    #[test]
+    fn what_is_music_for_sure() {
+        let music = |unsure, lost, follow_up| Heard::Ask { text: "Toca Rio Claro.".into(), unsure, lost, follow_up }.music();
+        assert!(
+            music(false, false, false).is_some() && music(true, false, false).is_some() && music(true, false, true).is_some()
+        );
+        assert!(music(false, false, true).is_none() && music(true, true, false).is_none());
     }
 
     #[test]
@@ -150,7 +198,10 @@ mod tests {
         let follow_up = noise.replace("\"part\": 1", "\"part\": 1, \"follow_up\": true");
         assert_eq!(Ear::default().line(&follow_up), Some(Heard::Ignore));
         let clear = follow_up.replace(", \"doubtful\": true", "");
-        assert_eq!(Ear::default().line(&clear), Some(Heard::Ask { text: "Hum.".into(), unsure: true, lost: false, follow_up: true }));
+        assert_eq!(
+            Ear::default().line(&clear),
+            Some(Heard::Ask { text: "Hum.".into(), unsure: true, lost: false, follow_up: true })
+        );
         for nothing in [r#""error": "the model gave no text""#, r#""text": "Ei Luna.", "confidence": 0.9"#] {
             let line = format!("{{\"transcript\": true, \"final\": true, \"part\": 1, {nothing}}}");
             assert_eq!(Ear::default().line(&line), Some(Heard::Repeat), "{line}");

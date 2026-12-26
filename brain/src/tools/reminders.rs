@@ -141,7 +141,8 @@ impl Reminders {
         if at <= now {
             return Ok("Essa hora já passou. Para quando é o lembrete?".into());
         }
-        self.add(Reminder { at, text: text.clone(), timer: None }).map(|_| format!("Combinado, aviso {}: {text}.", time::when(at, now)))
+        self.add(Reminder { at, text: text.clone(), timer: None })
+            .map(|_| format!("Combinado, aviso {}: {text}.", time::when(at, now)))
     }
 
     pub fn len(&self) -> usize {
@@ -165,8 +166,8 @@ impl Reminders {
     /// By its number, by what it is ("timer", "lembrete") or by what it is about.
     pub fn find(&self, said: &str) -> Which {
         const SMALL: [&str; 24] = [
-            "o", "a", "os", "as", "de", "do", "da", "dos", "das", "pro", "pra", "pros", "pras", "para", "um", "uma", "meu", "meus", "e", "em",
-            "no", "na", "numero", "que",
+            "o", "a", "os", "as", "de", "do", "da", "dos", "das", "pro", "pra", "pros", "pras", "para", "um", "uma", "meu",
+            "meus", "e", "em", "no", "na", "numero", "que",
         ];
         let said = plain(said);
         let words: Vec<&str> = said.split_whitespace().filter(|w| !SMALL.contains(w)).collect();
@@ -287,7 +288,9 @@ mod tests {
             assert_eq!(r.reminder(text, hour, day, now).unwrap(), said);
         }
         let n = r.len();
-        for (text, hour, day) in [("", "20:00", ""), ("x", "cedo", ""), ("x", "9:00", "hoje"), ("x", "9:00", "todo dia"), ("x", "9:00", "dia 40")] {
+        for (text, hour, day) in
+            [("", "20:00", ""), ("x", "cedo", ""), ("x", "9:00", "hoje"), ("x", "9:00", "todo dia"), ("x", "9:00", "dia 40")]
+        {
             r.reminder(text, hour, day, now).unwrap();
         }
         r.timer(0, "", now).unwrap();

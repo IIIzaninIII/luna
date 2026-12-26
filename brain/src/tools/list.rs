@@ -19,8 +19,6 @@ fn whole(description: &str) -> Value {
 
 fn tool(name: &str, description: &str, required: &[&str], properties: &[(&str, Value)]) -> Value {
     let properties: Map<String, Value> = properties.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-    let not_yet = " Ainda não funciona: chame se pedirem, mas nunca diga que sabe fazer isto.";
-    let description = description.to_string() + if super::ready(name) { "" } else { not_yet };
     let parameters = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
     json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
 }
@@ -38,12 +36,15 @@ pub fn all(apps: &[&str]) -> Value {
                 ("date", text("Outro dia que não hoje, ou feriado, como foi dito: \"25 de dezembro\", \"Páscoa\"", &[])),
             ],
         ),
-        tool("volume", "Muda o volume do computador.", &["action"], &[
+        tool("volume", "Muda o volume do computador ou de um programa.", &["action"], &[
             ("action", text(
-                "set: vai para a porcentagem; up e down: sobe e desce; mute e unmute: tira e volta o som",
+                "set: vai para a porcentagem, como em \"diminui para 20%\"; up e down: sobe e desce, como em \"diminui em 20%\"; \
+                 mute e unmute: tira e volta o som",
                 &["set", "up", "down", "mute", "unmute"],
             )),
-            ("percent", whole("De 0 a 100. Em set, o volume final; em up e down, quanto mudar, só se foi dito")),
+            ("percent", whole("De 0 a 100. Em set, o volume final; em up e down, quanto mudar. Se não disseram quanto, \
+                chame sem ele, e não pergunte: muda um pouco")),
+            ("program", text("O programa ou o jogo, só se falaram de um. Vazio é o volume geral", &[])),
         ]),
         tool("open_app", "Abre um programa instalado.", &["name"], &[("name", text("O programa", apps))]),
         tool("close_app", "Fecha um programa. O usuário confirma antes, em outra pergunta que não é sua.", &["name"], &[
@@ -53,8 +54,49 @@ pub fn all(apps: &[&str]) -> Value {
         tool("media", "Controla o que já está tocando.", &["action"], &[
             ("action", text("play: continua; info: diz que música é", &["play", "pause", "next", "previous", "info"])),
         ]),
-        tool("play_music", "Procura e toca uma música, artista, álbum, estilo ou playlist.", &["query"], &[
-            ("query", text("O que procurar, com o nome escrito certo", &[])),
+        tool(
+            "play_music",
+            "Procura e toca uma música, artista, álbum, estilo ou playlist. Só a busca sabe o que existe: se você não conhece o \
+             nome, ou se a transcrição dele é incerta, chame mesmo assim, sem perguntar e sem dizer que não achou. \"Talk\" e \
+             \"Top\" no começo da fala costumam ser \"Toca\".",
+            &["query", "kind"],
+            &[
+                ("query", text(
+                    "O que procurar, com o nome escrito certo, ou como foi dito se você não o conhece. Se pediram um clima de um \
+                     artista, como \"uma calma dele\", escolha você uma música dele que seja assim, e escreva o nome e o artista",
+                    &[],
+                )),
+                ("kind", text(
+                    "O que é: style é um gênero, e query é só o nome dele: para um clima, como \"algo calmo\", escolha um gênero \
+                     que combine; playlist só se disseram \"playlist\"; podcast toca o último episódio; rare é uma música pouco conhecida de um \
+                     artista, e newest a mais nova dele, só com o nome do artista em query; album_of é o álbum em que está a \
+                     música que está em query. Com query vazia: liked são as que o \
+                     usuário curtiu, top as que ele mais ouve, any uma \
+                     aleatória, de ninguém em especial, e for_me uma que ele vá gostar",
+                    &["song", "artist", "album", "album_of", "playlist", "style", "podcast", "rare", "newest", "liked", "top", "any", "for_me"],
+                )),
+                ("random", json!({"type": "boolean", "description": "true se pediram uma música qualquer de um álbum, ou liked e top fora de ordem"})),
+                ("track", json!({"type": "integer", "description": "Só para um álbum: o número da faixa, se foi pedida. \"A primeira\" é \
+                    1, \"a última\" é -1, \"a penúltima\" é -2 e \"a quarta do fim\" é -4: não conte de memória quantas ele tem. Se não \
+                    disseram qual é o álbum, chame com query vazia: vale o que está tocando, ou o último"})),
+            ],
+        ),
+        tool("spotify", "O que mais dá para fazer com a música no Spotify, além de tocar, pausar e pular.", &["action"], &[
+            ("action", text(
+                "queue: põe uma música na fila; queue_album: põe um álbum inteiro; queue_artist: põe \
+                 várias músicas sorteadas de um artista; queue_style: põe uma ou várias de um gênero, com ele em query; queue_liked: põe uma ou várias das curtidas; queue_any: põe uma qualquer, \
+                 de ninguém em especial; queue_for_me: põe uma que o usuário vá gostar, pelo que ele ouve; clear_queue: tira da fila; next_up: diz a próxima; shuffle: ordem aleatória; repeat: repete a música ou tudo; forward, \
+                 back e restart: avança, volta uns segundos ou recomeça; volume: só se falaram do volume do Spotify; move: passa \
+                 para outro aparelho; like e unlike: curte e descurte; add_to_playlist e create_playlist: playlists do usuário",
+                &[
+                    "queue", "queue_album", "queue_artist", "queue_style", "queue_liked", "queue_any", "queue_for_me", "clear_queue", "next_up", "shuffle_on", "shuffle_off", "repeat_song", "repeat_all", "repeat_off", "forward", "back",
+                    "restart", "volume", "volume_up", "volume_down", "move", "like", "unlike", "add_to_playlist", "create_playlist",
+                ],
+            )),
+            ("query", text("A música, se não for a que está tocando. Em queue_album, o álbum e o artista. Em queue_artist, o artista. \
+                Em move, o aparelho", &[])),
+            ("playlist", text("O nome da playlist", &[])),
+            ("amount", whole("Segundos, volume de 0 a 100, ou quantas músicas nas outras de queue, se foi dito")),
         ]),
         tool("timer", "Avisa depois de um tempo contado a partir de agora. Só o tempo basta: não pergunte para que é.", &[], &[
             ("hours", whole("Horas")),

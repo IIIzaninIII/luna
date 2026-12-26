@@ -3,6 +3,7 @@
 //!   luna_brain                              the microphone, as in `luna_engine --mic --text`
 //!   luna_brain [the options of luna_engine] the same, with them (without --text there is nothing to understand)
 //!   luna_brain --cases FILE [small]         the cases of brain_bench, with tools that do nothing (see cases.rs)
+//!   luna_brain --spotify CLIENT_ID          connects the Spotify of the user, in the browser (see login.rs)
 //!   luna_brain --version
 //!
 //! The lines of the engine go on to stdout as they came, with those of the brain among them:
@@ -20,6 +21,7 @@ mod cases;
 mod heard;
 mod keeper;
 mod llm;
+mod login;
 mod persona;
 mod room;
 mod server;
@@ -27,6 +29,7 @@ mod shortcut;
 mod talk;
 mod think;
 mod tools;
+mod web;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -106,19 +109,36 @@ fn settle(heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Next {
     if call.is_none() && follow_up {
         call = shortcut::after(&talk.lock().unwrap().messages(), text);
     }
-    let Some(call) = call else { return Next::Think };
+    call.map_or(Next::Think, |call| Next::Say(alone(text, call, talk, tools)))
+}
+
+/// Does what was asked for with no model, which reads of it later, and gives what to say.
+fn alone(text: &str, call: Call, talk: &Mutex<Talk>, tools: &Tools) -> String {
     tools.begin();
     let said = act(&call, |c| tools.call(c));
     let mut exchange = vec![talk::user(text)];
-    exchange.extend(talk::called(&[call], std::slice::from_ref(&said), ""));
-    exchange.push(talk::luna(&said));
+    let read = tools::kept(&call.0, &said).to_string();
+    exchange.extend(talk::called(&[call], &[&read], ""));
+    exchange.push(talk::luna(&read));
     talk.lock().unwrap().add(exchange);
-    Next::Say(said)
+    said
+}
+
+/// With no model: music by its name, if somebody called Luna. There is nobody to ask in the middle of a game.
+fn music(heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Option<String> {
+    let Heard::Ask { text, follow_up: false, .. } = heard else { return None };
+    Some(alone(text, heard.music()?, talk, tools))
 }
 
 /// What the model says to it, or None if it was not for Luna. The error is whether something was already done. `model`: where
 /// it is, and what it is told when nobody called.
-fn ask(model: (&Address, &str), list: &Value, heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Result<Option<String>, bool> {
+fn ask(
+    model: (&Address, &str),
+    list: &Value,
+    heard: &Heard,
+    talk: &Mutex<Talk>,
+    tools: &Tools,
+) -> Result<Option<String>, bool> {
     let Heard::Ask { text, .. } = heard else { return Ok(None) };
     let mut done = false;
     let start = Instant::now();
@@ -128,6 +148,7 @@ fn ask(model: (&Address, &str), list: &Value, heard: &Heard, talk: &Mutex<Talk>,
         before,
         &heard.with_notes(now, model.1),
         text,
+        heard.music(),
         &mut |messages| llm::chat(model.0, messages, list),
         &mut |call| {
             if !std::mem::replace(&mut done, true) {
@@ -140,7 +161,8 @@ fn ask(model: (&Address, &str), list: &Value, heard: &Heard, talk: &Mutex<Talk>,
     match thought {
         Ok(t) => {
             let tokens: u64 = t.replies.iter().map(|r| r.tokens).sum();
-            note!("{} thought {} time(s), {tokens} tokens ({seconds:.2} s)", process::now(), t.replies.len());
+            let helped = if t.helped { ", and only talked" } else { "" };
+            note!("{} thought {} time(s), {tokens} tokens{helped} ({seconds:.2} s)", process::now(), t.replies.len());
             if let Some(e) = t.failed {
                 note!("{} the model failed after a tool: {e}", process::now());
             }
@@ -219,6 +241,7 @@ fn think(keeper: &mut Keeper, heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) 
         keeper.look(true)?;
         let (address, model) = match keeper.model() {
             Ok(model) => model,
+            Err(_) if let Some(said) = music(heard, talk, tools) => return Ok(Some(said)),
             Err(_) if matches!(heard, Heard::Ask { lost: true, .. }) => return Ok(excuse(heard, LOST)),
             Err(Why::FullScreen) => return Ok(excuse(heard, FULL)),
             Err(Why::Missing) => return Ok(excuse(heard, UNKNOWN)),
@@ -247,7 +270,13 @@ enum Event {
 
 /// Keeps the model, and answers what needs it, one at a time. It has a thread of its own, for the lines of the engine and
 /// what needs no model never to wait.
-fn thinker(queue: Receiver<Event>, talk: &Mutex<Talk>, ear: Arc<AtomicU32>, orders: &Orders, tools: Arc<Tools>) -> Result<(), String> {
+fn thinker(
+    queue: Receiver<Event>,
+    talk: &Mutex<Talk>,
+    ear: Arc<AtomicU32>,
+    orders: &Orders,
+    tools: Arc<Tools>,
+) -> Result<(), String> {
     let first = [Talk::default().messages(), vec![talk::user("Oi.")]].concat();
     let mut keeper = Keeper::new(first, tools.clone(), ear);
     keeper.look(true)?;
@@ -364,6 +393,7 @@ fn main() {
         ["--version"] => return println!("luna_brain {}", env!("CARGO_PKG_VERSION")),
         ["--cases", file] => cases::run(file.as_ref(), false).map(|_| 0),
         ["--cases", file, "small"] => cases::run(file.as_ref(), true).map(|_| 0),
+        ["--spotify", client] => login::run(client),
         _ => run(args),
     };
     match end {
@@ -394,7 +424,13 @@ mod tests {
             let heard = lines.iter().filter_map(|l| ear.line(&l.to_string())).next_back();
             let expected = |what: &str| case["expect"].as_array().unwrap().iter().any(|e| e[what] == true);
             let Some(Heard::Ask { text, .. }) = &heard else {
-                let what = if heard.is_none() { "drop" } else if heard == Some(Heard::Repeat) { "repeat" } else { "ignore" };
+                let what = if heard.is_none() {
+                    "drop"
+                } else if heard == Some(Heard::Repeat) {
+                    "repeat"
+                } else {
+                    "ignore"
+                };
                 assert!(expected(what), "{id}: {what}");
                 settled += 1;
                 continue;
@@ -426,13 +462,40 @@ mod tests {
         assert!(known >= 20 && settled == 4, "{known} {settled}");
     }
 
+    /// Nor by the sentences that need no model, which it reads later.
+    #[test]
+    fn the_name_of_a_song_is_not_in_the_conversation() {
+        let (talk, (tools, fake)) = (Mutex::new(Talk::default()), with(&[]));
+        fake.play("Rio Claro ZZ", "Gal Inventada ZZ");
+        let heard = Heard::Ask { text: "Que música é essa?".into(), unsure: false, lost: false, follow_up: false };
+        assert_eq!(settle(&heard, &talk, &tools), Next::Say("Está tocando Rio Claro ZZ, de Gal Inventada ZZ.".into()));
+        let messages = json!(talk.lock().unwrap().messages()).to_string();
+        assert!(messages.contains("Falei o nome da música") && !messages.contains("ZZ"));
+    }
+
+    #[test]
+    fn music_with_no_model() {
+        let (talk, (tools, _)) = (Mutex::new(Talk::default()), with(&[]));
+        let ask = |text: &str, unsure, follow_up| {
+            music(&Heard::Ask { text: text.into(), unsure, lost: false, follow_up }, &talk, &tools)
+        };
+        assert!(ask("Toca Gal Costa.", true, false).unwrap().contains("conecte o Spotify"));
+        let others = [
+            ask("Toca essa de novo.", false, false),
+            ask("Toca Gal Costa.", false, true),
+            ask("Conta uma história.", false, false),
+        ];
+        assert_eq!(others, [None, None, None]);
+        assert_eq!(talk.lock().unwrap().messages().len(), 5);
+    }
+
     #[test]
     fn what_needs_no_model() {
         let (talk, (tools, fake)) = (Mutex::new(Talk::default()), with(&["Word"]));
         let settle = |heard: &Heard, talk| super::settle(heard, talk, &tools);
         let ask = |text: &str, lost| settle(&Heard::Ask { text: text.into(), unsure: true, lost, follow_up: false }, &talk);
         assert!(matches!(ask("Que horas são?", false), Next::Say(t) if t.contains('h')));
-        assert_eq!(ask("Pausa a música.", false), Next::Say("Ainda não sei mexer com música.".into()));
+        assert_eq!(ask("Pausa a música.", false), Next::Say("Não tem nada tocando.".into()));
         // the model hears of both: the instructions, and four messages of each
         assert_eq!(talk.lock().unwrap().messages().len(), 9);
         assert_eq!(ask("O que você sabe fazer?", false), Next::Say(tools::ABOUT.into()));
@@ -461,7 +524,9 @@ mod tests {
         let (address, asked) = server(vec![says(&both), says(&off)]);
         let (talk, (tools, fake)) = (Mutex::new(Talk::default()), with(&["Word"]));
         let heard = |text: &str, unsure, follow_up| Heard::Ask { text: text.into(), unsure, lost: false, follow_up };
-        let ask = |text: &str| super::ask((&address, heard::OPEN), &json!([]), &heard(text, false, false), &talk, &tools).unwrap().unwrap();
+        let ask = |text: &str| {
+            super::ask((&address, heard::OPEN), &json!([]), &heard(text, false, false), &talk, &tools).unwrap().unwrap()
+        };
         let settle = |text: &str, unsure| super::settle(&heard(text, unsure, true), &talk, &tools);
         let how = |word: &str| format!("Para confirmar, diga \"pode {word}\".");
         // the question is the last thing that is said
@@ -480,10 +545,27 @@ mod tests {
         drop(asked);
     }
 
+    /// Whatever the model says of a song that it does not know, only the search knows.
+    #[test]
+    fn a_song_that_the_model_does_not_know() {
+        use crate::llm::tests::{delta, end, events, server};
+        let text = |t: &str| events(&[delta(json!({"content": t})), end("stop")]);
+        let (address, asked) = server(vec![text("Não achei nada com esse nome."), text("Toco, sim!")]);
+        let (talk, (tools, _)) = (Mutex::new(Talk::default()), with(&[]));
+        let ask = |text: &str| {
+            let heard = Heard::Ask { text: text.into(), unsure: true, lost: false, follow_up: true };
+            super::ask((&address, heard::OPEN), &json!([]), &heard, &talk, &tools).unwrap().unwrap()
+        };
+        assert!(ask("Toca Broken Lantern.").contains("conecte o Spotify"));
+        assert_eq!(ask("Toca violão?"), "Toco, sim!");
+        drop(asked);
+    }
+
     #[test]
     fn a_command_and_a_model() {
         use crate::llm::tests::{delta, end, events, server};
-        let call = delta(json!({"tool_calls": [{"index": 0, "function": {"name": "datetime", "arguments": "{\"what\": \"date\"}"}}]}));
+        let call =
+            delta(json!({"tool_calls": [{"index": 0, "function": {"name": "datetime", "arguments": "{\"what\": \"date\"}"}}]}));
         let ignore = delta(json!({"tool_calls": [{"index": 0, "function": {"name": "ignore", "arguments": "{}"}}]}));
         let text = |t: &str| events(&[delta(json!({"content": t})), end("stop")]);
         let (address, asked) = server(vec![

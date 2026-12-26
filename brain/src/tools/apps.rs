@@ -21,6 +21,15 @@ pub struct Window {
     pub id: String,
 }
 
+/// A program that has a sound open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sound {
+    pub pid: u32,
+    pub file: String,
+    pub id: String,
+    pub volume: u32,
+}
+
 /// Whatever it is that opens pages.
 pub const BROWSER: &str = "Navegador";
 /// The model reads the names before anything is said: about 1400 tokens, of the 8 thousand that it has for everything.
@@ -29,9 +38,31 @@ const ROOM: usize = 4_500;
 /// The manuals, the pages and the uninstallers that come with programs.
 fn is_program(app: &App) -> bool {
     const NOT: [&str; 25] = [
-        "uninstall", "uninstaller", "desinstalar", "desinstalador", "desinstaller", "readme", "license", "licenca", "eula", "changelog",
-        "documentation", "documentacao", "manual", "manuals", "website", "faq", "faqs", "release notes", "user guide", "read me", "whatsnew",
-        "samples", "sample", "web site", "reference",
+        "uninstall",
+        "uninstaller",
+        "desinstalar",
+        "desinstalador",
+        "desinstaller",
+        "readme",
+        "license",
+        "licenca",
+        "eula",
+        "changelog",
+        "documentation",
+        "documentacao",
+        "manual",
+        "manuals",
+        "website",
+        "faq",
+        "faqs",
+        "release notes",
+        "user guide",
+        "read me",
+        "whatsnew",
+        "samples",
+        "sample",
+        "web site",
+        "reference",
     ];
     const FILES: [&str; 9] = ["txt", "htm", "html", "pdf", "chm", "url", "rtf", "md", "log"];
     let name = format!(" {} ", plain(&app.name));
@@ -45,7 +76,10 @@ fn is_program(app: &App) -> bool {
 
 /// The programs, with the names as they are said.
 pub fn choose(all: Vec<App>, browser: String) -> Vec<App> {
-    let clean = |a: App| App { name: a.name.replace(['®', '™', '©', '"'], "").split_whitespace().collect::<Vec<_>>().join(" "), ..a };
+    let clean = |a: App| App {
+        name: a.name.replace(['®', '™', '©', '"'], "").split_whitespace().collect::<Vec<_>>().join(" "),
+        ..a
+    };
     let mut out: Vec<App> = all.into_iter().filter(is_program).map(clean).collect();
     if !browser.is_empty() {
         out.push(App { name: BROWSER.into(), id: browser.clone(), file: browser });
@@ -64,7 +98,14 @@ pub fn told(apps: &[App]) -> Vec<&str> {
     let mut sizes: Vec<usize> = apps.iter().map(|a| a.name.len()).collect();
     sizes.sort();
     // 4: how each is written in the list
-    let fit = sizes.iter().scan(0, |total, n| { *total += n + 4; Some(*total) }).take_while(|total| *total <= ROOM).count();
+    let fit = sizes
+        .iter()
+        .scan(0, |total, n| {
+            *total += n + 4;
+            Some(*total)
+        })
+        .take_while(|total| *total <= ROOM)
+        .count();
     let most = sizes.get(fit).copied().unwrap_or(usize::MAX);
     apps.iter().map(|a| a.name.as_str()).filter(|n| n.len() < most).collect()
 }
@@ -136,14 +177,63 @@ pub fn windows_of(said: &str, windows: &[Window], apps: &[App]) -> Option<(Strin
     found.first().map(|w| (w.name(apps), found.clone()))
 }
 
+/// The sounds of the program that was said, and its name.
+pub fn sounds_of(said: &str, sounds: &[Sound], windows: &[Window], apps: &[App]) -> Option<(String, Vec<Sound>)> {
+    let of = |keep: &dyn Fn(&Sound) -> bool| sounds.iter().filter(|s| keep(s)).cloned().collect::<Vec<_>>();
+    let joined = |text: &str| plain(text).replace(' ', "");
+    let named = |s: &Sound, name: &str| !name.is_empty() && joined(&stem(&s.file)) == name;
+    if let Some(i) = pick(apps.iter().map(|a| a.name.as_str()), said) {
+        let app = &apps[i];
+        let found = of(&|s| {
+            let window = Window { file: s.file.clone(), id: s.id.clone(), ..Default::default() };
+            window.is_of(app) || named(s, &joined(&app.name)) || is_part(&s.file, &app.file)
+        });
+        if !found.is_empty() {
+            return Some((app.name.clone(), found));
+        }
+    }
+    // a game is often not in the Start menu, but its window has its name
+    if let Some((name, open)) = windows_of(said, windows, apps) {
+        let same = |a: &str, b: &str| !a.is_empty() && a.eq_ignore_ascii_case(b);
+        let found = of(&|s| open.iter().any(|w| same(&w.file, &s.file) || same(&w.id, &s.id)));
+        if !found.is_empty() {
+            return Some((name, found));
+        }
+    }
+    let found = of(&|s| named(s, &joined(said)));
+    (!found.is_empty()).then(|| (said.trim().into(), found))
+}
+
+/// "steamwebhelper.exe", which has the sound of "steam.exe" and is in a folder of its own. Not a game that is in there too.
+fn is_part(file: &str, of: &str) -> bool {
+    let (Some(folder), root) = (Path::new(of).parent(), stem(of)) else { return false };
+    let folder = folder.to_string_lossy().to_lowercase();
+    root.len() > 3 && !folder.is_empty() && file.to_lowercase().starts_with(&format!("{folder}\\")) && stem(file).starts_with(&root)
+}
+
 /// "a Calculadora", "as Configurações", "o Word".
 pub fn with_article(name: &str) -> String {
     const HERS: [&str; 12] = [
-        "calculadora", "camera", "lupa", "ferramenta", "limpeza", "conexao", "configuracao", "seguranca", "politica", "pagina", "unidade",
+        "calculadora",
+        "camera",
+        "lupa",
+        "ferramenta",
+        "limpeza",
+        "conexao",
+        "configuracao",
+        "seguranca",
+        "politica",
+        "pagina",
+        "unidade",
         "loja",
     ];
     const THEIRS: [(&str, &str); 7] = [
-        ("configuracoes", "as"), ("fotos", "as"), ("ferramentas", "as"), ("informacoes", "as"), ("legendas", "as"), ("servicos", "os"),
+        ("configuracoes", "as"),
+        ("fotos", "as"),
+        ("ferramentas", "as"),
+        ("informacoes", "as"),
+        ("legendas", "as"),
+        ("servicos", "os"),
         ("mapas", "os"),
     ];
     let first = plain(name).split(' ').next().unwrap_or_default().to_string();
@@ -199,8 +289,18 @@ mod tests {
         let names: Vec<String> = apps().into_iter().map(|a| a.name).collect();
         assert_eq!(
             names,
-            ["Calculadora", "Google Chrome", "Navegador", "Night Fishing II", "Python 3.8", "Python 3.9", "Studio (x64)",
-             "Studio (x64) (reset)", "Word", "YouTube"]
+            [
+                "Calculadora",
+                "Google Chrome",
+                "Navegador",
+                "Night Fishing II",
+                "Python 3.8",
+                "Python 3.9",
+                "Studio (x64)",
+                "Studio (x64) (reset)",
+                "Word",
+                "YouTube"
+            ]
         );
         assert_eq!(told(&apps()).len(), names.len());
         let many = (0..500).map(|i| app(&format!("Programa {i:03}{}", "x".repeat(i % 9)), "x", "")).collect();
@@ -238,13 +338,17 @@ mod tests {
             window(5, "geral - Chat", "C:\\Chat\\app-1.0\\chat.exe", "com.chat"),
         ];
         assert_eq!(open_now(&windows, &apps), ["Word", "Google Chrome", "Calculadora", "Chat"]);
-        let of = |said: &str| windows_of(said, &windows, &apps).map(|(n, w)| (n, w.iter().map(|w| w.handle).collect::<Vec<_>>()));
+        let of =
+            |said: &str| windows_of(said, &windows, &apps).map(|(n, w)| (n, w.iter().map(|w| w.handle).collect::<Vec<_>>()));
         assert_eq!(of("Word"), Some(("Word".into(), vec![1])));
         assert_eq!(of("navegador"), Some(("Google Chrome".into(), vec![2, 3])));
         assert_eq!(of("chrome"), Some(("Google Chrome".into(), vec![2, 3])));
         assert_eq!(of("calculadora"), Some(("Calculadora".into(), vec![4])));
         assert_eq!(of("chat"), Some(("Chat".into(), vec![5])));
         assert_eq!([of("Python 3.8"), of("Excel"), of("")], [None, None, None]);
-        assert_eq!(together(&["Word".into(), "Calculadora".into(), "Configurações".into()]), "o Word, a Calculadora e as Configurações");
+        assert_eq!(
+            together(&["Word".into(), "Calculadora".into(), "Configurações".into()]),
+            "o Word, a Calculadora e as Configurações"
+        );
     }
 }

@@ -13,6 +13,7 @@ pub mod json;
 pub mod onnx;
 pub mod process;
 pub mod settings;
+pub mod vault;
 pub mod wav;
 
 use std::io::Write;

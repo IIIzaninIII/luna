@@ -57,8 +57,10 @@ pub fn when(at: i64, now: i64) -> String {
 /// "1 hora e 15 minutos".
 pub fn spell(seconds: i64) -> String {
     let part = |n: i64, one: &str| (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "s" }));
-    let parts: Vec<String> =
-        [part(seconds / 3600, "hora"), part(seconds / 60 % 60, "minuto"), part(seconds % 60, "segundo")].into_iter().flatten().collect();
+    let parts: Vec<String> = [part(seconds / 3600, "hora"), part(seconds / 60 % 60, "minuto"), part(seconds % 60, "segundo")]
+        .into_iter()
+        .flatten()
+        .collect();
     match &parts[..] {
         [] => "0 segundos".into(),
         [one] => one.clone(),
@@ -171,20 +173,35 @@ mod tests {
         ] {
             assert_eq!(length(said), Some(seconds), "{said}");
         }
-        for said in ["", "minutos", "dez", "dez minutos e uma hora", "dez minutos e", "minutos dez", "dez segundos e meio", "dez minutos pro bolo"] {
+        for said in [
+            "",
+            "minutos",
+            "dez",
+            "dez minutos e uma hora",
+            "dez minutos e",
+            "minutos dez",
+            "dez segundos e meio",
+            "dez minutos pro bolo",
+        ] {
             assert_eq!(length(said), None, "{said}");
         }
-        for (seconds, text) in [(600, "10 minutos"), (3600, "1 hora"), (4500, "1 hora e 15 minutos"), (3661, "1 hora, 1 minuto e 1 segundo")] {
+        for (seconds, text) in
+            [(600, "10 minutos"), (3600, "1 hora"), (4500, "1 hora e 15 minutos"), (3661, "1 hora, 1 minuto e 1 segundo")]
+        {
             assert_eq!(spell(seconds), text);
         }
-        for (seconds, text) in [(0, "falta 1 segundo"), (61, "faltam 1 minuto e 1 segundo"), (60, "falta 1 minuto"), (700, "faltam 12 minutos")] {
+        for (seconds, text) in
+            [(0, "falta 1 segundo"), (61, "faltam 1 minuto e 1 segundo"), (60, "falta 1 minuto"), (700, "faltam 12 minutos")]
+        {
             assert_eq!(left(seconds), text);
         }
     }
 
     #[test]
     fn hours_as_models_write_them() {
-        for (said, time) in [("09:00", (9, 0)), ("9:30", (9, 30)), ("20h", (20, 0)), ("7h15", (7, 15)), ("21", (21, 0)), ("24:00", (0, 0))] {
+        for (said, time) in
+            [("09:00", (9, 0)), ("9:30", (9, 30)), ("20h", (20, 0)), ("7h15", (7, 15)), ("21", (21, 0)), ("24:00", (0, 0))]
+        {
             assert_eq!(hour(said), Some(time), "{said}");
         }
         for said in ["", "25:00", "9:75", "cedo", "-1:00"] {

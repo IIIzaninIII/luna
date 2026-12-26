@@ -6,7 +6,10 @@ mod confirm;
 mod day;
 pub mod list;
 pub mod machine;
+mod media;
 mod reminders;
+mod remote;
+pub mod spotify;
 mod time;
 mod volume;
 
@@ -23,6 +26,7 @@ use apps::App;
 use confirm::{Act, Power, Said, Waiting, Yes, how};
 use machine::Machine;
 use reminders::{Reminders, Which, capital};
+use spotify::{Music, Spotify};
 
 pub use clock::NO_SUMS;
 pub use confirm::is_question;
@@ -63,6 +67,7 @@ pub struct Tools {
     machine: Box<dyn Machine>,
     apps: Mutex<Vec<App>>,
     desk: Mutex<Desk>,
+    spotify: Spotify,
 }
 
 /// What was said, when it is an answer to a question of Luna, or to an alarm.
@@ -106,7 +111,7 @@ impl Tools {
     /// `file`: where the reminders are. None: only in memory.
     pub fn new(machine: impl Machine + 'static, file: Option<PathBuf>) -> Tools {
         let desk = Desk { reminders: file.map(Reminders::open).unwrap_or_default(), ..Default::default() };
-        Tools { machine: Box::new(machine), apps: Mutex::default(), desk: Mutex::new(desk) }
+        Tools { machine: Box::new(machine), apps: Mutex::default(), desk: Mutex::new(desk), spotify: Spotify::default() }
     }
 
     /// Reads the Start menu again, and what the model has to know of the tools.
@@ -135,7 +140,10 @@ impl Tools {
         let desk = || self.desk.lock().unwrap();
         match tool.as_str() {
             "datetime" => clock::say(text(args, "what")),
-            "volume" => self.machine.volume(text(args, "action"), whole(args, "percent")),
+            "volume" => {
+                let mixer = args["mixer"] == true;
+                self.volume(text(args, "program"), mixer, text(args, "action"), whole(args, "percent"))
+            }
             "open_app" => self.open(text(args, "name")),
             "close_app" => self.ask_to_close(text(args, "name")),
             "timer" => {
@@ -146,7 +154,23 @@ impl Tools {
             "list_reminders" => Ok(self.reminders(now)),
             "cancel_reminder" => self.cancel(text(args, "which"), now),
             "power" => self.ask_to_turn_off(text(args, "action"), whole(args, "in_minutes").unwrap_or(0)),
-            _ => Ok(not_yet(tool).into()),
+            "media" => self.media(text(args, "action")),
+            "spotify" => {
+                let wish = remote::Wish {
+                    action: text(args, "action"),
+                    query: text(args, "query"),
+                    playlist: text(args, "playlist"),
+                    amount: whole(args, "amount"),
+                };
+                Ok(self.spotify.more(&*self.machine, &wish).unwrap_or_else(|trouble| trouble.say().into()))
+            }
+            "play_music" => Ok(self.play(&Music {
+                query: text(args, "query"),
+                kind: text(args, "kind"),
+                track: from_end(args, "track"),
+                random: args["random"] == true || args["random"] == "true",
+            })),
+            _ => Ok("Isso eu ainda não sei fazer.".into()),
         }
     }
 
@@ -160,8 +184,59 @@ impl Tools {
         let Some(i) = apps::pick(apps.iter().map(|a| a.name.as_str()), said) else {
             return Ok(format!("Não achei o programa \"{}\" no menu Iniciar.", said.trim()));
         };
-        self.machine.open(&apps[i])?;
+        self.machine.open(&apps[i], true)?;
         Ok(format!("Abrindo {}.", apps::with_article(&apps[i].name)))
+    }
+
+    /// With no program, it is the volume of the computer. `mixer`: the one that Windows gives to Spotify, and not its own.
+    fn volume(&self, program: &str, mixer: bool, action: &str, percent: Option<u64>) -> Result<String, String> {
+        const ALL: [&str; 9] = ["", "computador", "pc", "sistema", "windows", "geral", "som", "volume", "todos"];
+        let said = plain(program);
+        if ALL.contains(&said.as_str()) {
+            return self.machine.volume(action, percent);
+        }
+        // it has a volume of its own, on top of the one that Windows gives it
+        let wish = match action {
+            "set" => "volume",
+            "up" => "volume_up",
+            "down" => "volume_down",
+            _ => "",
+        };
+        if said == "spotify" && !mixer && !wish.is_empty() && self.machine.access().is_some() {
+            let wish = remote::Wish { action: wish, query: "", playlist: "", amount: percent };
+            if let Ok(said) = self.spotify.more(&*self.machine, &wish) {
+                return Ok(said);
+            }
+        }
+        let sounds = self.machine.sounds()?;
+        let found = apps::sounds_of(program, &sounds, &self.machine.windows(), &self.apps.lock().unwrap());
+        let Some((name, sounds)) = found else {
+            return Ok(format!("Não achei \"{}\" entre os programas com som agora.", program.trim()));
+        };
+        let name = if mixer { format!("{name} no Windows") } else { name };
+        let now = sounds.iter().map(|s| s.volume).max().unwrap_or(0);
+        let change = volume::plan(action, percent, now)?;
+        self.machine.mix(&sounds, change)?;
+        Ok(match change.volume {
+            _ if change.muted == Some(true) => format!("{name} sem som."),
+            volume => format!("{name} em {}%.", volume.unwrap_or(now)),
+        })
+    }
+
+    fn media(&self, action: &str) -> Result<String, String> {
+        let said = media::control(&*self.machine, action)?;
+        let none = [media::NOTHING, media::NO_PLAYER].contains(&said.as_str());
+        let away = if none && self.machine.access().is_some() { self.spotify.away(&*self.machine, action).ok() } else { None };
+        Ok(away.unwrap_or(said))
+    }
+
+    fn play(&self, music: &Music) -> String {
+        // it may take a while: nobody waits for the list
+        let app = {
+            let apps = self.apps.lock().unwrap();
+            apps.iter().find(|a| plain(&a.name) == "spotify").cloned()
+        };
+        self.spotify.play(&*self.machine, app.as_ref(), music).unwrap_or_else(|trouble| trouble.say().into())
     }
 
     /// Asks about it, together with what the same request already asked about.
@@ -254,8 +329,11 @@ impl Tools {
         let left = apps::open_now(&left, &apps);
         match &names {
             _ if closed < windows.len() && !left.is_empty() => {
-                format!("Pedi para fechar, mas ainda não {}: {}. Veja se há alguma pergunta na tela.",
-                    if left.len() == 1 { "fechou" } else { "fecharam" }, apps::together(&left))
+                format!(
+                    "Pedi para fechar, mas ainda não {}: {}. Veja se há alguma pergunta na tela.",
+                    if left.len() == 1 { "fechou" } else { "fecharam" },
+                    apps::together(&left)
+                )
             }
             None => "Fechei tudo.".into(),
             Some(_) => format!("Fechei {}.", apps::together(&apps::open_now(&windows, &apps))),
@@ -264,7 +342,10 @@ impl Tools {
 
     fn reminders(&self, now: i64) -> String {
         let desk = self.desk.lock().unwrap();
-        let later = desk.later.as_ref().map(|l| format!("O computador {} daqui a {}.", l.how.verb("a"), time::spell((l.at - now).max(1))));
+        let later = desk
+            .later
+            .as_ref()
+            .map(|l| format!("O computador {} daqui a {}.", l.how.verb("a"), time::spell((l.at - now).max(1))));
         match later {
             Some(later) if desk.reminders.len() == 0 => later,
             Some(later) => format!("{} {later}", desk.reminders.say(now)),
@@ -415,6 +496,25 @@ pub fn plain_result(result: &str) -> String {
     capital(result) + if result.ends_with(['.', '?', '!']) { "" } else { "." }
 }
 
+/// What the model may read of what came out of a tool, then and later. The names of what plays are for the user only:
+/// Spotify does not let what is theirs go to a model. Only the sentences that are known to have none of it pass.
+pub fn kept<'a>(tool: &str, result: &'a str) -> &'a str {
+    match tool {
+        "media" | "play_music" if media::SAYS.contains(&result) || spotify::is_ours(result) => result,
+        // or it would say that it did not skip
+        "play_music" if result.starts_with(spotify::ANOTHER) => "Pulei para outra do mesmo artista.",
+        // or it would say that it never said them
+        "play_music" if result.starts_with(spotify::TRACK) => {
+            "Tocando a faixa que foi pedida. Eu disse o número e o nome dela, mas não posso guardar: se o usuário lembrar \
+             qual era, está certo."
+        }
+        "play_music" => "Tocando o que foi pedido.",
+        "media" => "Falei o nome da música, mas não guardo esse nome.",
+        "spotify" => remote::read(result),
+        _ => result,
+    }
+}
+
 /// Whether the model has something to do with what came out: to say it, or to use another tool.
 pub fn goes_on(tool: &str) -> bool {
     ["datetime", "list_reminders", "cancel_reminder"].contains(&tool)
@@ -425,6 +525,11 @@ fn text<'a>(args: &'a Value, key: &str) -> &'a str {
 }
 
 /// A model may write 30, 30.0, "30" or "30%".
+/// As `whole`, but -1 is the last one, and 0 none.
+fn from_end(args: &Value, key: &str) -> i64 {
+    args[key].as_f64().or_else(|| args[key].as_str()?.trim().parse().ok()).unwrap_or(0.0).round() as i64
+}
+
 fn whole(args: &Value, key: &str) -> Option<u64> {
     let v = &args[key];
     let n = v.as_f64().or_else(|| v.as_str()?.trim().trim_end_matches('%').trim_end().parse().ok())?;
@@ -432,20 +537,9 @@ fn whole(args: &Value, key: &str) -> Option<u64> {
 }
 
 /// What works, for "o que você sabe fazer?".
-pub const ABOUT: &str = "Digo a hora e a data, mudo o volume, abro e fecho programas, cuido de lembretes e timers, desligo o \
-                         computador e converso com você. Tocar música, eu ainda não sei.";
-
-/// Whether it is more than a sentence of `not_yet`.
-fn ready(tool: &str) -> bool {
-    !["media", "play_music"].contains(&tool)
-}
-
-fn not_yet(tool: &str) -> &'static str {
-    match tool {
-        "media" | "play_music" => "Ainda não sei mexer com música.",
-        _ => "Isso eu ainda não sei fazer.",
-    }
-}
+pub const ABOUT: &str = "Digo a hora e a data, mudo o volume, abro e fecho programas, controlo a música, cuido de lembretes e \
+                         timers, desligo o computador e converso com você. Com o Spotify conectado, também toco pelo nome e cuido da \
+                         fila, das curtidas e das playlists.";
 
 /// What to say when the tool did not work.
 pub fn failed(tool: &str) -> &'static str {
@@ -454,6 +548,7 @@ pub fn failed(tool: &str) -> &'static str {
         "open_app" => "Não consegui abrir o programa.",
         "timer" | "reminder" => "Não consegui guardar isso, então não vou avisar.",
         "power" => "Não consegui desligar o computador.",
+        "media" => "Não consegui controlar a música.",
         _ => "Não consegui fazer isso.",
     }
 }
@@ -464,21 +559,38 @@ pub mod tests {
 
     use serde_json::json;
 
-    use super::apps::Window;
+    use luna_common::vault::{Access, SCOPES};
+
+    use super::apps::{Sound, Window};
+    use super::media::{Key, Player};
     use super::*;
+    use crate::web::{Answer, Ask};
+
+    /// What the internet answers: the start of the path, the status and the body. Each of them once, but for the last.
+    type Page = (&'static str, u16, String);
 
     /// A computer that does nothing, and what it was asked to.
     #[derive(Clone, Default)]
     pub struct Fake {
         pub did: Arc<Mutex<Vec<String>>>,
         windows: Arc<Mutex<Vec<Window>>>,
+        sounds: Arc<Mutex<Vec<Sound>>>,
         /// A program that asks whether to save.
         stays: Option<isize>,
+        pub players: Arc<Mutex<Vec<Player>>>,
+        pub access: Arc<Mutex<Option<Access>>>,
+        pub web: Arc<Mutex<Vec<Page>>>,
+        /// What was sent to it.
+        pub sent: Arc<Mutex<Vec<(String, String)>>>,
     }
 
     impl Fake {
         fn note(&self, what: String) {
             self.did.lock().unwrap().push(what);
+        }
+
+        pub fn play(&self, title: &str, artist: &str) {
+            self.players.lock().unwrap().push(player("Spotify.exe", true, title, artist));
         }
 
         fn taken(&self) -> Vec<String> {
@@ -491,12 +603,20 @@ pub mod tests {
             self.note(format!("volume {action} {percent:?}"));
             Ok("Volume em 30%.".into())
         }
+        fn sounds(&self) -> Result<Vec<Sound>, String> {
+            Ok(self.sounds.lock().unwrap().clone())
+        }
+        fn mix(&self, sounds: &[Sound], change: volume::Change) -> Result<(), String> {
+            let pids: Vec<u32> = sounds.iter().map(|s| s.pid).collect();
+            self.note(format!("mix {pids:?} {:?} {:?}", change.volume, change.muted));
+            Ok(())
+        }
         fn apps(&self) -> Result<Vec<App>, String> {
             let app = |name: &str| App { name: name.into(), id: name.to_lowercase(), file: String::new() };
             Ok(["Word", "Excel", "Google Chrome", "Calculadora"].map(app).into())
         }
-        fn open(&self, app: &App) -> Result<(), String> {
-            self.note(format!("open {}", app.name));
+        fn open(&self, app: &App, front: bool) -> Result<(), String> {
+            self.note(format!("open {}{}", app.name, if front { "" } else { " behind" }));
             Ok(())
         }
         fn browser(&self) -> String {
@@ -522,11 +642,39 @@ pub mod tests {
         fn ring(&self, on: bool) {
             self.note(format!("ring {on}"));
         }
+        fn players(&self) -> Result<Vec<Player>, String> {
+            Ok(self.players.lock().unwrap().clone())
+        }
+        fn press(&self, player: &str, key: Key) -> Result<bool, String> {
+            self.note(format!("{key:?} {player}"));
+            Ok(player != "stubborn")
+        }
+        fn access(&self) -> Option<Access> {
+            self.access.lock().unwrap().clone()
+        }
+        fn keep(&self, access: &Access) -> Result<(), String> {
+            *self.access.lock().unwrap() = Some(access.clone());
+            Ok(())
+        }
+        fn web(&self, ask: &Ask) -> Result<Answer, String> {
+            let path = ask.url.split_once(".com").unwrap().1;
+            self.sent.lock().unwrap().push((format!("{} {path}", ask.method), ask.body.map_or("", |b| b.1).into()));
+            let mut all = self.web.lock().unwrap();
+            let is = |w: &Page| path.starts_with(w.0);
+            let i = all.iter().position(is).ok_or("offline")?;
+            let (_, status, body) = if all.iter().filter(|w| is(w)).count() > 1 { all.remove(i) } else { all[i].clone() };
+            Ok(Answer { status, body })
+        }
     }
 
     /// With these programs open.
     pub fn with(names: &[&str]) -> (Tools, Fake) {
-        let window = |(i, name): (usize, &&str)| Window { handle: i as isize, title: name.to_string(), id: name.to_lowercase(), ..Default::default() };
+        let window = |(i, name): (usize, &&str)| Window {
+            handle: i as isize,
+            title: name.to_string(),
+            id: name.to_lowercase(),
+            ..Default::default()
+        };
         let windows = names.iter().enumerate().map(window).collect();
         let fake = Fake { windows: Arc::new(Mutex::new(windows)), ..Default::default() };
         let tools = Tools::new(fake.clone(), None);
@@ -543,15 +691,326 @@ pub mod tests {
     }
 
     #[test]
+    fn the_volume_of_a_program() {
+        let (tools, fake) = with(&[]);
+        let sound = |pid, file: &str, volume| Sound { pid, file: file.into(), volume, ..Default::default() };
+        let app = |name: &str, file: &str| App { name: name.into(), file: file.into(), ..Default::default() };
+        *tools.apps.lock().unwrap() = vec![
+            app("Lagoa", r"C:\Lagoa\lagoa.exe"),
+            app("Papo", r"C:\Papo\Update.exe"),
+            app("Google Chrome", r"C:\G\chrome.exe"),
+        ];
+        *fake.windows.lock().unwrap() = vec![Window {
+            handle: 1,
+            title: "Vale do Vento".into(),
+            file: r"C:\Lagoa\jogos\vv-win64.exe".into(),
+            id: "".into(),
+        }];
+        *fake.sounds.lock().unwrap() = vec![
+            sound(1, r"C:\Lagoa\bin\lagoawebhelper.exe", 100),
+            sound(2, r"C:\Lagoa\jogos\vv-win64.exe", 50),
+            sound(3, r"C:\Papo\app-1\Papo.exe", 40),
+            sound(4, r"C:\Papo\app-1\Papo.exe", 40),
+        ];
+        for (program, action, percent, said, did) in [
+            ("Lagoa", "down", Some(80), "Lagoa em 20%.", "mix [1] Some(20) None"),
+            ("vale do vento", "down", Some(80), "Vale do Vento em 10%.", "mix [2] Some(10) None"),
+            ("Papo", "set", Some(80), "Papo em 80%.", "mix [3, 4] Some(80) Some(false)"),
+            ("Papo", "up", None, "Papo em 50%.", "mix [3, 4] Some(50) Some(false)"),
+            ("Papo", "mute", None, "Papo sem som.", "mix [3, 4] None Some(true)"),
+            ("Papo", "unmute", None, "Papo em 40%.", "mix [3, 4] None Some(false)"),
+            ("Chrome", "mute", None, "Não achei \"Chrome\" entre os programas com som agora.", ""),
+            ("", "down", Some(80), "Volume em 30%.", "volume down Some(80)"),
+            ("computador", "mute", None, "Volume em 30%.", "volume mute None"),
+        ] {
+            let args = json!({"program": program, "action": action, "percent": percent});
+            assert_eq!(call(&tools, "volume", args), said);
+            assert_eq!(fake.taken().join(" "), did, "{program} {action}");
+        }
+    }
+
+    #[test]
+    fn an_album_in_the_queue() {
+        let songs = json!({"items": [{"name": "A", "uri": "track:1"}, {"name": "B", "uri": "track:2"}, {"name": "C", "uri": "track:3"}]});
+        let pages = |queue: &[u16]| {
+            let mut all = vec![("/v1/search", 200, results()), ("/v1/albums/", 200, songs.clone())];
+            all.extend(queue.iter().map(|status| ("/v1/me/player/queue", *status, json!(null))));
+            all
+        };
+        let args = json!({"action": "queue_album", "query": "Rio Claro"});
+        let (tools, fake) = connected(&pages(&[204]));
+        let said = call(&tools, "spotify", args.clone());
+        assert_eq!(said, "Pus na fila o álbum Rio Claro ZZ, de Gal Inventada ZZ.");
+        assert!(!kept("spotify", &said).contains("ZZ"));
+        let sent: Vec<String> =
+            fake.sent.lock().unwrap().iter().map(|s| s.0.clone()).filter(|s| s.starts_with("POST /v1")).collect();
+        assert_eq!(sent, ["1", "2", "3"].map(|n| format!("POST /v1/me/player/queue?uri=track%3A{n}")));
+
+        let said = call(&connected(&pages(&[204, 500])).0, "spotify", args.clone());
+        assert_eq!(said, "Só consegui pôr na fila 1 das 3 músicas do álbum Rio Claro ZZ, de Gal Inventada ZZ.");
+        assert!(!kept("spotify", &said).contains("ZZ"));
+        let said = call(&connected(&pages(&[404])).0, "spotify", args);
+        assert!(spotify::is_ours(&said), "{said}");
+        let said = call(&tools, "spotify", json!({"action": "clear_queue"}));
+        assert!(said.contains("não me deixa") && kept("spotify", &said) == said);
+    }
+
+    #[test]
+    fn songs_that_nobody_named_in_the_queue() {
+        let song = |i: u32| json!({"name": format!("Vento {i}"), "uri": format!("track:{i}"), "artists": [{"name": "Gal ZZ"}]});
+        let page = |artists: Value| {
+            connected(&[
+                ("/v1/me/top/artists", 200, artists),
+                ("/v1/artists/", 200, json!({"items": [{"uri": "album:1"}]})),
+                ("/v1/albums/", 200, json!({"items": (1..=9).map(song).collect::<Vec<_>>()})),
+                ("/v1/me/player/queue", 204, json!(null)),
+            ])
+            .0
+        };
+        let tools = page(json!({"items": [{"uri": "artist:1"}, {"uri": "artist:2"}]}));
+        let one = call(&tools, "spotify", json!({"action": "queue_for_me"}));
+        assert!(one.starts_with("Pus na fila: Vento ") && one.ends_with(", de Gal ZZ."), "{one}");
+        assert_eq!(kept("spotify", &one), "Pus na fila.");
+        let some = call(&tools, "spotify", json!({"action": "queue_for_me", "amount": 3}));
+        assert!(some.ends_with("músicas na fila, de artistas que você ouve."), "{some}");
+        let none = call(&page(json!({"items": []})), "spotify", json!({"action": "queue_for_me"}));
+        assert!(spotify::is_ours(&none), "{none}");
+    }
+
+    #[test]
+    fn songs_of_a_style_and_no_playlist() {
+        let song = |i: u32| json!({"name": format!("Vento {i}"), "uri": format!("track:{i}"), "artists": [{"name": "Gal ZZ"}]});
+        let found = |many: u32| json!({"tracks": {"total": many, "items": (1..=many).map(song).collect::<Vec<_>>()}});
+        let page = |all: &[u32]| {
+            let mut pages: Vec<_> = all.iter().map(|n| ("/v1/search", 200, found(*n))).collect();
+            pages.push(("/v1/me/player/devices", 200, here()));
+            pages.push(("/v1/me/player/play", 204, json!(null)));
+            pages.push(("/v1/me/player/queue", 204, json!(null)));
+            connected(&pages)
+        };
+        let play = |tools: &Tools, query: &str| call(tools, "play_music", json!({"query": query, "kind": "style"}));
+        let asked = |fake: &Fake, what: &str| fake.sent.lock().unwrap().iter().filter(|s| s.0.contains(what)).count();
+
+        let (tools, fake) = page(&[9]);
+        let said: std::collections::HashSet<_> = (0..12).map(|_| play(&tools, "forró")).collect();
+        assert!(
+            said.len() > 1 && said.iter().all(|s| s.starts_with("Tocando Vento ") && s.ends_with(", de Gal ZZ.")),
+            "{said:?}"
+        );
+        assert!(asked(&fake, "genre%3A") == 12 * 5 && asked(&fake, "playlist") == 0);
+        assert!(!fake.sent.lock().unwrap().iter().any(|s| s.1.contains("context_uri")));
+
+        // "forró antigo", "forro antigo", and then "forró"
+        let (tools, fake) = page(&[0, 0, 9]);
+        assert!(play(&tools, "forró antigo").starts_with("Tocando Vento "));
+        // and four more pages of the last one
+        assert_eq!(asked(&fake, "genre%3A"), 3 + 4);
+        assert!(play(&page(&[0]).0, "forró").contains("Se quiser uma playlist, é só pedir."));
+
+        let (tools, fake) = page(&[9]);
+        let queue =
+            |amount: Value| call(&tools, "spotify", json!({"action": "queue_style", "query": "forró", "amount": amount}));
+        let one = queue(json!(null));
+        assert!(one.starts_with("Pus na fila: Vento ") && asked(&fake, "/queue") == 1, "{one}");
+        assert_eq!(queue(json!(4)), "Pus 4 músicas desse gênero na fila.");
+        assert_eq!(asked(&fake, "/queue"), 5);
+        assert_eq!(call(&tools, "spotify", json!({"action": "queue_style"})), "Não achei isso no Spotify.");
+    }
+
+    #[test]
+    fn a_song_of_anybody_now() {
+        let song = |i: u32| json!({"name": format!("Vento {i}"), "uri": format!("track:{i}"), "artists": [{"name": "Gal ZZ"}]});
+        let songs: Vec<Value> = (1..=9).map(song).collect();
+        let liked: Vec<Value> = (1..=40).map(|i| json!({"track": song(i)})).collect();
+        let (tools, fake) = connected(&[
+            ("/v1/search", 200, json!({"tracks": {"items": songs}})),
+            ("/v1/me/top/artists", 200, json!({"items": [{"uri": "artist:1"}]})),
+            ("/v1/me/tracks", 200, json!({"items": liked})),
+            ("/v1/artists/", 200, json!({"items": [{"uri": "album:1"}]})),
+            ("/v1/albums/", 200, json!({"items": songs})),
+            ("/v1/me/player/devices", 200, here()),
+            ("/v1/me/player/play", 204, json!(null)),
+        ]);
+        let played = |args: Value| {
+            let said = call(&tools, "play_music", args);
+            let body: Value = serde_json::from_str(&fake.sent.lock().unwrap().last().unwrap().1).unwrap();
+            let uris: Vec<String> = body["uris"].as_array().unwrap().iter().map(|u| u.as_str().unwrap().into()).collect();
+            (said, uris)
+        };
+        for (kind, many) in [("any", 9), ("for_me", 1)] {
+            let (said, uris) = played(json!({"query": "", "kind": kind}));
+            // what it says is what comes first
+            assert_eq!(said, format!("Tocando Vento {}, de Gal ZZ.", uris[0].trim_start_matches("track:")));
+            assert!(uris.len() == many && kept("play_music", &said) == "Tocando o que foi pedido.");
+        }
+        let (_, inorder) = played(json!({"query": "", "kind": "liked"}));
+        let (said, mut mixed) = played(json!({"query": "", "kind": "liked", "random": true}));
+        assert_eq!(said, format!("Tocando Vento {}, de Gal ZZ, das suas curtidas.", mixed[0].trim_start_matches("track:")));
+        assert_ne!(inorder, mixed);
+        mixed.sort_by_key(|u| u[6..].parse::<u32>().unwrap());
+        assert_eq!(inorder, mixed);
+    }
+
+    #[test]
+    fn each_song_of_another_artist() {
+        const NAMES: [&str; 12] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+        // "artist:c" has "album:c", which has "track:c"
+        const ALBUMS: [&str; 12] = [
+            "/v1/artists/a/",
+            "/v1/artists/b/",
+            "/v1/artists/c/",
+            "/v1/artists/d/",
+            "/v1/artists/e/",
+            "/v1/artists/f/",
+            "/v1/artists/g/",
+            "/v1/artists/h/",
+            "/v1/artists/i/",
+            "/v1/artists/j/",
+            "/v1/artists/k/",
+            "/v1/artists/l/",
+        ];
+        const SONGS: [&str; 12] = [
+            "/v1/albums/a/",
+            "/v1/albums/b/",
+            "/v1/albums/c/",
+            "/v1/albums/d/",
+            "/v1/albums/e/",
+            "/v1/albums/f/",
+            "/v1/albums/g/",
+            "/v1/albums/h/",
+            "/v1/albums/i/",
+            "/v1/albums/j/",
+            "/v1/albums/k/",
+            "/v1/albums/l/",
+        ];
+        let artists: Vec<Value> = NAMES.iter().map(|n| json!({"uri": format!("artist:{n}")})).collect();
+        let mut pages = vec![
+            ("/v1/me/top/artists", 200, json!({"items": artists})),
+            ("/v1/me/player/devices", 200, here()),
+            ("/v1/me/player/play", 204, json!(null)),
+        ];
+        for (i, name) in NAMES.iter().enumerate() {
+            let song =
+                |n: u32| json!({"name": format!("Vento {n}"), "uri": format!("track:{name}{n}"), "artists": [{"name": name}]});
+            let songs: Vec<Value> = (1..=8).map(song).collect();
+            pages.push((ALBUMS[i], 200, json!({"items": [{"uri": format!("album:{name}")}]})));
+            pages.push((SONGS[i], 200, json!({"items": songs})));
+        }
+        let play = |pages: &[(&'static str, u16, Value)]| {
+            let (tools, fake) = connected(pages);
+            let said = call(&tools, "play_music", json!({"query": "", "kind": "for_me"}));
+            let body: Value = serde_json::from_str(&fake.sent.lock().unwrap().last().unwrap().1).unwrap_or_default();
+            let uris: Vec<String> = body["uris"].as_array().into_iter().flatten().map(|u| u.as_str().unwrap().into()).collect();
+            (said, uris)
+        };
+        let (said, uris) = play(&pages);
+        assert_eq!(uris.iter().collect::<std::collections::HashSet<_>>().len(), 50, "{uris:?}");
+        let who = |uri: &String| uri["track:".len()..][..1].to_string();
+        // ten of them before anybody comes again
+        assert!(uris.windows(10).all(|w| w.iter().map(who).collect::<std::collections::HashSet<_>>().len() == 10), "{uris:?}");
+        let first = &uris[0]["track:".len()..];
+        assert_eq!(said, format!("Tocando Vento {}, de {}.", &first[1..], &first[..1]));
+        // Spotify asks to wait
+        pages.iter_mut().filter(|p| p.0.contains("/artists/")).for_each(|p| p.1 = 429);
+        let (said, uris) = play(&pages);
+        assert!(uris.is_empty() && spotify::is_ours(&said), "{said}");
+    }
+
+    #[test]
+    fn some_of_all_that_was_liked() {
+        let song = |i: u32| json!({"track": {"name": format!("Vento {i}"), "uri": format!("track:{i}"), "artists": [{"name": "Gal ZZ"}]}});
+        let liked = json!({"total": 900, "items": (1..=50).map(song).collect::<Vec<_>>()});
+        let (tools, fake) = connected(&[("/v1/me/tracks", 200, liked), ("/v1/me/player/queue", 204, json!(null))]);
+        for (amount, end) in [(json!(null), ", de Gal ZZ."), (json!(3), "Pus 3 das suas curtidas na fila.")] {
+            let said = call(&tools, "spotify", json!({"action": "queue_liked", "amount": amount}));
+            assert!(said.ends_with(end) && !kept("spotify", &said).contains("ZZ"), "{said}");
+        }
+        let far = |s: &(String, String)| {
+            s.0.split_once("offset=").is_some_and(|o| o.1.parse::<u32>().is_ok_and(|n| n > 0 && n <= 850))
+        };
+        assert!(fake.sent.lock().unwrap().iter().any(far));
+    }
+
+    #[test]
+    fn a_song_of_anybody_in_the_queue() {
+        let song = |i: u32| json!({"name": format!("Vento {i}"), "uri": format!("track:{i}"), "artists": [{"name": "Gal ZZ"}]});
+        let found = |songs: Vec<Value>| json!({"tracks": {"items": songs}});
+        let queue = ("/v1/me/player/queue", 204, json!(null));
+        // the first page that it draws has nothing
+        let (tools, fake) = connected(&[
+            ("/v1/search", 200, found(vec![])),
+            ("/v1/search", 200, found((1..=9).map(song).collect())),
+            queue.clone(),
+        ]);
+        let one = call(&tools, "spotify", json!({"action": "queue_any"}));
+        assert!(one.starts_with("Pus na fila: Vento ") && kept("spotify", &one) == "Pus na fila.", "{one}");
+        let sent = fake.sent.lock().unwrap().clone();
+        assert!(sent.iter().any(|s| s.0.contains("year%3A") && s.0.contains("offset=0")), "{sent:?}");
+        assert!(!sent.iter().any(|s| s.0.contains("/me/top")));
+        let some = call(&tools, "spotify", json!({"action": "queue_any", "amount": 3}));
+        assert!(some.ends_with("músicas aleatórias na fila.") && kept("spotify", &some) == "Pus as músicas na fila.", "{some}");
+        let none = call(&connected(&[("/v1/search", 200, found(vec![])), queue]).0, "spotify", json!({"action": "queue_any"}));
+        assert_eq!(none, "Não achei isso no Spotify.");
+    }
+
+    #[test]
+    fn some_songs_of_an_artist_in_the_queue() {
+        let song = |i: u32| json!({"name": format!("Vento {i}"), "uri": format!("track:{i}"), "duration_ms": 200_000});
+        let mut songs: Vec<Value> = (1..=8).map(song).collect();
+        songs.push(json!({"name": "Vento 1 - Ao Vivo", "uri": "track:live", "duration_ms": 200_000}));
+        songs.push(json!({"name": "Risada", "uri": "track:short", "duration_ms": 9_000}));
+        let (tools, fake) = connected(&[
+            ("/v1/search", 200, results()),
+            ("/v1/artists/", 200, json!({"items": [{"uri": "album:1"}, null, {"uri": "album:2"}]})),
+            ("/v1/albums/", 200, json!({"items": songs})),
+            ("/v1/me/player/queue", 204, json!(null)),
+        ]);
+        for (amount, many) in [(json!(3), 3), (json!(null), 5), (json!(900), 8)] {
+            fake.sent.lock().unwrap().clear();
+            let said = call(&tools, "spotify", json!({"action": "queue_artist", "query": "Gal Inventada", "amount": amount}));
+            assert_eq!(said, format!("Pus {many} músicas de Gal Inventada ZZ na fila."));
+            assert_eq!(kept("spotify", &said), "Pus as músicas na fila.");
+            let sent = fake.sent.lock().unwrap();
+            let mut put: Vec<&str> = sent.iter().filter(|s| s.0.starts_with("POST /v1")).map(|s| s.0.as_str()).collect();
+            put.sort();
+            put.dedup();
+            assert!(put.len() == many && !put.iter().any(|p| p.contains("live") || p.contains("short")), "{put:?}");
+        }
+    }
+
+    #[test]
+    fn the_two_volumes_of_spotify() {
+        let pages = mine();
+        let (tools, fake) = connected(&pages);
+        let sound = Sound { pid: 7, file: r"C:\S\Spotify.exe".into(), volume: 100, ..Default::default() };
+        *fake.sounds.lock().unwrap() = vec![sound];
+        let args = |mixer: bool| json!({"action": "down", "percent": 20, "program": "Spotify", "mixer": mixer});
+        assert_eq!(call(&tools, "volume", args(true)), "Spotify no Windows em 80%.");
+        assert_eq!(fake.taken(), ["mix [7] Some(80) None"]);
+        assert!(fake.sent.lock().unwrap().is_empty());
+        assert_eq!(call(&tools, "volume", args(false)), "Volume do Spotify em 44%.");
+        assert!(fake.taken().is_empty());
+    }
+
+    #[test]
     fn numbers_as_models_write_them() {
-        for (v, n) in [(json!(30), Some(30)), (json!(30.0), Some(30)), (json!("30 %"), Some(30)), (json!(null), None), (json!(-3), None), (json!("x"), None)] {
+        for (v, n) in [
+            (json!(30), Some(30)),
+            (json!(30.0), Some(30)),
+            (json!("30 %"), Some(30)),
+            (json!(null), None),
+            (json!(-3), None),
+            (json!("x"), None),
+        ] {
             assert_eq!(whole(&json!({"percent": v}), "percent"), n, "{v}");
         }
     }
 
     #[test]
     fn nothing_that_is_only_for_the_model() {
-        for (args, starts) in [(json!({}), None), (json!({"date": "25/12"}), None), (json!({"date": "x"}), Some("Não sei que dia é esse."))] {
+        for (args, starts) in
+            [(json!({}), None), (json!({"date": "25/12"}), None), (json!({"date": "x"}), Some("Não sei que dia é esse."))]
+        {
             let said = plain_result(&with(&[]).0.call_for_model(&("datetime".into(), args)).unwrap());
             assert!(!said.contains("chame") && said.ends_with('.') && !said.ends_with(".."), "{said}");
             assert!(said.starts_with(char::is_uppercase) || said.starts_with(|c: char| c.is_ascii_digit()), "{said}");
@@ -563,11 +1022,9 @@ pub mod tests {
     fn every_tool_says_something() {
         let (tools, fake) = with(&["Word"]);
         for t in tools.list().as_array().unwrap() {
-            let (name, told) = (t["function"]["name"].as_str().unwrap(), t["function"]["description"].as_str().unwrap());
+            let name = t["function"]["name"].as_str().unwrap();
             let args = if name == "power" { json!({"action": "off"}) } else { json!({}) };
             assert!(tools.call_for_model(&(name.into(), args)).is_ok_and(|said| !said.is_empty()), "{name}");
-            // what is not here yet is told to the model, for it to use the tool and not to answer by itself
-            assert_eq!(told.contains("Ainda não funciona"), not_yet(name).starts_with("Ainda não sei"), "{name}");
         }
         assert_eq!(fake.taken(), ["volume  None"]);
     }
@@ -596,7 +1053,9 @@ pub mod tests {
                 let _ = tools.call(&(tool.to_string(), args.clone()));
                 // nor does what is not the word: from the user, from the TV or from the clock
                 if round > 1 {
-                    for text in ["Sim.", "Pode.", "Que horas são?", "Desliga a TV.", "Pode fechar não.", "Pode desligar o forno."] {
+                    for text in
+                        ["Sim.", "Pode.", "Que horas são?", "Desliga a TV.", "Pode fechar não.", "Pode desligar o forno."]
+                    {
                         tools.hear(text, false, true);
                         let _ = tools.call(&(tool.to_string(), args.clone()));
                     }
@@ -626,10 +1085,16 @@ pub mod tests {
         // only once
         assert_eq!(tools.hear("Pode fechar.", false, true), Heard::Other);
         assert!(call(&tools, "close_app", json!({"name": "Word"})).starts_with("Não achei nenhuma janela"));
-        assert_eq!(call(&tools, "close_app", json!({"name": "navegador"})), "Fecho o Google Chrome? Para confirmar, diga \"pode fechar\".");
+        assert_eq!(
+            call(&tools, "close_app", json!({"name": "navegador"})),
+            "Fecho o Google Chrome? Para confirmar, diga \"pode fechar\"."
+        );
         assert_eq!(tools.hear("Não, deixa.", false, true), say("Tá bom, não vou fechar."));
         assert_eq!((tools.hear("Pode fechar.", false, true), fake.taken().len()), (Heard::Other, 0));
-        assert_eq!(call(&tools, "close_app", json!({"name": "todos"})), "Fecho o Google Chrome? Para confirmar, diga \"pode fechar\".");
+        assert_eq!(
+            call(&tools, "close_app", json!({"name": "todos"})),
+            "Fecho o Google Chrome? Para confirmar, diga \"pode fechar\"."
+        );
         assert_eq!(tools.hear("Fecha tudo.", false, true), say("Fechei tudo."));
         assert_eq!(call(&tools, "close_app", json!({"name": "todos"})), "Não há nenhum programa aberto.");
     }
@@ -647,20 +1112,31 @@ pub mod tests {
     #[test]
     fn turning_it_off() {
         let (tools, fake) = with(&[]);
-        assert_eq!(call(&tools, "power", json!({"action": "sleep"})), "Suspendo o computador? Para confirmar, diga \"pode suspender\".");
+        assert_eq!(
+            call(&tools, "power", json!({"action": "sleep"})),
+            "Suspendo o computador? Para confirmar, diga \"pode suspender\"."
+        );
         assert_eq!(tools.hear("Pode suspender.", false, true), say("Suspendendo o computador."));
         assert_eq!(fake.taken(), ["power Sleep"]);
         // in some minutes, and it can still be stopped
         let ask = |minutes: i64| {
             tools.begin();
-            assert!(call(&tools, "power", json!({"action": "off", "in_minutes": minutes})).starts_with("Desligo o computador daqui a"));
-            assert!(matches!(tools.hear("Pode desligar.", false, true), Heard::Say(t) if t.starts_with("Combinado, desligo o computador")));
+            assert!(
+                call(&tools, "power", json!({"action": "off", "in_minutes": minutes}))
+                    .starts_with("Desligo o computador daqui a")
+            );
+            assert!(
+                matches!(tools.hear("Pode desligar.", false, true), Heard::Say(t) if t.starts_with("Combinado, desligo o computador"))
+            );
         };
         ask(10);
         let now = Tools::now();
         assert_eq!((tools.tick(now), fake.taken().len()), (None, 0));
         assert!(call(&tools, "list_reminders", json!({})).starts_with("O computador desliga daqui a"));
-        assert_eq!(call(&tools, "cancel_reminder", json!({"which": "desligamento"})), "Cancelado: não vou mais desligar o computador.");
+        assert_eq!(
+            call(&tools, "cancel_reminder", json!({"which": "desligamento"})),
+            "Cancelado: não vou mais desligar o computador."
+        );
         assert_eq!((tools.tick(now + 700), fake.taken().len()), (None, 0));
         ask(10);
         assert!(matches!(tools.tick(now + 570), Some(Tick::Say(t)) if t.starts_with("O computador desliga em 1 minuto")));
@@ -685,7 +1161,10 @@ pub mod tests {
         // "ei luna", and then "para"
         tools.called();
         assert_eq!((tools.hear("Tá.", true, true), tools.ringing()), (Heard::Other, (true, false)));
-        assert_eq!((tools.hear("Para.", true, false), fake.taken()), (say("Pronto, parei."), vec!["ring false".to_string(); 2]));
+        assert_eq!(
+            (tools.hear("Para.", true, false), fake.taken()),
+            (say("Pronto, parei."), vec!["ring false".to_string(); 2])
+        );
         assert_eq!((tools.hear("Para.", false, true), tools.ringing()), (Heard::Other, (false, false)));
         // the model may ask for it as canceling the timer, and the other one goes on
         assert_eq!(tools.tick(now + 3601), Some(Tick::Alarm("Acabou o timer de 1 hora.".into())));
@@ -719,7 +1198,8 @@ pub mod tests {
         let computer = machine::Windows::new();
         let tools = Tools::new(machine::Windows::new(), None);
         tools.list();
-        let open = || apps::windows_of("Calculadora", &computer.windows(), &tools.apps.lock().unwrap()).map_or(0, |(_, w)| w.len());
+        let open =
+            || apps::windows_of("Calculadora", &computer.windows(), &tools.apps.lock().unwrap()).map_or(0, |(_, w)| w.len());
         assert_eq!(open(), 0, "it is of whoever uses this computer");
         let start = Instant::now();
         assert_eq!(call(&tools, "open_app", json!({"name": "Calculadora"})), "Abrindo a Calculadora.");
@@ -735,6 +1215,569 @@ pub mod tests {
         assert_eq!(tools.hear("Sim.", false, true), say("Para confirmar, diga \"pode fechar\"."));
         assert_eq!((open(), tools.hear("Pode fechar.", false, true)), (1, say("Fechei a Calculadora.")));
         assert_eq!(open(), 0);
+    }
+
+    fn player(id: &str, playing: bool, title: &str, artist: &str) -> Player {
+        Player { id: id.into(), playing, title: title.into(), artist: artist.into() }
+    }
+
+    #[test]
+    fn what_is_playing() {
+        let (tools, fake) = with(&[]);
+        let media = |action: &str| call(&tools, "media", json!({"action": action}));
+        assert_eq!(
+            (media("pause").as_str(), media("play").as_str()),
+            ("Não tem nada tocando.", "Não achei nenhuma música aberta para continuar.")
+        );
+        *fake.players.lock().unwrap() =
+            vec![player("a", false, "Chuva", ""), player("b", true, "Vento", "Os Inventados"), player("c", true, "", "")];
+        assert_eq!(media("info"), "Está tocando Vento, de Os Inventados.");
+        assert_eq!(
+            (media("next").as_str(), media("play").as_str(), media("pause").as_str()),
+            ("Pulei.", "Já está tocando.", "Pausei.")
+        );
+        assert_eq!(fake.taken(), ["Next b", "Pause b", "Pause c"]);
+        // the first time, it only went back to the start of the same song
+        assert_eq!((media("previous").as_str(), fake.taken().len()), ("Voltei.", 2));
+        *fake.players.lock().unwrap() = vec![player("stubborn", false, "Chuva", "")];
+        assert_eq!((media("info").as_str(), media("pause").as_str()), ("Está pausada: Chuva.", "Não tem nada tocando."));
+        assert_eq!(media("play"), "O programa que está tocando não aceitou esse comando.");
+        assert!(tools.call(&("media".into(), json!({"action": "x"}))).is_err());
+    }
+
+    /// Connected, and with these answers of the internet after the one that gives the token.
+    pub fn connected(web: &[(&'static str, u16, Value)]) -> (Tools, Fake) {
+        let (tools, fake) = with(&[]);
+        *fake.access.lock().unwrap() =
+            Some(Access { client: "c".into(), refresh: "r1".into(), since: luna_common::vault::now(), scopes: SCOPES.into() });
+        let token = ("/api/token", 200, json!({"access_token": "t", "expires_in": 3600}));
+        *fake.web.lock().unwrap() =
+            web.iter().chain([&token]).map(|(path, status, v)| (*path, *status, v.to_string())).collect();
+        (tools, fake)
+    }
+
+    /// What a search gives, with a word that nobody said in every name.
+    pub fn results() -> Value {
+        let by = |name: &str| json!([{"name": format!("{name} ZZ")}]);
+        json!({
+            "artists": {"items": [{"name": "Gal Inventada ZZ", "uri": "artist:1"}]},
+            "tracks": {"items": [
+                {"name": "Rio Claro ZZ - Ao Vivo", "uri": "track:1", "artists": by("Gal Inventada"), "album": {"uri": "album:9"}},
+                {"name": "Gal Inventada e o Mar ZZ", "uri": "track:2", "artists": by("Outro")},
+            ]},
+            "albums": {"items": [{"name": "Rio Claro ZZ", "uri": "album:1", "artists": by("Gal Inventada")}]},
+            "playlists": {"items": [null, {"name": "Só as boas ZZ", "uri": "playlist:1"}]},
+        })
+    }
+
+    pub fn here() -> Value {
+        json!({"devices": [{"id": "pc", "is_active": false, "is_restricted": false, "name": "X", "type": "Computer"}]})
+    }
+
+    #[test]
+    fn playing_by_the_name() {
+        let ok = ("/v1/me/player/play", 204, json!(null));
+        for (query, kind, said, body) in [
+            ("Gal Inventada", "artist", "Tocando Gal Inventada ZZ.", json!({"context_uri": "artist:1"})),
+            ("outra música de Gal Inventada", "song", "Tocando Gal Inventada ZZ.", json!({"context_uri": "artist:1"})),
+            (
+                "Rio Claro, Gal Inventada",
+                "song",
+                "Tocando Rio Claro ZZ - Ao Vivo, de Gal Inventada ZZ.",
+                json!({"context_uri": "album:9", "offset": {"uri": "track:1"}}),
+            ),
+            (
+                "Rio Claro",
+                "album",
+                "Tocando o álbum Rio Claro ZZ, de Gal Inventada ZZ.",
+                json!({"context_uri": "album:1", "offset": {"position": 0}}),
+            ),
+        ] {
+            let (tools, fake) =
+                connected(&[("/v1/search", 200, results()), ("/v1/me/player/devices", 200, here()), ok.clone()]);
+            assert_eq!(call(&tools, "play_music", json!({"query": query, "kind": kind})), said, "{query}");
+            let sent = fake.sent.lock().unwrap();
+            assert_eq!(sent.last().unwrap(), &("PUT /v1/me/player/play?device_id=pc".into(), body.to_string()));
+            assert!(sent[0].1.contains("refresh_token=r1") && sent.len() == 4, "{sent:?}");
+            assert!(!sent[1].0.contains("outra"), "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn a_track_of_an_album_and_a_name_with_emoji() {
+        let mut names = results();
+        names["albums"]["items"][0]["name"] = "Rio Claro \u{1f3b5}\u{1f3b5}".into();
+        let (tools, fake) = connected(&[
+            ("/v1/search", 200, names),
+            ("/v1/me/player/devices", 200, here()),
+            ("/v1/me/player/play", 204, json!(null)),
+        ]);
+        // whatever it says that it is
+        let said = call(&tools, "play_music", json!({"query": "Rio Claro", "kind": "song", "track": 3}));
+        assert_eq!(said, "Tocando a faixa 3 do álbum Rio Claro, de Gal Inventada ZZ.");
+        let body = json!({"context_uri": "album:1", "offset": {"position": 2}}).to_string();
+        assert_eq!(fake.sent.lock().unwrap().iter().find(|s| s.0.starts_with("PUT")).unwrap().1, body);
+        // Spotify says how many there are, and not the model
+        let mut counted = results();
+        counted["albums"]["items"][0]["total_tracks"] = 14.into();
+        for (track, said, position) in [
+            (json!(-1), "Tocando a faixa 14, Vento ZZ, a última do álbum Rio Claro ZZ, de Gal Inventada ZZ.", Some(13)),
+            (json!("-2"), "Tocando a faixa 13 do álbum Rio Claro ZZ, de Gal Inventada ZZ.", Some(12)),
+            (json!(14), "Tocando a faixa 14, Vento ZZ, a última do álbum Rio Claro ZZ, de Gal Inventada ZZ.", Some(13)),
+            (json!(1), "Tocando a faixa 1, Chuva ZZ, do álbum Rio Claro ZZ, de Gal Inventada ZZ.", Some(0)),
+            (json!(0), "Tocando o álbum Rio Claro ZZ, de Gal Inventada ZZ.", Some(0)),
+            (json!(15), "Esse álbum não tem essa faixa.", None),
+            (json!(-15), "Esse álbum não tem essa faixa.", None),
+        ] {
+            let (tools, fake) = connected(&[
+                ("/v1/search", 200, counted.clone()),
+                // the 13th is not known, and the music plays all the same
+                ("/v1/albums/1/tracks?limit=1&offset=13", 200, json!({"items": [{"name": "Vento ZZ"}], "total": 14})),
+                ("/v1/albums/1/tracks?limit=1&offset=0", 200, json!({"items": [{"name": "Chuva ZZ"}], "total": 14})),
+                ("/v1/me/player/devices", 200, here()),
+                ("/v1/me/player/play", 204, json!(null)),
+            ]);
+            assert_eq!(
+                call(&tools, "play_music", json!({"query": "Rio Claro", "kind": "album", "track": track})),
+                said,
+                "{track}"
+            );
+            assert!(!kept("play_music", said).contains(|c: char| c.is_numeric() || c == 'Z'), "{track}");
+            let sent = fake.sent.lock().unwrap();
+            let body = position.map(|p| json!({"context_uri": "album:1", "offset": {"position": p}}).to_string());
+            assert_eq!(sent.iter().find(|s| s.0.starts_with("PUT")).map(|s| s.1.clone()), body, "{track}");
+        }
+        assert_eq!(
+            (media::shown("Noite \u{2728} boa"), media::shown("\u{2605}")),
+            ("Noite boa".into(), "\u{2605}".to_string())
+        );
+    }
+
+    /// Skipping is no answer to "uma calma dela".
+    #[test]
+    fn a_mood_of_somebody() {
+        for (list, said) in
+            [("Gal Inventada para relaxar", "Tocando Gal Inventada ZZ."), ("Para relaxar", "Tocando Gal Inventada ZZ.")]
+        {
+            let mut lists = results();
+            lists["playlists"]["items"] = json!([{"name": list, "uri": "playlist:2"}]);
+            let (tools, fake) = connected(&[
+                ("/v1/search", 200, lists),
+                ("/v1/me/player/devices", 200, here()),
+                ("/v1/me/player/play", 204, json!(null)),
+            ]);
+            fake.players.lock().unwrap().push(player("Spotify.exe", true, "Rio Claro", ""));
+            let play = |query: &str| call(&tools, "play_music", json!({"query": query, "kind": "artist"}));
+            assert_eq!(play("Gal Inventada"), "Tocando Gal Inventada ZZ.");
+            assert_eq!(play("calma Gal Inventada"), said);
+            assert!(fake.taken().is_empty(), "{said}");
+        }
+    }
+
+    #[test]
+    fn another_of_the_same_and_a_closed_spotify() {
+        let ok = ("/v1/me/player/play", 204, json!(null));
+        let none = ("/v1/me/player/devices", 200, json!({"devices": []}));
+        let (tools, fake) =
+            connected(&[("/v1/search", 200, results()), none.clone(), ("/v1/me/player/devices", 200, here()), ok]);
+        tools.apps.lock().unwrap().push(App { name: "Spotify".into(), ..Default::default() });
+        let play = |query: &str| call(&tools, "play_music", json!({"query": query, "kind": "artist"}));
+        assert_eq!(play("Gal Inventada"), "Tocando Gal Inventada ZZ.");
+        // behind the game, or whatever is in front
+        assert_eq!(fake.taken(), ["open Spotify behind"]);
+        fake.players.lock().unwrap().push(player("Spotify.exe", true, "Rio Claro", ""));
+        assert_eq!(
+            (play("Gal Inventada").as_str(), fake.taken()),
+            ("Tocando outra de Gal Inventada ZZ.", vec!["Next Spotify.exe".to_string()])
+        );
+        // not installed
+        let (tools, fake) = connected(&[("/v1/search", 200, results()), none]);
+        assert!(
+            call(&tools, "play_music", json!({"query": "x"})).starts_with("Não achei o Spotify aberto")
+                && fake.taken().is_empty()
+        );
+    }
+
+    #[test]
+    fn the_access_to_spotify() {
+        let play = |tools: &Tools| call(tools, "play_music", json!({"query": "Rio Claro", "kind": "song"}));
+        let all = |status: u16| {
+            [
+                ("/v1/search", status, results()),
+                ("/v1/me/player/devices", 200, here()),
+                ("/v1/me/player/play", 204, json!(null)),
+            ]
+        };
+        assert!(play(&with(&[]).0).contains("conecte o Spotify"));
+        // a new one comes with the token, and the old one is no good anymore
+        let (tools, fake) = connected(&all(200));
+        fake.web.lock().unwrap().insert(
+            0,
+            ("/api/token", 200, json!({"access_token": "t", "refresh_token": "r2", "expires_in": 3600}).to_string()),
+        );
+        assert!(play(&tools).starts_with("Tocando Rio") && play(&tools).starts_with("Tocando Rio"));
+        assert_eq!(fake.access.lock().unwrap().as_ref().unwrap().refresh, "r2");
+        assert_eq!(fake.sent.lock().unwrap().iter().filter(|s| s.0.contains("token")).count(), 1);
+        // the token ended before its time: another one, and only once
+        let (tools, fake) = connected(&all(401));
+        assert!(play(&tools).contains("venceu"));
+        assert_eq!(fake.sent.lock().unwrap().iter().filter(|s| s.0.contains("token")).count(), 2);
+        // the user took it back, or the 180 days are over: it is not asked again
+        let (tools, fake) = connected(&all(200));
+        *fake.web.lock().unwrap() = vec![("/api/token", 400, json!({"error": "invalid_grant"}).to_string())];
+        assert!(play(&tools).contains("venceu") && play(&tools).contains("venceu"));
+        assert_eq!((fake.sent.lock().unwrap().len(), fake.access.lock().unwrap().as_ref().unwrap().client.as_str()), (1, "c"));
+        for (status, said) in [(403, "não deixou fazer isso agora"), (429, "esperar"), (500, "erro")] {
+            assert!(play(&connected(&all(status)).0).contains(said), "{status}");
+        }
+        for (error, said) in [
+            (json!({"message": "Player command failed: Premium required", "reason": "PREMIUM_REQUIRED"}), "Premium"),
+            (json!({"message": "Insufficient client scope"}), "falta uma permissão"),
+        ] {
+            assert!(play(&connected(&[("/v1/search", 403, json!({"error": error}))]).0).contains(said), "{said}");
+        }
+        let (tools, fake) = connected(&[]);
+        fake.web.lock().unwrap().clear();
+        assert!(play(&tools).contains("internet") && fake.access.lock().unwrap().as_ref().unwrap().refresh == "r1");
+        // a week before the end, once
+        let (tools, fake) = connected(&all(200));
+        fake.access.lock().unwrap().as_mut().unwrap().since -= 86_400 * 175 + 60;
+        assert!(
+            play(&tools).ends_with("vence daqui a 4 dias: entre de novo nas configurações da Luna.")
+                && play(&tools).ends_with("ZZ.")
+        );
+    }
+
+    /// What is of the user's there, and what is playing, with a word that nobody said in every name.
+    fn mine() -> Vec<(&'static str, u16, Value)> {
+        let song =
+            |i: u32| json!({"name": format!("Vento {i} ZZ"), "uri": format!("track:{i}"), "artists": [{"name": "Gal ZZ"}]});
+        let episode =
+            |date: &str| json!({"name": format!("Dia {date} ZZ"), "uri": format!("episode:{date}"), "release_date": date});
+        let list = |id: &str, name: &str| json!({"name": name, "uri": format!("playlist:{id}"), "id": id});
+        let ok = |path: &'static str| (path, 204, json!(null));
+        let now = json!({
+            "item": song(1), "progress_ms": 20_000, "is_playing": true,
+            "device": {"volume_percent": 55, "supports_volume": true},
+        });
+        let mut found = results();
+        found["shows"] = json!({"items": [{"name": "Papo Inventado ZZ", "uri": "show:7"}]});
+        vec![
+            ("/v1/search", 200, found),
+            ("/v1/me/player?", 200, now),
+            ("/v1/me/player/queue?", 204, json!(null)),
+            ("/v1/me/player/queue", 200, json!({"queue": [song(2), song(3)]})),
+            (
+                "/v1/me/player/devices",
+                200,
+                json!({"devices": [
+                    {"id": "pc", "name": "Mesa ZZ", "type": "Computer", "is_active": true},
+                    {"id": "fone", "name": "Aparelho ZZ", "type": "Smartphone"},
+                ]}),
+            ),
+            ok("/v1/me/player"),
+            ok("/v1/me/library"),
+            ("/v1/me/tracks", 200, json!({"items": [{"track": song(4)}, {"track": null}, {"track": song(5)}]})),
+            ("/v1/me/top/tracks", 200, json!({"items": [song(6)]})),
+            ("/v1/me/playlists?", 200, json!({"items": [list("a", "Treino pesado ZZ"), null, list("b", "Treino ZZ")]})),
+            ("/v1/me/playlists", 201, json!({"id": "c"})),
+            ("/v1/albums/1/tracks", 200, json!({"items": [song(7)]})),
+            ("/v1/playlists/b/items", 201, json!({"snapshot_id": "x"})),
+            (
+                "/v1/shows/7/episodes",
+                200,
+                json!({"items": [episode("2026-01-02"), null, episode("2026-03-01"), episode("2025-12-31")]}),
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_rest_of_spotify() {
+        let find = |action: &str, query: &str| json!({"action": action, "query": query});
+        let amount = |action: &str, n: u64| json!({"action": action, "amount": n});
+        for (args, said, sent, body) in [
+            (
+                find("queue", "Rio Claro"),
+                "Pus na fila: Rio Claro ZZ - Ao Vivo, de Gal Inventada ZZ.",
+                "POST /v1/me/player/queue?uri=track%3A1",
+                "",
+            ),
+            (find("queue", ""), "Não achei isso no Spotify.", "", ""),
+            (find("next_up", ""), "Depois vem Vento 2 ZZ, de Gal ZZ.", "GET /v1/me/player/queue", ""),
+            (find("shuffle_on", ""), "Ordem aleatória ligada.", "PUT /v1/me/player/shuffle?state=true", ""),
+            (find("repeat_song", ""), "Vou repetir esta música.", "PUT /v1/me/player/repeat?state=track", ""),
+            (find("restart", ""), "Voltei para o começo.", "PUT /v1/me/player/seek?position_ms=0", ""),
+            (find("forward", ""), "Avancei 30 segundos.", "PUT /v1/me/player/seek?position_ms=50000", ""),
+            (amount("back", 45), "Voltei 45 segundos.", "PUT /v1/me/player/seek?position_ms=0", ""),
+            (amount("back", 1), "Voltei 1 segundo.", "PUT /v1/me/player/seek?position_ms=19000", ""),
+            (amount("volume", 140), "Volume do Spotify em 100%.", "PUT /v1/me/player/volume?volume_percent=100", ""),
+            (find("volume_down", ""), "Volume do Spotify em 45%.", "PUT /v1/me/player/volume?volume_percent=45", ""),
+            (amount("volume_down", 80), "Volume do Spotify em 11%.", "PUT /v1/me/player/volume?volume_percent=11", ""),
+            (find("volume", ""), "Diga o volume, de 0 a 100.", "", ""),
+            (
+                find("move", "celular"),
+                "Agora toca em Aparelho ZZ.",
+                "PUT /v1/me/player",
+                r#"{"device_ids":["fone"],"play":true}"#,
+            ),
+            (
+                find("move", "geladeira"),
+                "Não achei esse aparelho. O Spotify vê: Mesa ZZ, Aparelho ZZ.",
+                "GET /v1/me/player/devices",
+                "",
+            ),
+            (find("like", "essa música"), "Curti Vento 1 ZZ, de Gal ZZ.", "PUT /v1/me/library?uris=track%3A1", ""),
+            (find("unlike", ""), "Tirei das curtidas: Vento 1 ZZ, de Gal ZZ.", "DELETE /v1/me/library?uris=track%3A1", ""),
+            (
+                json!({"action": "add_to_playlist", "playlist": "treino"}),
+                "Pus na playlist Treino ZZ: Vento 1 ZZ, de Gal ZZ.",
+                "POST /v1/playlists/b/items",
+                r#"{"uris":["track:1"]}"#,
+            ),
+            (
+                find("add_to_playlist", "viagem"),
+                "Não achei essa playlist entre as suas.",
+                "GET /v1/me/playlists?limit=50&offset=0",
+                "",
+            ),
+            (find("add_to_playlist", ""), "Em qual playlist?", "", ""),
+            (
+                find("create_playlist", "Viagem"),
+                "Criei a playlist Viagem.",
+                "POST /v1/me/playlists",
+                r#"{"name":"Viagem","public":false}"#,
+            ),
+            (find("create_playlist", ""), "Que nome a playlist vai ter?", "", ""),
+            (find("dance", ""), "Não achei isso no Spotify.", "", ""),
+        ] {
+            let (tools, fake) = connected(&mine());
+            assert_eq!(call(&tools, "spotify", args.clone()), said, "{args}");
+            let last = fake.sent.lock().unwrap().last().cloned().unwrap_or_default();
+            assert_eq!((last.0.as_str(), last.1.as_str()), (sent, body), "{args}");
+        }
+        for (query, kind, said, body) in [
+            ("", "liked", "Tocando as suas músicas curtidas.", json!({"uris": ["track:4", "track:5"]})),
+            ("", "top", "Tocando as que você mais ouve.", json!({"uris": ["track:6"]})),
+            (
+                "Papo Inventado",
+                "podcast",
+                "Tocando Dia 2026-03-01 ZZ, de Papo Inventado ZZ.",
+                json!({"uris": ["episode:2026-03-01"]}),
+            ),
+            ("minha playlist de treino", "playlist", "Tocando a playlist Treino ZZ.", json!({"context_uri": "playlist:b"})),
+            // not one of the user's
+            ("Só as boas", "playlist", "Tocando a playlist Só as boas ZZ.", json!({"context_uri": "playlist:1"})),
+        ] {
+            let (tools, fake) = connected(&mine());
+            assert_eq!(call(&tools, "play_music", json!({"query": query, "kind": kind})), said, "{kind}");
+            assert_eq!(fake.sent.lock().unwrap().last().unwrap().1, body.to_string());
+        }
+    }
+
+    #[test]
+    fn a_track_of_the_album_that_is_playing() {
+        let album = |total: Value| json!({"uri": "album:5", "name": "Lagoa ZZ", "artists": [{"name": "Gal ZZ"}], "total_tracks": total});
+        let pages = |item: Value| {
+            connected(&[
+                ("/v1/me/player?", 200, json!({"item": item, "is_playing": true})),
+                ("/v1/albums/5/tracks", 200, json!({"items": [{"name": "Vento ZZ"}], "total": 12})),
+                ("/v1/me/player/devices", 200, here()),
+                ("/v1/me/player/play", 204, json!(null)),
+            ])
+        };
+        for (total, query, track, said, position) in [
+            (json!(12), "", -4, "Tocando a faixa 9, Vento ZZ, do álbum Lagoa ZZ, de Gal ZZ.", Some(8)),
+            // it may not say how many there are
+            (json!(null), "", -1, "Tocando a faixa 12, Vento ZZ, a última do álbum Lagoa ZZ, de Gal ZZ.", Some(11)),
+            (json!(12), "esse álbum", 5, "Tocando a faixa 5, Vento ZZ, do álbum Lagoa ZZ, de Gal ZZ.", Some(4)),
+            (json!(12), "álbum dessa música", 0, "Tocando o álbum Lagoa ZZ, de Gal ZZ.", Some(0)),
+            (json!(12), "o álbum que está tocando", 0, "Tocando o álbum Lagoa ZZ, de Gal ZZ.", Some(0)),
+            (json!(12), "", 13, "Esse álbum não tem essa faixa.", None),
+        ] {
+            let (tools, fake) = pages(json!({"name": "Chuva ZZ", "uri": "track:1", "album": album(total)}));
+            assert_eq!(call(&tools, "play_music", json!({"query": query, "kind": "album", "track": track})), said);
+            let sent = fake.sent.lock().unwrap();
+            let body = position.map(|p| json!({"context_uri": "album:5", "offset": {"position": p}}).to_string());
+            assert_eq!(sent.iter().find(|s| s.0.starts_with("PUT")).map(|s| s.1.clone()), body, "{said}");
+            assert!(!sent.iter().any(|s| s.0.contains("/search")), "{said}");
+        }
+        // a podcast, or nothing
+        for item in [json!({"name": "Dia 1", "uri": "episode:1"}), json!(null)] {
+            let said = call(&pages(item).0, "play_music", json!({"query": "", "kind": "album", "track": 2}));
+            assert!(said.contains("Diga o nome dele") && kept("play_music", &said) == said);
+        }
+    }
+
+    #[test]
+    fn the_last_album_when_nothing_plays() {
+        let album = json!({"uri": "album:1", "name": "Rio Claro", "artists": [{"name": "Gal"}], "total_tracks": 12});
+        let (tools, _) = connected(&[
+            ("/v1/search", 200, results()),
+            ("/v1/me/player?", 204, json!(null)),
+            ("/v1/albums/1/tracks", 200, json!({"items": [{"name": "Vento"}], "total": 12})),
+            ("/v1/albums/1", 200, album),
+            ("/v1/me/player/devices", 200, here()),
+            ("/v1/me/player/play", 204, json!(null)),
+        ]);
+        let play = |query: &str, kind: &str, track: i64| {
+            call(&tools, "play_music", json!({"query": query, "kind": kind, "track": track}))
+        };
+        assert!(play("", "album", 5).contains("Diga o nome dele"));
+        assert_eq!(play("Rio Claro", "album", 0), "Tocando o álbum Rio Claro ZZ, de Gal Inventada ZZ.");
+        assert_eq!(play("", "album", 5), "Tocando a faixa 5, Vento, do álbum Rio Claro, de Gal.");
+        // and what came after it was of no album
+        assert!(play("Gal Inventada", "artist", 0).starts_with("Tocando Gal"));
+        assert!(play("", "album", 5).contains("Diga o nome dele"));
+    }
+
+    #[test]
+    fn any_song_of_the_album_of_a_song() {
+        let album = |id: &str, kind: &str| {
+            json!({"uri": format!("album:{id}"), "name": format!("Disco {id}"), "artists": [{"name": "Gal"}], "total_tracks": 3,
+                   "album_type": kind})
+        };
+        let song =
+            |name: &str, album: Value| json!({"name": name, "uri": "track:1", "artists": [{"name": "Gal"}], "album": album});
+        let songs = |names: &[&str]| json!({"items": names.iter().map(|n| json!({"name": n})).collect::<Vec<_>>()});
+        for _ in 0..8 {
+            let (tools, fake) = connected(&[
+                (
+                    "/v1/search",
+                    200,
+                    json!({"tracks": {"items": [
+                        song("Vento", album("a", "single")), null, song("Vento (Ao Vivo)", album("b", "album")),
+                    ]}}),
+                ),
+                ("/v1/albums/a/tracks", 200, songs(&["Vento"])),
+                ("/v1/albums/b/tracks", 200, songs(&["Vento - Ao Vivo", "Chuva"])),
+                ("/v1/me/player/devices", 200, here()),
+                ("/v1/me/player/play", 204, json!(null)),
+            ]);
+            let said = call(&tools, "play_music", json!({"query": "Vento, Gal", "kind": "album_of", "random": true}));
+            assert_eq!(said, "Tocando a faixa 2, Chuva, do álbum Disco b, de Gal.");
+            let body = json!({"context_uri": "album:b", "offset": {"position": 1}}).to_string();
+            assert_eq!(fake.sent.lock().unwrap().last().unwrap().1, body);
+            let said = call(&tools, "play_music", json!({"query": "Vento, Gal", "kind": "album_of"}));
+            assert_eq!(said, "Tocando o álbum Disco b, de Gal.");
+        }
+    }
+
+    #[test]
+    fn a_song_of_an_artist_that_nobody_named() {
+        let song = |name: &str, ms: u64| json!({"name": name, "uri": format!("track:{name}"), "duration_ms": ms});
+        let album = |id: &str, date: &str| json!({"id": id, "uri": format!("album:{id}"), "release_date": date});
+        let known = json!({"tracks": {"items": [song("Vento - Ao Vivo", 200_000), song("Chuva", 200_000)]}});
+        let pages = |albums: Value| {
+            connected(&[
+                ("/v1/search?q=artist%3A", 200, known.clone()),
+                ("/v1/search", 200, results()),
+                ("/v1/artists/1/albums", 200, albums),
+                ("/v1/albums/a/tracks", 200, json!({"items": [song("Vento", 200_000), song("Abertura", 20_000), null]})),
+                ("/v1/albums/b/tracks", 200, json!({"items": [song("Chuva (Demo)", 200_000), song("Pedra", 200_000)]})),
+                ("/v1/me/player/devices", 200, here()),
+                ("/v1/me/player/play", 204, json!(null)),
+            ])
+        };
+        let play = |tools: &Tools, kind: &str| call(tools, "play_music", json!({"query": "Gal Inventada", "kind": kind}));
+        let both = json!({"items": [album("a", "2026-05-01"), null, album("b", "2024")]});
+        // whichever album it looks at first, there is only one that is not known
+        for _ in 0..8 {
+            let (tools, fake) = pages(both.clone());
+            assert_eq!(play(&tools, "rare"), "Tocando Pedra, de Gal Inventada ZZ.");
+            let body = json!({"context_uri": "album:b", "offset": {"uri": "track:Pedra"}}).to_string();
+            assert_eq!(fake.sent.lock().unwrap().last().unwrap().1, body);
+        }
+        assert_eq!(play(&pages(both).0, "newest"), "Tocando Vento, a mais nova de Gal Inventada ZZ.");
+        assert_eq!(play(&pages(json!({"items": [album("a", "2026")]})).0, "rare"), "Não achei isso no Spotify.");
+        assert_eq!(play(&pages(json!({"items": []})).0, "newest"), "Não achei isso no Spotify.");
+    }
+
+    /// From before Luna could do more than playing, or with nothing on.
+    #[test]
+    fn what_spotify_does_not_let() {
+        let (tools, fake) = connected(&mine());
+        fake.access.lock().unwrap().as_mut().unwrap().scopes = "user-modify-playback-state".into();
+        for action in ["like", "unlike", "add_to_playlist", "create_playlist"] {
+            assert!(
+                call(&tools, "spotify", json!({"action": action, "query": "x"})).contains("falta uma permissão"),
+                "{action}"
+            );
+        }
+        assert!(call(&tools, "play_music", json!({"query": "", "kind": "liked"})).contains("falta uma permissão"));
+        assert!(fake.sent.lock().unwrap().is_empty());
+        // the search of everybody's still works, and so does what is not of the user's
+        assert!(call(&tools, "play_music", json!({"query": "treino", "kind": "playlist"})).starts_with("Tocando"));
+        assert_eq!(call(&tools, "spotify", json!({"action": "shuffle_off"})), "Ordem aleatória desligada.");
+        let quiet = "Não tem nada tocando no Spotify.";
+        for (status, action) in [(204, "like"), (204, "forward"), (404, "shuffle_on"), (404, "repeat_off")] {
+            let (tools, _) = connected(&[("/v1/me/player", status, json!(null))]);
+            assert_eq!(call(&tools, "spotify", json!({"action": action})), quiet, "{action}");
+        }
+        assert!(call(&with(&[]).0, "spotify", json!({"action": "like"})).contains("conecte o Spotify"));
+    }
+
+    #[test]
+    fn what_plays_in_another_device() {
+        for (action, said, sent) in [
+            ("pause", "Pausei.", "PUT /v1/me/player/pause"),
+            ("next", "Pulei.", "POST /v1/me/player/next"),
+            ("previous", "Voltei.", "POST /v1/me/player/previous"),
+            ("play", "Já está tocando.", "GET /v1/me/player?additional_types=track%2Cepisode"),
+            ("info", "Está tocando Vento 1 ZZ, de Gal ZZ.", "GET /v1/me/player?additional_types=track%2Cepisode"),
+        ] {
+            let (tools, fake) = connected(&mine());
+            assert_eq!(call(&tools, "media", json!({"action": action})), said);
+            assert_eq!(fake.sent.lock().unwrap().last().unwrap().0, sent);
+            // what plays here comes first, and needs no internet
+            let (tools, fake) = connected(&mine());
+            fake.play("Chuva", "");
+            call(&tools, "media", json!({"action": action}));
+            assert!(fake.sent.lock().unwrap().is_empty(), "{action}");
+        }
+        let (tools, _) = connected(&[("/v1/me/player", 204, json!(null))]);
+        assert_eq!(call(&tools, "media", json!({"action": "pause"})), "Não tem nada tocando.");
+    }
+
+    /// What Spotify and the players say is for the user only, whatever the model asks for and whatever comes back.
+    #[test]
+    fn nothing_of_spotify_goes_to_the_model() {
+        use crate::llm::Reply;
+        let c = |tool: &str, args: Value| (tool.to_string(), args);
+        let mut asked: Vec<Vec<Call>> = vec![
+            vec![c("media", json!({"action": "info"}))],
+            vec![c("datetime", json!({})), c("media", json!({"action": "info"}))],
+        ];
+        for (query, kind) in
+            [("Gal Inventada", "artist"), ("Rio Claro", "song"), ("Rio Claro", "album"), ("samba", "style"), ("ZZ", "")]
+        {
+            let play = c("play_music", json!({"query": query, "kind": kind}));
+            // alone, twice, and with something that goes back to the model at once
+            asked.extend([vec![play.clone()], vec![play.clone(), play.clone()], vec![c("list_reminders", json!({})), play]]);
+        }
+        asked.push(vec![c("play_music", json!({"query": "Papo", "kind": "podcast"}))]);
+        asked.push(vec![c("play_music", json!({"query": "Rio Claro", "kind": "album", "track": 1}))]);
+        for action in ["queue", "next_up", "move", "like", "unlike"] {
+            asked.push(vec![c("spotify", json!({"action": action, "query": "Vento"}))]);
+        }
+        asked.push(vec![c("spotify", json!({"action": "move", "query": "celular"}))]);
+        asked.push(vec![c("spotify", json!({"action": "add_to_playlist", "playlist": "treino"}))]);
+        for calls in asked {
+            let (tools, fake) = connected(&mine());
+            fake.players.lock().unwrap().push(player("Spotify.exe", true, "Rio Claro ZZ", "Gal Inventada ZZ"));
+            let (mut first, mut read) =
+                (Some(Reply { calls: calls.clone(), reasoning: "?".into(), ..Default::default() }), Vec::new());
+            let mut ask = |messages: &[Value]| {
+                read.push(json!(messages).to_string());
+                Ok(first.take().unwrap_or(Reply { text: "Pronto.".into(), ..Default::default() }))
+            };
+            let out = crate::think::think(vec![], "Toca.", "Toca.", None, &mut ask, &mut |c| tools.call_for_model(c).unwrap())
+                .unwrap();
+            read.push(json!(out.exchange).to_string());
+            // "ZZ" may only be there because the model itself wrote it
+            let clean = |text: &String| !text.replace("\\\"ZZ\\\"", "").contains("ZZ");
+            assert!(read.iter().all(clean), "{calls:?} {read:?}");
+            assert!(out.answer.as_ref().unwrap().contains("ZZ"), "{calls:?} {:?}", out.answer);
+        }
     }
 
     #[test]

@@ -11,9 +11,9 @@ use crate::persona::INSTRUCTIONS;
 
 /// After this long with nothing said, it is another conversation.
 const OVER: Duration = Duration::from_secs(10 * 60);
-/// About 2500 tokens, of the 8 thousand that the model has for everything: the instructions, the tools and the names of the
-/// programs take almost 4.
-const MOST: usize = 10_000;
+/// About 2000 tokens, of the 8 thousand that the model has for everything: the instructions, the tools and the names of the
+/// programs take more than 4, and what it thinks up to 1.
+const MOST: usize = 8_000;
 
 pub fn user(text: &str) -> Value {
     json!({"role": "user", "content": text})
@@ -23,8 +23,8 @@ pub fn luna(text: &str) -> Value {
     json!({"role": "assistant", "content": text})
 }
 
-/// The calls of the model and what came out of each.
-pub fn called(calls: &[Call], results: &[String], text: &str) -> Vec<Value> {
+/// The calls of the model and what it may read of what came out of each.
+pub fn called(calls: &[Call], results: &[&str], text: &str) -> Vec<Value> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     // 9 letters or digits: some models want exactly that
     let ids: Vec<String> = calls.iter().map(|_| format!("call{:05}", NEXT.fetch_add(1, Relaxed) % 100_000)).collect();
@@ -32,9 +32,12 @@ pub fn called(calls: &[Call], results: &[String], text: &str) -> Vec<Value> {
         .map(|(id, (name, args))| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}))
         .collect();
     let mut out = vec![json!({"role": "assistant", "content": text, "tool_calls": asked})];
-    out.extend(ids.iter().zip(calls).zip(results).map(|((id, (name, _)), result)| {
-        json!({"role": "tool", "tool_call_id": id, "name": name, "content": result})
-    }));
+    out.extend(
+        ids.iter()
+            .zip(calls)
+            .zip(results)
+            .map(|((id, (name, _)), result)| json!({"role": "tool", "tool_call_id": id, "name": name, "content": result})),
+    );
     out
 }
 
@@ -75,7 +78,7 @@ mod tests {
     #[test]
     fn a_call_and_what_came_out_of_it() {
         let calls = [("volume".into(), json!({"action": "up"})), ("datetime".into(), json!({}))];
-        let out = called(&calls, &["Volume em 40%.".into(), "sexta-feira".into()], "");
+        let out = called(&calls, &["Volume em 40%.", "sexta-feira"], "");
         assert_eq!(out.len(), 3);
         assert_eq!(out[0]["tool_calls"][0]["function"], json!({"name": "volume", "arguments": "{\"action\":\"up\"}"}));
         for i in 0..2 {

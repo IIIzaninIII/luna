@@ -54,6 +54,8 @@ impl App {
         }
         self.names(ui);
         ui.separator();
+        self.spotify(ui);
+        ui.separator();
         let title = RichText::new(self.say("Advanced", "Avançado")).heading();
         ui.collapsing(title, |ui| {
             let why = self.say(

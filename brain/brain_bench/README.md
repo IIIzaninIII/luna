@@ -14,12 +14,13 @@ Measured on 2026-12-24 and 25, on an RTX with 12 GB and 32 GB of RAM, with llama
   half of the decisions in 0.6 s, 95% of them in 1.3 s. It is how the brain should open it; see Reasoning.
   Inside `luna_brain`, with its own instructions and tools, it got from 98.1% to 100% in 6 rounds, each with small changes
   since the one before: 99.4% in the last, with no undue action in any. Half of the decisions take 0.6 s, 95% of them 1.4 s.
-  With 254 more programs to choose from (`apps.txt`), as in a real computer, 98.1% in 1 round, and none undue: 0.7 s and 1.2 s.
+  With 254 more programs to choose from (`apps.txt`), as in a real computer, from 98.1% to 98.8% in 3 rounds, and none undue:
+  0.8 s and 1.3 s.
 - **With little memory: `gemma-4-12b` with reasoning, of 200 tokens at most.** As good (98.4%), all on the GPU, with
   0.8 GiB of RAM. Slower: 1.9 s, and one in five answers takes more than 3 s.
-  Inside `luna_brain` it got 95.6%, with 2 undue actions, and 96.3% with those 254 more programs, with 1: none was risky.
-  In that last one, half of the decisions took 2.1 s, and 95% of them 4.6 s. Two of the errors of the first were
-  answers that never came: after a tool, it may open and close its reasoning with nothing in it, without end. It did that
+  Inside `luna_brain` it got 95.6%, with 2 undue actions, and from 96.3% to 98.1% in 3 rounds with those 254 more
+  programs, with 1 or 2: none was risky. In the last one, half of the decisions took 2.2 s, and 95% of them 4.9 s. Two of
+  the errors of the first were answers that never came: after a tool, it may open and close its reasoning with nothing in it, without end. It did that
   here too, once or twice in each round, and `score.py` does not see it, since it looks at the decision. `luna_brain` now
   gives it back what it was thinking before the tool (stuck in 1 of 15, and not in 11 of 14) and, if it gets stuck, says
   what came out of the tool.
@@ -53,7 +54,8 @@ other programs or for a voice, moves them to the RAM and costs 0.2 s in half of 
 
 `luna.py` is what will be around the model in the brain: how the lines are read, what is settled without asking the
 model (a doubtful line, half a speech), the tools, the instructions and the shortcut. It is the same for every
-candidate. **The tools are not real**: the model asks for them and gets a ready answer; nothing is opened, played or
+candidate. In `cases.jsonl`, the `kind` of a `play_music` came later, with the brain: the candidates did not have it, and its
+absence is right. **The tools are not real**: the model asks for them and gets a ready answer; nothing is opened, played or
 turned off.
 
 ## How it is scored

@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use crate::llm::{Call, Reply};
+use crate::shortcut;
 use crate::talk;
 use crate::tools;
 
@@ -19,28 +20,33 @@ pub struct Thought {
     pub replies: Vec<Reply>,
     /// Why it did not answer after using a tool: what came out of it is said as it is.
     pub failed: Option<String>,
+    /// It only talked, and `clear` was done.
+    pub helped: bool,
 }
 
 /// With no emoji, which the model is told not to write and sometimes does: an answer is to be said aloud.
-fn spoken(text: &str) -> String {
+pub fn spoken(text: &str) -> String {
     let emoji = |c: char| matches!(c, '\u{1F000}'..='\u{1FAFF}' | '\u{2600}'..='\u{27BF}' | '\u{2B00}'..='\u{2BFF}' | '\u{FE0F}' | '\u{200D}');
     text.replace(emoji, " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `before`: the instructions and the conversation. `said`: with the notes, and `text` with none of them.
+/// `before`: the instructions and the conversation. `said`: with the notes, and `text` with none of them. `clear`: what to do
+/// if the model only talks about it.
 pub fn think(
     before: Vec<Value>,
     said: &str,
     text: &str,
+    mut clear: Option<Call>,
     ask: &mut dyn FnMut(&[Value]) -> Result<Reply, String>,
     act: &mut dyn FnMut(&Call) -> String,
 ) -> Result<Thought, String> {
     let mut messages = before;
     messages.push(talk::user(said));
     let mut out = Thought { exchange: vec![talk::user(text)], ..Default::default() };
-    let mut done = Vec::new();
+    // what to say, and what the model may read of it later
+    let mut done: Vec<(String, String)> = Vec::new();
     for _ in 0..STEPS {
-        let reply = match ask(&messages) {
+        let mut reply = match ask(&messages) {
             Ok(reply) => reply,
             Err(e) if !done.is_empty() => {
                 out.failed = Some(e);
@@ -48,12 +54,20 @@ pub fn think(
             }
             Err(e) => return Err(e),
         };
+        // "não conheço essa música": it did not look for it
+        if let Some(call) = clear.take().filter(|_| reply.calls.is_empty()) {
+            (reply.calls, reply.text, out.helped) = (vec![call], String::new(), true);
+        }
+        for call in &mut reply.calls {
+            shortcut::for_spotify_to_know(text, call);
+            shortcut::right_volume(text, call);
+        }
         let (calls, reasoning) = (reply.calls.clone(), reply.reasoning.clone());
         let text = spoken(&reply.text);
         out.replies.push(reply);
         if calls.is_empty() {
             if !text.is_empty() {
-                done = vec![text];
+                done = vec![(text.clone(), text)];
             }
             break;
         }
@@ -62,7 +76,8 @@ pub fn think(
             return Ok(out);
         }
         let results: Vec<String> = calls.iter().map(&mut *act).collect();
-        let turn = talk::called(&calls, &results, &text);
+        let read: Vec<&str> = calls.iter().zip(&results).map(|(c, r)| tools::kept(&c.0, r)).collect();
+        let turn = talk::called(&calls, &read, &text);
         let last = messages.len();
         messages.extend(turn.iter().cloned());
         // it goes on from what it was thinking, and only until it answers
@@ -70,9 +85,10 @@ pub fn think(
             messages[last]["reasoning_content"] = reasoning.into();
         }
         out.exchange.extend(turn);
-        done.extend(results.iter().map(|r| tools::plain_result(r)));
-        // what the program says is enough, and faster
-        if !calls.iter().any(|c| tools::goes_on(&c.0)) || results.iter().any(|r| tools::is_question(r)) {
+        done.extend(results.iter().zip(read).map(|(said, read)| (tools::plain_result(said), tools::plain_result(read))));
+        // what the program says is enough, and faster. And of what it may not read, the model says that it does not know
+        let hidden = done.iter().any(|(said, read)| said != read);
+        if hidden || !calls.iter().any(|c| tools::goes_on(&c.0)) || results.iter().any(|r| tools::is_question(r)) {
             break;
         }
     }
@@ -80,14 +96,14 @@ pub fn think(
         return Err("no text and no tool".into());
     }
     // of the questions, the last one has all of what they were about. It comes after what was done
-    if let Some(i) = done.iter().rposition(|d| tools::is_question(d)) {
+    if let Some(i) = done.iter().rposition(|d| tools::is_question(&d.0)) {
         let question = done.remove(i);
-        done.retain(|d| !tools::is_question(d));
+        done.retain(|d| !tools::is_question(&d.0));
         done.push(question);
     }
-    let answer = done.join(" ");
-    out.exchange.push(talk::luna(&answer));
-    out.answer = Some(answer);
+    let (said, read): (Vec<String>, Vec<String>) = done.into_iter().unzip();
+    out.exchange.push(talk::luna(&read.join(" ")));
+    out.answer = Some(said.join(" "));
     Ok(out)
 }
 
@@ -112,7 +128,7 @@ mod tests {
             sizes.push(messages.len());
             left.next().ok_or("asked again".to_string())
         };
-        let out = think(vec![talk::user("antes")], "[nota]\nOi.", "Oi.", &mut ask, &mut |c| format!("{}.", c.0));
+        let out = think(vec![talk::user("antes")], "[nota]\nOi.", "Oi.", None, &mut ask, &mut |c| format!("{}.", c.0));
         assert!(sizes.is_sorted() && sizes[0] == 2);
         (sizes.len(), out)
     }
@@ -124,6 +140,24 @@ mod tests {
         assert_eq!((asked, out.answer.as_deref()), (1, Some("Oi!")));
         assert_eq!(out.exchange, [talk::user("Oi."), talk::luna("Oi!")]);
         assert!(run(vec![says("")]).1.is_err());
+    }
+
+    #[test]
+    fn what_is_clear_is_done_anyway() {
+        let play = || Some(("play_music".to_string(), json!({"query": "Vento Inventado"})));
+        let run = |reply: Reply| {
+            let mut reply = Some(reply);
+            let mut ask = |_: &[Value]| reply.take().ok_or("asked again".to_string());
+            think(vec![], "Toca Vento Inventado.", "Toca Vento Inventado.", play(), &mut ask, &mut |c| format!("{}.", c.0))
+                .unwrap()
+        };
+        let out = run(says("Não conheço essa. De quem é?"));
+        assert_eq!((out.answer.as_deref(), out.helped), (Some("Play_music."), true));
+        assert!(!json!(out.exchange).to_string().contains("conheço"));
+        // what the model does is better, and it may be the TV
+        let out = run(calls(&[("media", json!({"action": "next"}))]));
+        assert_eq!((out.answer.as_deref(), out.helped), (Some("Media."), false));
+        assert_eq!(run(calls(&[("ignore", json!({}))])).answer, None);
     }
 
     #[test]
@@ -150,6 +184,15 @@ mod tests {
     }
 
     #[test]
+    fn it_has_no_say_in_what_it_may_not_read() {
+        let (asked, out) =
+            run(vec![calls(&[("datetime", json!({"what": "time"})), ("media", json!({"action": "info"}))]), says("Não sei.")]);
+        let out = out.unwrap();
+        assert_eq!((asked, out.answer.as_deref()), (1, Some("Datetime. Media.")));
+        assert!(!json!(out.exchange).to_string().contains("edia."));
+    }
+
+    #[test]
     fn it_goes_on_from_what_it_was_thinking() {
         let look = Reply { reasoning: "Que horas são?".into(), ..calls(&[("datetime", json!({}))]) };
         let (mut left, mut seen) = (vec![look, says("São 14h.")].into_iter(), Vec::new());
@@ -157,7 +200,7 @@ mod tests {
             seen = messages.to_vec();
             left.next().ok_or(String::new())
         };
-        let out = think(vec![], "Horas?", "Horas?", &mut ask, &mut |_| "14:00".into()).unwrap();
+        let out = think(vec![], "Horas?", "Horas?", None, &mut ask, &mut |_| "14:00".into()).unwrap();
         assert_eq!((&seen[1]["reasoning_content"], &seen[2]["role"]), (&json!("Que horas são?"), &json!("tool")));
         assert!(out.exchange.len() == 4 && out.exchange.iter().all(|m| m.get("reasoning_content").is_none()));
     }
