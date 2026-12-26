@@ -4,7 +4,9 @@ use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{self, Align, Button, ComboBox, DragValue, Layout, RichText, TextEdit, Ui};
-use luna_common::settings::{Kind, SETTINGS, is_list, number};
+use luna_common::llms::{self, LLMS};
+use std::path::Path;
+use luna_common::settings::{self, AUTO, Kind, is_list, number};
 use serde_json::Value;
 
 use crate::App;
@@ -40,6 +42,9 @@ fn unit(key: &str) -> &'static str {
         Some("ms") => " ms",
         Some("s") => " s",
         Some("db") => " dB",
+        Some("min") => " min",
+        Some("gb") => " GB",
+        Some("mbps") => " Mb/s",
         _ => "",
     }
 }
@@ -69,11 +74,12 @@ impl App {
     }
 
     fn setting(&mut self, ui: &mut Ui, key: &'static str) {
-        let kind = &SETTINGS.iter().find(|(k, _)| *k == key).unwrap().1;
+        let kind = &settings::all().find(|(k, _)| *k == key).unwrap().1;
         let [en, en_help, pt, pt_help] = texts::of(key).unwrap();
         let (label, help) = (self.say(en, pt), self.say(en_help, pt_help));
         let needed = match key {
-            "stt-model" => self.state.flag("text"),
+            "stt-model" | "persona" | "llm" | "llm-idle-min" => self.state.flag("text"),
+            "llm-memory-gb" => self.state.flag("text") && self.state.text("llm") == AUTO,
             "keep" | "out" => !self.state.flag("no-wav"),
             _ => true,
         };
@@ -101,6 +107,8 @@ impl App {
         match key {
             "mic" => return self.microphone(ui),
             "stt-model" => return self.model(ui),
+            "llm" => return self.llm(ui),
+            "persona" => return self.persona(ui),
             _ => {}
         }
         let comma = self.lang == Language::Portuguese;
@@ -136,7 +144,7 @@ impl App {
                 }
                 r
             }
-            Kind::Text(_) | Kind::List(_) => {
+            Kind::Text(_) | Kind::List(_) | Kind::Choice(..) => {
                 let mut text = value.as_str().unwrap_or_default().to_string();
                 let wrong = matches!(kind, Kind::List(_)) && !is_list(&text);
                 let color = wrong.then_some(ui.visuals().error_fg_color);
@@ -179,6 +187,40 @@ impl App {
             }
         });
         self.state.values.insert("stt-model".into(), model.into());
+        r.response
+    }
+
+    fn llm(&mut self, ui: &mut Ui) -> egui::Response {
+        let (auto, missing) = (self.say("Automatic", "Automático"), self.say("not installed", "não instalado"));
+        let mut model = self.state.text("llm").to_string();
+        let own = self.own_llms();
+        let title = |name: &str| match LLMS.iter().find(|m| m.name == name) {
+            Some(m) if m.installed(&self.home) => m.title.to_string(),
+            Some(m) => format!("{} ({missing})", m.title),
+            None if name == AUTO => auto.into(),
+            None if Path::new(name).is_file() => llms::title(name).into(),
+            None if Path::new(name).is_absolute() => format!("{} ({missing})", llms::title(name)),
+            None => format!("{name} ({missing})"),
+        };
+        let r = ComboBox::from_id_salt("llm").width(280.0).selected_text(title(&model)).show_ui(ui, |ui| {
+            for name in [AUTO].into_iter().chain(LLMS.iter().map(|m| m.name)).chain(own.iter().map(String::as_str)) {
+                let text = title(name);
+                ui.selectable_value(&mut model, name.into(), text);
+            }
+        });
+        self.state.values.insert("llm".into(), model.into());
+        r.response
+    }
+
+    fn persona(&mut self, ui: &mut Ui) -> egui::Response {
+        let mut persona = self.state.text("persona").to_string();
+        let title = |key: &str| texts::PERSONAS.iter().find(|p| p.0 == key).map_or("", |p| self.say(p.1, p.2));
+        let r = ComboBox::from_id_salt("persona").width(280.0).selected_text(title(&persona)).show_ui(ui, |ui| {
+            for (key, ..) in texts::PERSONAS {
+                ui.selectable_value(&mut persona, key.into(), title(key));
+            }
+        });
+        self.state.values.insert("persona".into(), persona.into());
         r.response
     }
 

@@ -1,5 +1,5 @@
-//! settings.json: what `Luna` writes and `luna_engine --mic` reads. Each key is the name of an option of the
-//! engine, without the `--`; one that is not there has its default.
+//! settings.json: what `Luna` writes, and `luna_engine --mic` and `luna_brain` read. Each key of the engine is the name of
+//! an option of it, without the `--`; one that is not there has its default.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,8 @@ pub enum Kind {
     Number(f64, f64, f64, f64),
     /// Milliseconds with commas between them, or "none".
     List(&'static str),
+    /// The default, and all that there are.
+    Choice(&'static str, &'static [&'static str]),
 }
 use Kind::*;
 
@@ -49,11 +51,32 @@ pub const SETTINGS: [(&str, Kind); 28] = [
     ("verbose", Flag(false)),
 ];
 
+/// Those that are not of the engine: of the brain, and of what the window downloads.
+pub const BRAIN: [(&str, Kind); 6] = [
+    ("persona", Choice("warm", &["warm", "playful", "brief", "formal"])),
+    ("llm", Text(AUTO)), // or a name of llms.rs, or the path of one of the next
+    ("llm-files", Text("")), // the models that the user added, with | between them
+    ("llm-memory-gb", Number(14.0, 1.0, 64.0, 1.0)),
+    ("llm-idle-min", Number(15.0, 0.0, 240.0, 5.0)), // 0: never closes by itself
+    ("download-mbps", Number(0.0, 0.0, 10000.0, 5.0)), // 0: no limit
+];
+/// The best model, or the small one when there is not enough memory for it.
+pub const AUTO: &str = "auto";
+
+pub fn all() -> impl Iterator<Item = &'static (&'static str, Kind)> {
+    SETTINGS.iter().chain(&BRAIN)
+}
+
+/// A setting of the file, or its default.
+pub fn value(map: &Map<String, Value>, key: &str) -> Value {
+    map.get(key).cloned().or_else(|| Some(all().find(|(k, _)| *k == key)?.1.default())).unwrap_or_default()
+}
+
 impl Kind {
     pub fn default(&self) -> Value {
         match *self {
             Flag(on) => on.into(),
-            Text(s) | List(s) => s.into(),
+            Text(s) | List(s) | Choice(s, _) => s.into(),
             Number(n, ..) => number(n),
         }
     }
@@ -64,6 +87,7 @@ impl Kind {
             Flag(_) => v.as_bool().map(Value::from).ok_or("true or false"),
             Text(_) => v.as_str().map(Value::from).ok_or("a text"),
             Number(..) => v.as_f64().filter(|n| *n >= 0.0).map(number).ok_or("a number, 0 or more"),
+            Choice(_, all) => v.as_str().filter(|s| all.contains(s)).map(Value::from).ok_or("one of those that Luna.exe shows"),
             List(_) => v.as_str().filter(|s| is_list(s)).map(Value::from).ok_or("numbers with commas between them, or \"none\""),
         }
     }
@@ -93,7 +117,7 @@ pub fn read(file: &Path) -> Result<Option<Map<String, Value>>, String> {
 
 fn parse(text: &str) -> Result<Map<String, Value>, String> {
     let mut map: Map<String, Value> = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
-    for (key, kind) in &SETTINGS {
+    for (key, kind) in all() {
         if let Some(v) = map.get_mut(*key) {
             *v = kind.read(v).map_err(|what| format!("\"{key}\" should be {what}"))?;
         }
@@ -123,7 +147,7 @@ pub fn options(map: &Map<String, Value>) -> (Vec<String>, Vec<&str>) {
             v => args.extend([format!("--{key}"), v.to_string()]),
         }
     }
-    let unknown = map.keys().map(String::as_str).filter(|k| !SETTINGS.iter().any(|(key, _)| key == k));
+    let unknown = map.keys().map(String::as_str).filter(|k| !all().any(|(key, _)| key == k));
     (args, unknown.collect())
 }
 
@@ -137,12 +161,16 @@ mod tests {
         let (args, unknown) = options(&map);
         assert_eq!(args, ["--text", "--out", "d", "--no-wav", "--keep", "9"]);
         assert_eq!(unknown, ["x"]);
+        // the engine has nothing to do with those of the brain, and says nothing
+        let brain = parse("{\"persona\": \"brief\", \"llm-idle-min\": 0}").unwrap();
+        assert_eq!(options(&brain), (vec!["--text".into()], vec![]));
+        assert_eq!((value(&brain, "persona"), value(&brain, "llm")), ("brief".into(), AUTO.into()));
         assert_eq!(options(&parse("{\"text\": false, \"threshold\": 0.5}").unwrap()).0, ["--command", "--threshold", "0.5"]);
     }
 
     #[test]
     fn a_wrong_value_says_which() {
-        for (text, key) in [("{\"keep\": \"9\"}", "keep"), ("{\"text\": 1}", "text"), ("{\"reask-ms\": \"5,a\"}", "reask-ms")] {
+        for (text, key) in [("{\"keep\": \"9\"}", "keep"), ("{\"text\": 1}", "text"), ("{\"persona\": \"x\"}", "persona"), ("{\"reask-ms\": \"5,a\"}", "reask-ms")] {
             assert!(parse(text).unwrap_err().contains(key), "{text}");
         }
         assert!(parse("[]").is_err() && parse("{").is_err() && parse("{\"far-s\": -1}").is_err());

@@ -16,6 +16,8 @@ nomes.txt
 # What install.ps1 downloads
 /models/
 /licenses/
+/llama/
+/llama.new/
 /onnxruntime.dll
 *.part
 

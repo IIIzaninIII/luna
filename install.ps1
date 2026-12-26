@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Downloads what Luna needs (the speech model and ONNX Runtime) and builds the programs. Only for a clone of the
-  repository: the release package brings the programs ready, and Luna.exe downloads the model.
+  repository: the release package brings the programs ready, and Luna.exe downloads the models. Those of
+  language are only there, in a clone too.
 
     powershell -ExecutionPolicy Bypass -File install.ps1
     powershell -ExecutionPolicy Bypass -File install.ps1 -Model cohere-nano-int8

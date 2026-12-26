@@ -4,7 +4,7 @@ use std::io::Read;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::ptr::{null, null_mut};
 
 fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -40,6 +40,32 @@ pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
     luna_common::process::spawn(command.creation_flags(CREATE_NO_WINDOW))
 }
 
+/// Asks for a file, over the window that is in front, and waits: not for the thread that draws.
+pub fn pick_file(kind: &str, pattern: &str) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let (filter, mut file) = (wide(format!("{kind}\0{pattern}\0")), vec![0u16; 32_768]);
+    let chosen = unsafe {
+        let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+        let mut ask: OPENFILENAMEW = std::mem::zeroed();
+        ask.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+        ask.hwndOwner = GetForegroundWindow();
+        ask.lpstrFilter = filter.as_ptr();
+        ask.lpstrFile = file.as_mut_ptr();
+        ask.nMaxFile = file.len() as u32;
+        ask.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+        let chosen = GetOpenFileNameW(&mut ask) != 0;
+        if com >= 0 {
+            CoUninitialize();
+        }
+        chosen
+    };
+    let end = file.iter().position(|c| *c == 0)?;
+    chosen.then(|| std::ffi::OsString::from_wide(&file[..end]).into())
+}
+
 /// Bytes free for this user in the disk of a folder.
 pub fn free_space(folder: &Path) -> Option<u64> {
     let mut free = 0;
@@ -47,6 +73,41 @@ pub fn free_space(folder: &Path) -> Option<u64> {
         windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide(folder).as_ptr(), &mut free, null_mut(), null_mut())
     };
     (done != 0).then_some(free)
+}
+
+/// What a language model needs of this computer, in GiB.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Machine {
+    /// Of the NVIDIA card, or 0 if there is none.
+    pub gpu: f32,
+    pub driver: u32,
+    pub memory: f32,
+}
+
+/// Takes some tenths of a second.
+pub fn machine() -> Machine {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let memory = unsafe {
+        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+        m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+        GlobalMemoryStatusEx(&mut m);
+        m.ullTotalPhys as f32 / (1u64 << 30) as f32
+    };
+    // it comes with the driver
+    let mut ask = Command::new(system32("nvidia-smi.exe"));
+    ask.args(["--query-gpu=memory.total,driver_version", "--format=csv,noheader,nounits"]);
+    let said = spawn(ask.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).and_then(Child::wait_with_output);
+    let (gpu, driver) = said.map_or((0.0, 0), |out| cards(&String::from_utf8_lossy(&out.stdout)));
+    Machine { gpu, driver, memory }
+}
+
+/// The largest one, in GiB, and the driver: "12282, 621.47".
+fn cards(said: &str) -> (f32, u32) {
+    let card = |line: &str| {
+        let (mib, driver) = line.split_once(',')?;
+        Some((mib.trim().parse::<f32>().ok()? / 1024.0, driver.trim().split('.').next()?.parse().ok()?))
+    };
+    said.lines().filter_map(card).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default()
 }
 
 /// The version of a DLL, as (major, minor).
@@ -105,6 +166,13 @@ pub fn sha256(file: &Path, mut go_on: impl FnMut(u64) -> bool) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_largest_card() {
+        assert_eq!(cards("8192, 621.47\r\n12288, 621.47\r\n"), (12.0, 621));
+        assert_eq!([cards(""), cards("[N/A], 5\n"), cards("NVIDIA-SMI has failed")], [(0.0, 0); 3]);
+        assert!(machine().memory > 1.0);
+    }
 
     #[test]
     fn windows_answers() {

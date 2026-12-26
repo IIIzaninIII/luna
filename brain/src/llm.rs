@@ -20,6 +20,8 @@ pub struct Address {
     pub port: u16,
     /// Any program and any page open in the browser reaches the port: without the key, it answers none of them.
     pub key: String,
+    /// For the template of the model, in JSON, or nothing.
+    pub template: &'static str,
 }
 
 /// The name of a tool, and its arguments.
@@ -130,10 +132,13 @@ fn ask(to: &Address, messages: &[Value], tools: &Value, max_tokens: u32, silence
     };
     let start = Instant::now();
     // the same as in brain_bench, which measured it
-    let body = json!({
+    let mut body = json!({
         "messages": messages, "tools": tools, "tool_choice": "auto", "parallel_tool_calls": true,
         "temperature": 0.2, "top_p": 0.95, "max_tokens": max_tokens, "stream": true,
     });
+    if let Ok(template) = serde_json::from_str::<Value>(to.template) {
+        body["chat_template_kwargs"] = template;
+    }
     let (status, body) = request(to, "POST /v1/chat/completions", &body.to_string(), silence).map_err(failed)?;
     if status != 200 {
         return Err(format!("HTTP {status}"));
@@ -197,7 +202,7 @@ pub mod tests {
     /// A server with these answers, one for each request, which gives what it was asked.
     pub fn server(answers: Vec<String>) -> (Address, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = Address { port: listener.local_addr().unwrap().port(), key: "k".into() };
+        let address = Address { port: listener.local_addr().unwrap().port(), key: "k".into(), template: r#"{"enable_thinking":false}"# };
         let serve = move |answer: String| {
             let (mut stream, _) = listener.accept().unwrap();
             let mut from = BufReader::new(stream.try_clone().unwrap());
@@ -295,7 +300,7 @@ pub mod tests {
     #[test]
     fn a_server_that_is_stuck_or_not_there() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = Address { port: listener.local_addr().unwrap().port(), key: String::new() };
+        let address = Address { port: listener.local_addr().unwrap().port(), key: String::new(), template: "" };
         let start = Instant::now();
         let e = ask(&address, &[], &json!([]), 9, Duration::from_millis(300)).unwrap_err();
         assert!(e.starts_with("nothing came") && start.elapsed() < Duration::from_secs(5), "{e}");

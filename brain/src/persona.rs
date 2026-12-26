@@ -1,7 +1,25 @@
 //! How Luna behaves: the instructions of the model. They come first and never change, so they are read only once.
 //! `brain_bench/luna.py` has the ones that the models were compared with.
 
-pub const INSTRUCTIONS: &str = "\
+/// What changes from one to another is only the end, and the first one is what was measured.
+const MANNERS: [(&str, &str); 4] = [
+    ("warm", "calorosa e direta."),
+    (
+        "playful",
+        "bem-humorada. Às vezes, faça uma brincadeira leve e curta, sem alongar a resposta. Nunca brinque quando a pessoa \
+         estiver mal, quando algo der errado ou quando faltar uma informação.",
+    ),
+    ("brief", "só o essencial. Responda com o mínimo de palavras, de preferência menos de dez, sem saudação nem comentário."),
+    ("formal", "formal e neutra, educada e impessoal. Sem gírias, brincadeiras nem intimidade."),
+];
+
+/// `persona`: as in settings.json.
+pub fn instructions(persona: &str) -> String {
+    let manner = MANNERS.iter().find(|m| m.0 == persona).unwrap_or(&MANNERS[0]).1;
+    format!("{RULES}{manner} Só texto simples, sem listas, símbolos ou emojis.")
+}
+
+const RULES: &str = "\
 Você é a Luna, assistente de voz em português do Brasil, no computador do usuário. Você recebe a transcrição do que foi \
 falado, que pode ter erros, e a sua resposta será falada em voz alta.
 
@@ -28,4 +46,21 @@ pedido ou uma resposta para você, chame ignore.
 - \"transcrição incerta\": se o texto estiver incompleto ou sem sentido, pergunte.
 - \"faltou um pedaço\": parte da fala se perdeu. Pergunte o que faltou antes de agir.
 
-Jeito de falar: calorosa e direta. Só texto simples, sem listas, símbolos ou emojis.";
+Jeito de falar: ";
+
+#[cfg(test)]
+mod tests {
+    use luna_common::settings::{BRAIN, Kind};
+
+    use super::*;
+
+    #[test]
+    fn every_one_of_the_settings() {
+        let Kind::Choice(first, all) = BRAIN[0].1 else { panic!() };
+        assert_eq!(all, MANNERS.map(|m| m.0));
+        assert!(instructions(first).ends_with("Jeito de falar: calorosa e direta. Só texto simples, sem listas, símbolos ou emojis."));
+        for one in all {
+            assert!(instructions(one).starts_with(RULES) && (*one == first || instructions(one) != instructions(first)));
+        }
+    }
+}

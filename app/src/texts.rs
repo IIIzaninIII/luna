@@ -27,17 +27,27 @@ impl Language {
 }
 
 /// The groups in front, and the settings of each.
-pub const MAIN: [(&str, &str, &[&str]); 5] = [
+pub const MAIN: [(&str, &str, &[&str]); 7] = [
     ("Microphone and text", "Microfone e texto", &["mic", "text", "stt-model"]),
+    ("Brain", "Cérebro", &["persona", "llm", "llm-memory-gb", "llm-idle-min"]),
     ("\"Ei luna\"", "\"Ei luna\"", &["threshold", "wait-s"]),
     ("Pauses", "Pausas", &["long-silence-ms", "story-silence-ms"]),
     ("TV and other voices", "TV e outras vozes", &["far-db", "far-s"]),
     ("Recordings", "Gravações", &["no-wav", "keep", "out"]),
+    ("Downloads", "Downloads", &["download-mbps"]),
 ];
 
 pub const ADVANCED: [&str; 16] = [
     "turn-threshold", "pause-ms", "reask-ms", "story-after-s", "story-pause-ms", "story-reask-ms", "piece-s", "piece-max-s",
     "max-s", "min-speech-ms", "min-command-ms", "pre-pad-ms", "turn-pre-ms", "vad-threshold", "no-eco", "verbose",
+];
+
+/// The personalities, as in settings.json.
+pub const PERSONAS: [(&str, &str, &str); 4] = [
+    ("warm", "Warm and direct", "Calorosa e direta"),
+    ("playful", "Good-humored", "Bem-humorada"),
+    ("brief", "Only the essential", "Só o essencial"),
+    ("formal", "Formal and neutral", "Formal e neutra"),
 ];
 
 /// The label and the explanation of a setting: in English, and then in Portuguese.
@@ -49,6 +59,16 @@ pub fn of(key: &str) -> Option<[&'static str; 4]> {
             "Escrever o que foi dito", "Desligado, a Luna só recorta o comando do áudio."],
         "stt-model" => ["Speech model", "The 2B one gets more right. The Nano one is lighter, with about twice the errors.",
             "Modelo de voz", "O 2B acerta mais. O Nano é mais leve, com cerca do dobro de erros."],
+        "persona" => ["Personality", "For what she says by herself. The ready answers, like the time, are always the same.",
+            "Personalidade", "Vale para o que ela conversa. As respostas prontas, como a hora, são sempre iguais."],
+        "llm" => ["Language model", "Automatic uses the best one, or the smaller one when there is little free memory.",
+            "Modelo de linguagem", "O automático usa o melhor, ou o menor quando há pouca memória livre."],
+        "llm-memory-gb" => ["Memory it may use", "For the automatic choice. The best one takes 8 GB: with less, it uses the smaller one, if it is here.",
+            "Memória que ele pode usar", "Para a escolha automática. O melhor usa 8 GB: com menos, ela usa o menor, se ele estiver aqui."],
+        "llm-idle-min" => ["Leave the GPU free after", "With nobody calling Luna for this long. In full screen, it leaves at once. 0 is never.",
+            "Soltar a placa de vídeo após", "Sem ninguém chamar a Luna por esse tempo. Em tela cheia, solta na hora. 0 é nunca."],
+        "download-mbps" => ["Speed limit", "For the others to go on using the internet. It counts from the next download. 0 is no limit.",
+            "Limite de velocidade", "Para os outros continuarem usando a internet. Vale a partir do próximo download. 0 é sem limite."],
         "threshold" => ["Certainty to wake", "Lower, Luna wakes more easily, and by mistake more often too.",
             "Certeza para acordar", "Mais baixo, a Luna acorda com mais facilidade, e também mais vezes por engano."],
         "wait-s" => ["Wait for the command", "With nothing said for this long after \"ei luna\", Luna gives up.",
@@ -106,10 +126,12 @@ mod tests {
     #[test]
     fn every_setting_is_in_the_window_once() {
         let mut shown: Vec<&str> = MAIN.iter().flat_map(|g| g.2).chain(&ADVANCED).copied().collect();
-        let mut all: Vec<&str> = luna_common::settings::SETTINGS.iter().map(|s| s.0).collect();
+        let mut all: Vec<&str> = luna_common::settings::all().map(|s| s.0).filter(|k| *k != "llm-files").collect(); // it is in the tab of Luna
         shown.sort_unstable();
         all.sort_unstable();
         assert_eq!(shown, all);
+        let luna_common::settings::Kind::Choice(_, personas) = luna_common::settings::BRAIN[0].1 else { panic!() };
+        assert_eq!(personas, PERSONAS.map(|p| p.0));
         for key in all {
             let [en, en_help, pt, pt_help] = of(key).unwrap();
             assert!(!en.is_empty() && !pt.is_empty() && en_help.is_empty() == pt_help.is_empty(), "{key}");

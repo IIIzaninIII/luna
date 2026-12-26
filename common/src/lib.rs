@@ -10,6 +10,7 @@
 
 pub mod files;
 pub mod json;
+pub mod llms;
 pub mod onnx;
 pub mod process;
 pub mod settings;

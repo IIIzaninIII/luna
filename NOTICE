@@ -29,3 +29,11 @@ install.ps1 and Luna.exe download the following, which are not in this repositor
 - Cohere Transcribe 2 or 2 Nano, Cohere, Apache License 2.0, in the ONNX export published for parakeet-rs
   (https://huggingface.co/altunenes/parakeet-rs);
 - ONNX Runtime, Copyright (c) Microsoft Corporation, MIT License (https://github.com/microsoft/onnxruntime).
+
+Luna.exe also downloads these, when they are asked for:
+- llama.cpp, Copyright (c) 2023-2026 The ggml authors, MIT License (https://github.com/ggml-org/llama.cpp), with the
+  runtime libraries of CUDA, Copyright (c) NVIDIA Corporation, under the CUDA Toolkit End User License Agreement
+  (https://docs.nvidia.com/cuda/eula/);
+- a language model, from Hugging Face. common/src/llms.rs has where each one comes from. Those that are not under the
+  Apache License 2.0 have a license of their own, with limits for commercial use, and the window asks for it to be accepted:
+  LFM2.5 24B, Mistral 5 Nano and Qwen3.8 Flash Next.

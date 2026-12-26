@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::llm::Call;
-use crate::persona::INSTRUCTIONS;
+use crate::persona::instructions;
 
 /// After this long with nothing said, it is another conversation.
 const OVER: Duration = Duration::from_secs(10 * 60);
@@ -41,20 +41,30 @@ pub fn called(calls: &[Call], results: &[&str], text: &str) -> Vec<Value> {
     out
 }
 
-#[derive(Default)]
 pub struct Talk {
+    instructions: String,
     /// What was said, what was done and what was answered, each time.
     exchanges: Vec<Vec<Value>>,
     last: Option<Instant>,
 }
 
+impl Default for Talk {
+    fn default() -> Talk {
+        Talk::new("")
+    }
+}
+
 impl Talk {
+    pub fn new(persona: &str) -> Talk {
+        Talk { instructions: instructions(persona), exchanges: Vec::new(), last: None }
+    }
+
     /// The instructions and the conversation until now.
     pub fn messages(&mut self) -> Vec<Value> {
         if self.last.is_some_and(|t| t.elapsed() > OVER) {
             self.exchanges.clear();
         }
-        let first = json!({"role": "system", "content": INSTRUCTIONS});
+        let first = json!({"role": "system", "content": self.instructions});
         std::iter::once(first).chain(self.exchanges.iter().flatten().cloned()).collect()
     }
 

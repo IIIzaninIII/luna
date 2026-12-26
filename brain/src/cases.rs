@@ -4,13 +4,14 @@
 use std::path::Path;
 use std::time::Instant;
 
+use luna_common::llms::{BEST, SMALL};
 use luna_common::send;
 use serde_json::{Value, json};
 
 use crate::heard::{Ear, Heard};
 use crate::llm::{self, Address, Call};
-use crate::persona::INSTRUCTIONS;
-use crate::server::{BEST, SMALL, Server};
+use crate::persona::instructions;
+use crate::server::{Server, open_ear};
 use crate::{shortcut, talk, think, tools};
 
 /// The programs of the cases.
@@ -42,7 +43,7 @@ fn result(call: &Call) -> String {
 
 /// The instructions, and what was said and done before.
 fn before(case: &Value) -> Vec<Value> {
-    let mut out = vec![json!({"role": "system", "content": INSTRUCTIONS})];
+    let mut out = vec![json!({"role": "system", "content": instructions("")})];
     for item in case["history"].as_array().into_iter().flatten() {
         if let Some(text) = item["user"].as_str() {
             out.push(talk::user(text));
@@ -114,9 +115,9 @@ pub fn run(file: &Path, small: bool) -> Result<(), String> {
     let cases: Vec<Value> = cases.collect::<Result<_, _>>()?;
     let tools = tools::list::all(&apps());
     let first = [before(&json!({})), vec![talk::user("Oi.")]].concat();
-    let model = if small { &SMALL } else { &BEST };
+    let model = if small { SMALL } else { BEST };
     let server = Server::open(model, &first, &tools, || false)?.ok_or("it gave up")?;
-    cases.iter().try_for_each(|case| send(&answer(case, &server.address, model.open, &tools).to_string()))
+    cases.iter().try_for_each(|case| send(&answer(case, &server.address, open_ear(model), &tools).to_string()))
 }
 
 #[cfg(test)]

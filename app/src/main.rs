@@ -1,6 +1,6 @@
-//! Luna — the window of the assistant. It downloads the speech model, starts and stops `luna_brain` (which opens
+//! Luna — the window of the assistant. It downloads the models and llama.cpp, starts and stops `luna_brain` (which opens
 //! `luna_engine`), shows what was said and answered, and changes the settings (settings.json, which `luna_engine --mic`
-//! reads when it opens, and names.txt).
+//! and `luna_brain` read when they open, and names.txt).
 //!
 //!   Luna [--lang en|pt]      (default: Portuguese if Windows is in Portuguese, else English)
 #![allow(non_snake_case)] // the name of the program
@@ -15,13 +15,15 @@ mod state;
 mod texts;
 mod win;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use eframe::egui::{self, Button, CentralPanel, Color32, Panel, ScrollArea, Ui};
 
 use engine::Engine;
-use models::{Download, Failure, MODELS, installed};
+use luna_common::llms::{self, LLMS, Wrong, llama};
+use luna_common::settings::AUTO;
+use models::{Download, Failure, MODELS, What, installed, suggested};
 use spotify::Spotify;
 use state::State;
 use texts::Language;
@@ -45,6 +47,15 @@ struct App {
     engine: Engine,
     /// The models marked to download, in the order of MODELS.
     marked: [bool; MODELS.len()],
+    /// The same, in the order of LLMS, and those whose license was accepted.
+    marked_llms: [bool; LLMS.len()],
+    accepted: [bool; LLMS.len()],
+    /// A model of the user, being chosen, and what was wrong with it.
+    picking: Option<Receiver<Option<PathBuf>>>,
+    wrong: Option<Wrong>,
+    /// None until it is known.
+    machine: Option<win::Machine>,
+    looking: Option<Receiver<win::Machine>>,
     /// The list of models was asked for, with one already here.
     more_models: bool,
     download: Option<Download>,
@@ -67,6 +78,12 @@ impl App {
             lang,
             tab: if problem.is_empty() { Tab::Luna } else { Tab::Settings },
             marked: MODELS.each_ref().map(|m| m.name == model),
+            marked_llms: [false; LLMS.len()],
+            accepted: [false; LLMS.len()],
+            picking: None,
+            wrong: None,
+            machine: None,
+            looking: (!cfg!(test)).then(|| look_at_machine(ctx.clone())),
             more_models: false,
             home,
             state,
@@ -91,6 +108,73 @@ impl App {
         self.state.saved_flag("text") && !installed(&self.home, self.state.saved_text("stt-model"))
     }
 
+    /// Whether there is no language model to answer.
+    fn brain_missing(&self) -> bool {
+        self.state.saved_flag("text") && (llama(&self.home).is_none() || !self.any_llm())
+    }
+
+    fn any_llm(&self) -> bool {
+        // one of the user only opens if it is the chosen one
+        LLMS.iter().any(|m| m.installed(&self.home)) || self.own_llms().iter().any(|f| *f == self.state.saved_text("llm") && Path::new(f).is_file())
+    }
+
+    /// The files that the user added.
+    fn own_llms(&self) -> Vec<String> {
+        self.state.saved_text("llm-files").split('|').filter(|f| !f.is_empty()).map(String::from).collect()
+    }
+
+    /// Opens Luna again with this model.
+    fn use_llm(&mut self, ctx: &egui::Context, name: &str) {
+        self.failure = self.state.save_one("llm", name.into()).err().map(Failure::Other);
+        self.reopen(ctx);
+    }
+
+    fn add_llm(&mut self, ctx: &egui::Context, file: &Path) {
+        let file = match llms::check(file) {
+            Ok(file) => file.to_string_lossy().into_owned(),
+            Err(wrong) => return self.wrong = Some(wrong),
+        };
+        let mut all = self.own_llms();
+        if !all.contains(&file) {
+            all.push(file.clone());
+        }
+        match self.state.save_one("llm-files", all.join("|").into()) {
+            Ok(()) => self.use_llm(ctx, &file),
+            Err(e) => self.failure = Some(Failure::Other(e)),
+        }
+    }
+
+    /// Only from the list: the file stays where it is.
+    fn forget_llm(&mut self, ctx: &egui::Context, file: &str) {
+        let all: Vec<String> = self.own_llms().into_iter().filter(|f| f != file).collect();
+        self.failure = self.state.save_one("llm-files", all.join("|").into()).err().map(Failure::Other);
+        if self.state.saved_text("llm") == file {
+            self.use_llm(ctx, AUTO);
+        }
+    }
+
+    /// The one for this computer comes marked, and who has only the ear is asked.
+    fn know(&mut self, machine: win::Machine) {
+        self.machine = Some(machine);
+        if let Some(model) = suggested(&machine).filter(|_| self.brain_missing()) {
+            let none = !self.any_llm();
+            self.marked_llms = LLMS.each_ref().map(|m| none && m.name == model.name);
+            self.more_models |= !self.engine.on();
+        }
+    }
+
+    /// With the new settings, or with what was downloaded. False if it was not open.
+    fn reopen(&mut self, ctx: &egui::Context) -> bool {
+        let on = self.engine.on();
+        if on {
+            self.engine.stop();
+            if !self.model_missing() {
+                self.start(ctx);
+            }
+        }
+        on
+    }
+
     fn start(&mut self, ctx: &egui::Context) {
         // with no text there is nothing to understand. It is said here too, because with no settings.json the engine would
         // only show the detections
@@ -104,12 +188,8 @@ impl App {
         let done = self.state.save();
         let ok = done.is_ok();
         let mut saved = self.say("Saved.", "Salvo.");
-        if ok && self.engine.on() {
-            self.engine.stop();
-            if !self.model_missing() {
-                self.start(ctx);
-                saved = self.say("Saved. Luna opened again with the new settings.", "Salvo. A Luna reabriu com as novas configurações.");
-            }
+        if ok && self.reopen(ctx) && !self.model_missing() {
+            saved = self.say("Saved. Luna opened again with the new settings.", "Salvo. A Luna reabriu com as novas configurações.");
         }
         if ok && self.model_missing() {
             let model = self.state.saved_text("stt-model");
@@ -121,20 +201,35 @@ impl App {
     }
 
     /// What came from the other threads since the last frame.
-    fn update(&mut self) {
+    fn update(&mut self, ctx: &egui::Context) {
         self.engine.update();
         self.spotify.update();
         if let Some(mics) = self.listing.as_ref().and_then(|l| l.try_recv().ok()) {
             (self.mics, self.listing) = (mics, None);
         }
+        if let Some(machine) = self.looking.as_ref().and_then(|l| l.try_recv().ok()) {
+            self.looking = None;
+            self.know(machine);
+        }
+        if let Some(file) = self.picking.as_ref().and_then(|p| p.try_recv().ok()) {
+            self.picking = None;
+            if let Some(file) = file {
+                self.add_llm(ctx, &file);
+            }
+        }
         if let Some(end) = self.download.as_ref().and_then(Download::ended) {
-            let models = self.download.take().unwrap().models;
+            let items = self.download.take().unwrap().items;
             match end {
                 Ok(()) => {
                     self.more_models = false;
                     // the one in the settings goes on being used; without it, the first one, which gets more right
-                    if self.model_missing() {
-                        self.use_model(models[0].name);
+                    let speech = items.iter().find_map(|i| if let What::Speech(name) = i.what { Some(name) } else { None });
+                    if let Some(name) = speech.filter(|_| self.model_missing()) {
+                        self.use_model(name);
+                    }
+                    // what is open does not look for a new model
+                    if items.iter().any(|i| i.what != What::Speech(speech.unwrap_or_default())) {
+                        self.reopen(ctx);
                     }
                 }
                 Err(e) => self.failure = Some(e).filter(|e| *e != Failure::Canceled),
@@ -147,8 +242,8 @@ impl App {
     }
 
     fn window(&mut self, ui: &mut Ui) {
-        self.update();
         let ctx = ui.ctx().clone();
+        self.update(&ctx);
         Panel::top("tabs").show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -211,6 +306,15 @@ impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         Color32::to_normalized_gamma_f32(visuals.panel_fill)
     }
+}
+
+fn look_at_machine(ctx: egui::Context) -> Receiver<win::Machine> {
+    let (send, machine) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(win::machine());
+        ctx.request_repaint();
+    });
+    machine
 }
 
 /// A crescent, for the icon of the window.
@@ -377,6 +481,8 @@ mod tests {
         let names = s.find("Nomes").unwrap() + egui::vec2(0.0, 70.0);
         s.click_at(names);
         s.frame(vec![Event::Text("Djavan".into())]);
+        s.click("Calorosa e direta");
+        s.click("Só o essencial");
         s.click("Avançado");
         (0..10).for_each(|_| s.frame(vec![]));
         s.click("500");
@@ -390,7 +496,7 @@ mod tests {
         assert!(matches!(s.app.message, Some(Ok(_))) && !s.app.state.changed());
 
         let saved = luna_common::settings::read(&folder.join("settings.json")).unwrap().unwrap();
-        assert_eq!(Value::from(saved), serde_json::json!({"threshold": 0.5, "wait-s": 30, "reask-ms": "none"}));
+        assert_eq!(Value::from(saved), serde_json::json!({"persona": "brief", "threshold": 0.5, "wait-s": 30, "reask-ms": "none"}));
         assert_eq!(std::fs::read_to_string(folder.join("names.txt")).unwrap(), "Djavan\n");
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -411,7 +517,47 @@ mod tests {
         s.click("Completo (3,1 GB)");
         assert_eq!(s.app.marked, [false, true]);
 
+        // the language model for this computer comes marked, with llama.cpp
+        s.app.know(win::Machine { gpu: 11.99, driver: 621, memory: 31.2 });
+        s.frame(vec![]);
+        assert!(s.find("Qwen4 35B (30,9 GB)").is_some() && s.find("Baixar (32,2 GB)").is_some());
+        assert!(s.find("99% de acerto, 0,6 s para decidir. 9,8 GB da placa, 8,0 GB de memória.").is_some());
+        s.click("Qwen4 35B (30,9 GB)");
+        s.click("Gemma 4 12B (7,0 GB)");
+        assert!(s.find("Baixar (8,3 GB)").is_some());
+        s.click("Gemma 4 12B (7,0 GB)");
+        // one of the user is used at once, from where it is, and llama.cpp is still missing
+        let own = folder.join("Meu 7B.gguf");
+        std::fs::write(&own, "<html>").unwrap();
+        let ctx = s.ctx.clone();
+        s.app.add_llm(&ctx, &own);
+        assert!(s.app.wrong == Some(Wrong::NotGguf) && s.app.own_llms().is_empty());
+        s.app.wrong = None;
+        std::fs::write(&own, "GGUF").unwrap();
+        (0..2).for_each(|_| s.app.add_llm(&ctx, &own));
+        s.frame(vec![]);
+        assert!(s.app.own_llms().len() == 1 && s.app.state.saved_text("llm") == own.to_str().unwrap());
+        assert!(s.find("Meu 7B (em uso)").is_some() && s.app.brain_missing() && s.app.any_llm() && s.app.wanted().len() == 2);
+        s.click("Tirar da lista");
+        assert!(own.is_file() && s.app.own_llms().is_empty() && s.app.state.saved_text("llm") == AUTO);
+        s.click("Experimentais");
+        (0..10).for_each(|_| s.frame(vec![]));
+        // one with a license of its own waits for it to be accepted
+        s.click("LFM2.5 24B (13,6 GB)");
+        s.click("Baixar (14,9 GB)");
+        assert!(s.app.download.is_none() && s.app.wanted().len() == 3);
+        for shape in &s.shapes {
+            if let Shape::Text(t) = &shape.shape {
+                assert!(t.pos.x + t.galley.size().x < 615.0, "{}", t.galley.text());
+            }
+        }
+        s.app.marked_llms = [false; LLMS.len()];
+        s.app.know(win::Machine { gpu: 0.0, driver: 0, memory: 15.8 });
+        s.frame(vec![]);
+        assert!(s.find("Baixar (0,7 GB)").is_some() && s.app.marked_llms.iter().all(|m| !m));
+
         // with the text off there is nothing to download
+        s.app.more_models = false;
         s.app.state.save_one("text", false.into()).unwrap();
         s.frame(vec![]);
         assert!(s.find("Iniciar").is_some() && s.find("Parada").is_some());

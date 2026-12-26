@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 use luna_common::{note, process, send};
 use serde_json::Value;
 
+use luna_common::llms::Llm;
+
 use crate::llm::Address;
 use crate::room::{self, Screen};
-use crate::server::{Model, SMALL, Server};
+use crate::server::{How, Server, Wish};
 use crate::tools::Tools;
 
-const UNUSED: Duration = Duration::from_secs(15 * 60);
 /// What falls sooner than this would only fall again.
 pub const LIVED: Duration = Duration::from_secs(20);
 /// Before trying again, after it did not open.
@@ -28,7 +29,7 @@ pub enum Why {
 }
 
 enum State {
-    Open(Server, &'static Model),
+    Open(Server, &'static Llm),
     Closed(Why, Instant),
 }
 
@@ -48,12 +49,12 @@ enum Do {
     Close(Why),
 }
 
-/// `called`: somebody said "ei luna", or asked for something. `unused`: since the last time of that.
-fn decide(seen: Seen, full: bool, called: bool, unused: Duration) -> Do {
+/// `called`: somebody said "ei luna", or asked for something. `unused`: nobody did, for as long as the settings say.
+fn decide(seen: Seen, full: bool, called: bool, unused: bool) -> Do {
     match seen {
         Seen::Closed(Why::Missing | Why::FullScreen, _) if full => Do::Nothing,
         _ if full => Do::Close(Why::FullScreen),
-        Seen::Open if unused > UNUSED => Do::Close(Why::Unused),
+        Seen::Open if unused => Do::Close(Why::Unused),
         Seen::Fell(lived) if lived < LIVED => Do::Close(Why::Failed),
         Seen::Fell(_) => Do::Open,
         Seen::Closed(Why::FullScreen | Why::Unused, _) if called => Do::Open,
@@ -64,6 +65,11 @@ fn decide(seen: Seen, full: bool, called: bool, unused: Duration) -> Do {
 
 pub struct Keeper {
     state: State,
+    wish: Wish,
+    /// Those that did not open, or that fell soon: another one takes their place until the GPU is left free.
+    broken: Vec<&'static str>,
+    /// With nobody calling for this long, it closes.
+    idle: Option<Duration>,
     /// The instructions and a first message.
     first: Vec<Value>,
     tools: Arc<Tools>,
@@ -78,9 +84,10 @@ pub struct Keeper {
 }
 
 impl Keeper {
-    pub fn new(first: Vec<Value>, tools: Arc<Tools>, ear: Arc<AtomicU32>) -> Keeper {
+    pub fn new(wish: Wish, idle: Option<Duration>, first: Vec<Value>, tools: Arc<Tools>, ear: Arc<AtomicU32>) -> Keeper {
         let (now, screen, list) = (Instant::now(), Screen::default(), tools.list());
-        Keeper { state: State::Closed(Why::Unused, now), first, tools, list, screen, called: now, failures: 0, ear }
+        let state = State::Closed(Why::Unused, now);
+        Keeper { state, wish, broken: Vec::new(), idle, first, tools, list, screen, called: now, failures: 0, ear }
     }
 
     /// Opens or closes it, if it is time to. To be asked every few seconds, and when somebody calls.
@@ -98,10 +105,16 @@ impl Keeper {
             }
             State::Closed(why, since) => Seen::Closed(*why, since.elapsed()),
         };
-        if let Seen::Fell(_) = seen {
+        if let Seen::Fell(lived) = seen {
             note!("{} the model fell", process::now());
+            if let State::Open(_, model) = &self.state
+                && lived < LIVED
+            {
+                self.broken.push(model.name);
+            }
         }
-        match decide(seen, self.screen.full(), called, self.called.elapsed()) {
+        let unused = self.idle.is_some_and(|idle| self.called.elapsed() > idle);
+        match decide(seen, self.screen.full(), called, unused) {
             Do::Nothing => Ok(()),
             Do::Open => self.open(),
             Do::Close(why) => self.close(why),
@@ -109,6 +122,9 @@ impl Keeper {
     }
 
     fn close(&mut self, why: Why) -> Result<(), String> {
+        if why == Why::Unused {
+            self.broken.clear();
+        }
         note!("{} the model is closed: {why:?}", process::now());
         // the one that was open ends here
         self.state = State::Closed(why, Instant::now());
@@ -125,8 +141,13 @@ impl Keeper {
         self.failures = 0;
         // the ear is still opening, or already has its part
         let free = room::free_memory() + room::memory_of(self.ear.load(Relaxed));
-        let Some(model) = Model::choose(free) else { return self.close(Why::Missing) };
-        note!("{} opening {}, with {} GiB of memory", process::now(), model.name, free >> 30);
+        let Some((model, how)) = self.wish.choose(free, &self.broken) else {
+            // another try, later
+            let why = if self.broken.is_empty() { Why::Missing } else { Why::Failed };
+            self.broken.clear();
+            return self.close(why);
+        };
+        note!("{} opening {}, with {} GiB of memory", process::now(), model.title, free >> 30);
         send("{\"model\": \"loading\"}")?;
         // some programs may be new
         self.list = self.tools.list();
@@ -134,18 +155,20 @@ impl Keeper {
             Ok(Some(server)) => {
                 self.state = State::Open(server, model);
                 self.called = Instant::now();
-                send(&format!("{{\"model\": \"ready\", \"small\": {}}}", model.name == SMALL.name))
+                let (small, instead) = (how == How::LittleMemory, how == How::Instead);
+                send(&format!("{{\"model\": \"ready\", \"small\": {small}, \"instead\": {instead}}}"))
             }
             Ok(None) => self.close(Why::FullScreen),
             Err(e) => {
                 note!("{} the model did not open: {e}", process::now());
-                self.close(Why::Failed)
+                self.broken.push(model.name);
+                self.open()
             }
         }
     }
 
     /// Where it is, and which.
-    pub fn model(&self) -> Result<(Address, &'static Model), Why> {
+    pub fn model(&self) -> Result<(Address, &'static Llm), Why> {
         match &self.state {
             State::Open(server, model) => Ok((server.address.clone(), model)),
             State::Closed(why, _) => Err(*why),
@@ -180,21 +203,21 @@ mod tests {
         let s = Duration::from_secs;
         let closed = |why| Seen::Closed(why, s(5));
         for (what, seen, full, called, unused, then) in [
-            ("in use", Seen::Open, false, false, s(60), Do::Nothing),
-            ("a game", Seen::Open, true, false, s(60), Do::Close(Why::FullScreen)),
-            ("nobody", Seen::Open, false, false, s(901), Do::Close(Why::Unused)),
-            ("it fell", Seen::Fell(s(60)), false, false, s(60), Do::Open),
-            ("it fell in a game", Seen::Fell(s(60)), true, false, s(60), Do::Close(Why::FullScreen)),
-            ("it always falls", Seen::Fell(s(3)), false, true, s(0), Do::Close(Why::Failed)),
-            ("still in the game", closed(Why::FullScreen), true, true, s(0), Do::Nothing),
-            ("after the game", closed(Why::FullScreen), false, false, s(60), Do::Nothing),
-            ("called after the game", closed(Why::FullScreen), false, true, s(0), Do::Open),
-            ("called", closed(Why::Unused), false, true, s(0), Do::Open),
-            ("called in a game", closed(Why::Unused), true, true, s(0), Do::Close(Why::FullScreen)),
-            ("it has just failed", closed(Why::Failed), false, true, s(0), Do::Nothing),
-            ("it failed before", Seen::Closed(Why::Failed, s(61)), false, true, s(0), Do::Open),
-            ("not here", closed(Why::Missing), true, true, s(0), Do::Nothing),
-            ("still not here", closed(Why::Missing), false, true, s(0), Do::Nothing),
+            ("in use", Seen::Open, false, false, false, Do::Nothing),
+            ("a game", Seen::Open, true, false, false, Do::Close(Why::FullScreen)),
+            ("nobody", Seen::Open, false, false, true, Do::Close(Why::Unused)),
+            ("it fell", Seen::Fell(s(60)), false, false, false, Do::Open),
+            ("it fell in a game", Seen::Fell(s(60)), true, false, false, Do::Close(Why::FullScreen)),
+            ("it always falls", Seen::Fell(s(3)), false, true, false, Do::Close(Why::Failed)),
+            ("still in the game", closed(Why::FullScreen), true, true, false, Do::Nothing),
+            ("after the game", closed(Why::FullScreen), false, false, false, Do::Nothing),
+            ("called after the game", closed(Why::FullScreen), false, true, false, Do::Open),
+            ("called", closed(Why::Unused), false, true, false, Do::Open),
+            ("called in a game", closed(Why::Unused), true, true, false, Do::Close(Why::FullScreen)),
+            ("it has just failed", closed(Why::Failed), false, true, false, Do::Nothing),
+            ("it failed before", Seen::Closed(Why::Failed, s(61)), false, true, false, Do::Open),
+            ("not here", closed(Why::Missing), true, true, false, Do::Nothing),
+            ("still not here", closed(Why::Missing), false, true, false, Do::Nothing),
         ] {
             assert_eq!(decide(seen, full, called, unused), then, "{what}");
         }

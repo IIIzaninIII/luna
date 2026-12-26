@@ -59,6 +59,8 @@ pub enum Model {
     Loading,
     /// The one for when there is little memory, which takes longer to answer.
     Small,
+    /// The one that it should be did not open.
+    Instead,
     /// To leave the GPU free. It opens again when somebody calls.
     Closed,
     Missing,
@@ -145,6 +147,7 @@ impl Heard {
                 "failed" => Model::Failed,
                 "closed" => Model::Closed,
                 _ if is("small") => Model::Small,
+                _ if is("instead") => Model::Instead,
                 _ => Model::Fine,
             };
         } else if v["ear"] == "loading" {

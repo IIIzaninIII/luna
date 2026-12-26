@@ -44,7 +44,7 @@ about as loud as the last command counts, a speech of more than 10 seconds with 
 is not for Luna gets no answer, so that the TV does not start anything. "Ei luna" always works in the meantime.
 
 The language model takes almost all of a GPU of 12 GB and 8 GB of RAM, so it is not always open. It closes when a program
-is in full screen, or after 15 minutes with nobody calling, and opens again at the next "ei luna", in 8 to 16 seconds; the
+is in full screen, or after 15 minutes with nobody calling (the settings change that), and opens again at the next "ei luna", in 8 to 16 seconds; the
 whole sentences above still work. With less than 12 GB of RAM free, a smaller one opens, Gemma 4 12B, if it is here. If
 the model or `luna_engine` falls, `luna_brain` opens it again.
 
@@ -64,14 +64,27 @@ The script downloads the speech model and ONNX Runtime into this folder (3.2 GB)
 With `-Model cohere-nano-int8` it is 0.8 GB, and with `-Model none` there is no text, only the cut command.
 Run it again after a `git pull`: it checks what is already here and downloads only what is missing or wrong.
 
-The language model is not in the script yet. It was measured on an NVIDIA GPU of 12 GB with 32 GB of RAM: `download.py`, in
-[`brain/brain_bench/`](brain/brain_bench), gets it and llama.cpp. Without it, Luna knows only the whole sentences.
+The language model is not in the script: `Luna.exe` downloads it, with llama.cpp. Without one, Luna knows only the whole
+sentences. They need an NVIDIA card, of 8 GB or more, with a driver of version 580 or newer: other cards are not supported yet.
+
+| | download | card | RAM in use | cases right | to decide |
+|---|---|---|---|---|---|
+| Qwen4 35B, the best | 30.9 GB | 12 GB | 8 GB | 99% | 0.6 s |
+| Gemma 4 12B, for less memory | 7.0 GB | 8 GB | 0.8 GB | 98% | 1.9 s |
+
+llama.cpp is 0.7 GB more. The window marks the one for your computer, and with both, Luna uses the smaller one when there is
+little memory free. Under "Experimental" are the other 12 that were compared, with what each one got right: only the two above
+are tested again in each version, and three of them have licenses of their own, with limits for companies. All were measured
+on an RTX 4070 Ti of 12 GB with 32 GB of RAM: on other computers, the time and the memory may be others.
+
+A model that you already have, in a `.gguf` file, can be added in the same tab ("Add a model from this computer"). It is used from
+where it is, has to know how to call tools, and was not measured with Luna.
 
 ## Use
 
 Open `Luna.exe` and press Start (after `install.ps1`, it is in `target\release`). Say "ei luna" and a command: the text
-and the answer appear in the window. If the speech model is not here yet, the window offers to download it. Closing the
-window ends Luna.
+and the answer appear in the window. If a model is not here yet, the window offers to download it, and an interrupted download
+goes on from where it was. Closing the window ends Luna.
 It is in Portuguese if Windows is, and in English otherwise (`--lang en` or `--lang pt` chooses).
 
 ### With no window
@@ -107,7 +120,9 @@ Say "ei luna" and a command. The text is in the `transcript` line:
 ### Settings
 
 The Settings tab has the microphone, the speech model, how easily "ei luna" wakes it, the pauses, the TV, the recordings
-and the names. The rest is under Advanced. Saving opens Luna again with them.
+and the names. Of the brain, it has the personality (warm, good-humored, only the essential or formal), the language model, how
+much memory it may use, after how long with nobody calling it leaves the GPU, and a limit for the speed of the downloads. The
+rest is under Advanced. Saving opens Luna again with them.
 
 ### Spotify
 
@@ -190,7 +205,7 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 | `engine/` | `luna_engine.exe`, which listens. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
 | `wakeword/` | the "ei luna" model, how it was trained and tested |
 | `brain/` | `luna_brain.exe`, which understands, does and answers, and `brain_bench/`, which compared the language models |
-| `app/` | `Luna.exe`, the window: the download of the model, Start and Stop, what was said and answered, and the settings |
+| `app/` | `Luna.exe`, the window: the download of the models, Start and Stop, what was said and answered, and the settings |
 | `vad/` | where the command starts and ends: library, small program and the two models |
 | `common/` | what the programs share: finding their files, the settings, ONNX Runtime, JSON lines, opening each other |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |

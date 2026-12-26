@@ -9,7 +9,8 @@
 //! The lines of the engine go on to stdout as they came, with those of the brain among them:
 //!   {"answer": true, "text": "São 14h32."}
 //!   {"thinking": true}     the model has something to answer; false: it was nothing to answer, or not for Luna
-//!   {"model": "loading"}   and then "ready", or "failed"; "missing" if it is not installed; "closed" to leave the GPU
+//!   {"model": "loading"}   and then "ready" (small: there is little memory for the best one; instead: the one that was
+//!                          chosen does not open), or "failed"; "missing" if it is not installed; "closed" to leave the GPU
 //!                          free, until somebody calls
 //!   {"ear": "loading"}     the engine fell, and is opening again
 //!   {"alarm": true}        it rings, until somebody stops it: by voice, or with "quiet" in the stdin; false: not anymore
@@ -40,12 +41,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use luna_common::{files, json, note, process, send};
+use luna_common::llms::Llm;
+use luna_common::{files, json, note, process, send, settings};
 use serde_json::Value;
 
 use heard::{Ear, Heard};
 use keeper::{Keeper, LIVED, Why};
 use llm::{Address, Call};
+use server::{Wish, open_ear};
 use talk::Talk;
 use tools::machine::Windows;
 use tools::{Tick, Tools};
@@ -247,7 +250,7 @@ fn think(keeper: &mut Keeper, heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) 
             Err(Why::Missing) => return Ok(excuse(heard, UNKNOWN)),
             Err(Why::Failed | Why::Unused) => return Ok(excuse(heard, NO_MODEL)),
         };
-        match ask((&address, model.open), &keeper.list, heard, talk, tools) {
+        match ask((&address, open_ear(model)), &keeper.list, heard, talk, tools) {
             Ok(answer) => {
                 keeper.answered();
                 return Ok(answer);
@@ -276,9 +279,10 @@ fn thinker(
     ear: Arc<AtomicU32>,
     orders: &Orders,
     tools: Arc<Tools>,
+    (wish, idle): (Wish, Option<Duration>),
 ) -> Result<(), String> {
-    let first = [Talk::default().messages(), vec![talk::user("Oi.")]].concat();
-    let mut keeper = Keeper::new(first, tools.clone(), ear);
+    let first = [talk.lock().unwrap().messages(), vec![talk::user("Oi.")]].concat();
+    let mut keeper = Keeper::new(wish, idle, first, tools.clone(), ear);
     keeper.look(true)?;
     loop {
         let heard = match queue.recv_timeout(Duration::from_secs(1)) {
@@ -323,7 +327,14 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
     let mut command = Command::new(&program);
     // its messages go straight to stderr
     command.args(args).stdin(if live { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped());
-    let talk = Arc::new(Mutex::new(Talk::default()));
+    // what is wrong with the file is said by the engine, which does not open
+    let saved = settings::read(&settings::path()).ok().flatten().unwrap_or_default();
+    let number = |key| settings::value(&saved, key).as_f64().unwrap_or_default();
+    let text = |key| settings::value(&saved, key).as_str().unwrap_or_default().to_string();
+    let name = text("llm");
+    let wish = Wish { own: Llm::own(&name), name, memory: number("llm-memory-gb") };
+    let idle = Some(number("llm-idle-min")).filter(|m| *m > 0.0).map(|m| Duration::from_secs_f64(m * 60.0));
+    let talk = Arc::new(Mutex::new(Talk::new(&text("persona"))));
     let orders = Arc::new(Orders::default());
     let ear = Arc::new(AtomicU32::new(0));
     // with the sound of a file, what is asked for ends with it
@@ -345,7 +356,8 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
         *orders.lock().unwrap() = engine.stdin.take();
         if let (true, Some(queue)) = (listens, queue.take()) {
             let (talk, ear, orders, tools) = (talk.clone(), ear.clone(), orders.clone(), tools.clone());
-            thinking = Some(forever(move || thinker(queue, &talk, ear, &orders, tools)));
+            let how = (wish.clone(), idle);
+            thinking = Some(forever(move || thinker(queue, &talk, ear, &orders, tools, how)));
         }
         listen(engine.stdout.take().unwrap(), &events, &talk, &orders, &tools)?;
         let end = engine.wait().map_err(|e| format!("luna_engine: {e}"))?;

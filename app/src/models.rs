@@ -1,13 +1,17 @@
-//! The speech models: which ones there are, whether they are here, and downloading them, as install.ps1 does.
+//! The models, and llama.cpp: which speech models there are, whether they are here, and downloading them all. Those of
+//! speech are the ones of install.ps1, and those of language are in luna_common.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::win;
+use luna_common::llms::{BEST, File, LLAMA, LLAMA_FILES, LLAMA_OPEN, Llm, SMALL};
+
+use crate::win::{self, Machine};
 
 const SOURCE: &str = "https://huggingface.co/altunenes/parakeet-rs/resolve/6dc29320cd91b7f89552bd27cf2042faebc65f70";
 
@@ -70,46 +74,119 @@ pub enum Failure {
     Other(String),
 }
 
-/// A download going on, of one model after the other, in a thread of its own.
+/// What a download is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What {
+    Speech(&'static str),
+    Llm,
+    Llama,
+}
+
+/// Files that are only of use together, and where they go.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub what: What,
+    /// In the folder of Luna.
+    folder: PathBuf,
+    files: Vec<Part>,
+}
+
+#[derive(Clone, Debug)]
+struct Part {
+    name: &'static str,
+    url: String,
+    size: u64,
+    sha256: &'static str,
+}
+
+/// Where llama.cpp is until it is whole.
+const LLAMA_NEW: &str = "llama.new";
+
+impl Item {
+    pub fn speech(model: &Model) -> Item {
+        Self::speech_from(SOURCE, model)
+    }
+
+    fn speech_from(source: &str, model: &Model) -> Item {
+        let part = |f: &(&'static str, u64, &'static str)| {
+            Part { name: f.0, url: format!("{source}/{}/{}", model.folder, f.0), size: f.1, sha256: f.2 }
+        };
+        let folder = Path::new("models").join(model.name);
+        Item { what: What::Speech(model.name), folder, files: model.files.iter().map(part).collect() }
+    }
+
+    pub fn llm(model: &Llm) -> Item {
+        let folder = Path::new("models/llm").join(model.name);
+        Item { what: What::Llm, folder, files: Self::parts(&model.source(), model.files) }
+    }
+
+    pub fn llama() -> Item {
+        Item { what: What::Llama, folder: LLAMA_NEW.into(), files: Self::parts(LLAMA, &LLAMA_FILES) }
+    }
+
+    fn parts(source: &str, files: &[File]) -> Vec<Part> {
+        let part = |f: &File| Part { name: f.name(), url: format!("{source}/{}", f.path), size: f.size, sha256: f.sha256 };
+        files.iter().map(part).collect()
+    }
+
+    pub fn size(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+/// A download going on, of one item after the other, in a thread of its own.
 pub struct Download {
-    pub models: Vec<&'static Model>,
+    pub items: Vec<Item>,
     /// What is already here, of `size()`.
     bytes: Arc<AtomicU64>,
+    /// Bytes per second, lately.
+    speed: Arc<AtomicU64>,
     checking: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     end: Receiver<Result<(), Failure>>,
 }
 
 impl Download {
-    pub fn start(home: &Path, models: Vec<&'static Model>, repaint: impl Fn() + Send + 'static) -> Download {
-        Self::from(SOURCE.into(), home, models, repaint)
-    }
-
-    pub fn size(&self) -> u64 {
-        self.models.iter().map(|m| m.size()).sum()
-    }
-
-    fn from(source: String, home: &Path, models: Vec<&'static Model>, repaint: impl Fn() + Send + 'static) -> Download {
+    /// `mbps`: at most so many megabits per second, or 0 for no limit.
+    pub fn start(home: &Path, items: Vec<Item>, mbps: f64, repaint: impl Fn() + Send + 'static) -> Download {
         let (send, end) = channel();
-        let d = Download { models: models.clone(), bytes: Default::default(), checking: Default::default(), cancel: Default::default(), end };
+        let d = Download {
+            items: items.clone(),
+            bytes: Default::default(),
+            speed: Default::default(),
+            checking: Default::default(),
+            cancel: Default::default(),
+            end,
+        };
         let work = Work {
-            source,
-            to: home.join("models"),
+            home: home.into(),
+            limit: (mbps * 125_000.0) as u64,
             bytes: d.bytes.clone(),
+            speed: d.speed.clone(),
             checking: d.checking.clone(),
             cancel: d.cancel.clone(),
             repaint: Box::new(repaint),
         };
         std::thread::spawn(move || {
-            let _ = send.send(work.all(&models));
+            let _ = send.send(work.all(&items));
             (work.repaint)();
         });
         d
     }
 
+    pub fn size(&self) -> u64 {
+        self.items.iter().map(Item::size).sum()
+    }
+
     /// How much is here, from 0 to 1, and whether it is being checked and not downloaded.
     pub fn progress(&self) -> (f32, bool) {
         ((self.bytes.load(Relaxed) as f64 / self.size() as f64) as f32, self.checking.load(Relaxed))
+    }
+
+    /// Bytes per second, and the seconds until the end if it goes on like this. None while nothing comes.
+    pub fn pace(&self) -> Option<(u64, u64)> {
+        let speed = self.speed.load(Relaxed);
+        (speed > 0).then(|| (speed, self.size().saturating_sub(self.bytes.load(Relaxed)).div_ceil(speed)))
     }
 
     /// What was downloaded stays, and the next time goes on from there.
@@ -123,9 +200,11 @@ impl Download {
 }
 
 struct Work {
-    source: String,
-    to: PathBuf,
+    home: PathBuf,
+    /// Bytes per second, or 0.
+    limit: u64,
     bytes: Arc<AtomicU64>,
+    speed: Arc<AtomicU64>,
     checking: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     repaint: Box<dyn Fn() + Send>,
@@ -137,51 +216,73 @@ fn other(what: &str, file: &Path) -> impl FnOnce(std::io::Error) -> Failure {
 }
 
 impl Work {
-    fn all(&self, models: &[&Model]) -> Result<(), Failure> {
-        std::fs::create_dir_all(&self.to).map_err(other("create", &self.to))?;
-        let missing: u64 = models.iter().map(|m| self.missing(m)).sum();
+    fn all(&self, items: &[Item]) -> Result<(), Failure> {
+        let missing: u64 = items.iter().map(|i| self.missing(i)).sum();
+        let open = if items.iter().any(|i| i.what == What::Llama) { LLAMA_OPEN } else { 0 };
         // and some room for Windows to go on working
-        let needed = missing + 200_000_000;
-        if let Some(free) = win::free_space(&self.to).filter(|&free| missing > 0 && free < needed) {
+        let needed = missing + open + 200_000_000;
+        if let Some(free) = win::free_space(&self.home).filter(|&free| missing > 0 && free < needed) {
             return Err(Failure::NoSpace(needed - free));
         }
         let mut before = 0;
-        for model in models {
-            self.model(model, before)?;
-            before += model.size();
+        for item in items {
+            self.item(item, before)?;
+            before += item.size();
         }
         Ok(())
     }
 
-    fn missing(&self, model: &Model) -> u64 {
-        let folder = self.to.join(model.name);
-        let here = |f: &(&str, u64, &str)| {
-            let there = size(&folder.join(f.0)) == Some(f.1);
-            if there { f.1 } else { size(&folder.join(format!("{}.part", f.0))).unwrap_or(0).min(f.1) }
+    fn missing(&self, item: &Item) -> u64 {
+        let folder = self.home.join(&item.folder);
+        let here = |f: &Part| {
+            let there = size(&folder.join(f.name)) == Some(f.size);
+            if there { f.size } else { size(&folder.join(format!("{}.part", f.name))).unwrap_or(0).min(f.size) }
         };
-        model.size() - model.files.iter().map(here).sum::<u64>()
+        item.size() - item.files.iter().map(here).sum::<u64>()
     }
 
     /// The files take their names only when all of them are here and right.
-    fn model(&self, model: &Model, mut before: u64) -> Result<(), Failure> {
-        let folder = self.to.join(model.name);
+    fn item(&self, item: &Item, mut before: u64) -> Result<(), Failure> {
+        let folder = self.home.join(&item.folder);
         std::fs::create_dir_all(&folder).map_err(other("create", &folder))?;
         let part = |name: &str| folder.join(format!("{name}.part"));
         let mut new = Vec::new();
-        for (name, size_of, hash) in &model.files {
-            let file = folder.join(name);
+        for f in &item.files {
+            let file = folder.join(f.name);
             // one with the right name was checked before it got it
-            if size(&file) != Some(*size_of) {
-                self.file(&part(name), &format!("{}/{}/{name}", self.source, model.folder), *size_of, hash, before)?;
-                new.push((part(name), file));
+            if size(&file) != Some(f.size) {
+                self.file(&part(f.name), &f.url, f.size, f.sha256, before)?;
+                new.push((part(f.name), file));
             }
-            before += size_of;
+            before += f.size;
             self.tell(before);
         }
         for (part, file) in new {
             std::fs::rename(&part, &file).map_err(other("replace", &file))?;
         }
-        Ok(())
+        if item.what == What::Llama { self.unpack(&folder, item) } else { Ok(()) }
+    }
+
+    /// In a folder apart, which takes its name at the end: with llama-server there, it is all there.
+    fn unpack(&self, folder: &Path, item: &Item) -> Result<(), Failure> {
+        let (open, to) = (folder.join("open"), self.home.join("llama"));
+        let clear = |d: &Path| if d.exists() { std::fs::remove_dir_all(d).map_err(other("delete", d)) } else { Ok(()) };
+        clear(&open)?;
+        std::fs::create_dir_all(&open).map_err(other("create", &open))?;
+        self.checking.store(true, Relaxed);
+        let done = item.files.iter().try_for_each(|f| {
+            // the tar that comes with Windows opens zips too
+            let mut tar = Command::new(win::system32("tar.exe"));
+            self.run(tar.arg("-xf").arg(folder.join(f.name)).arg("-C").arg(&open), || {})
+        });
+        self.checking.store(false, Relaxed);
+        done?;
+        if !open.join("llama-server.exe").is_file() {
+            return Err(Failure::Other(format!("no llama-server.exe in {}", item.files[0].name)));
+        }
+        clear(&to)?;
+        std::fs::rename(&open, &to).map_err(other("replace", &to))?;
+        clear(folder)
     }
 
     fn tell(&self, bytes: u64) {
@@ -219,15 +320,31 @@ impl Work {
 
     /// The curl that comes with Windows, from where the file is.
     fn curl(&self, part: &Path, url: &str, before: u64) -> Result<(), Failure> {
-        let program = win::system32("curl.exe");
-        let mut command = Command::new(&program);
+        let mut command = Command::new(win::system32("curl.exe"));
         command.args(["--location", "--fail", "--silent", "--show-error", "--retry", "3", "--connect-timeout", "30"]);
+        if self.limit > 0 {
+            command.args(["--limit-rate", &self.limit.to_string()]);
+        }
         // with no data for a minute the connection is dead
         command.args(["--speed-limit", "1", "--speed-time", "60", "--continue-at", "-", "--output"]).arg(part).arg(url);
+        // what was already here did not come now
+        let mut pace = Pace::default();
+        let done = self.run(&mut command, || {
+            let here = size(part).unwrap_or(0);
+            self.speed.store(pace.see(Instant::now(), here), Relaxed);
+            self.tell(before + here);
+        });
+        self.speed.store(0, Relaxed);
+        done
+    }
+
+    /// Until it ends, or until somebody stops the download.
+    fn run(&self, command: &mut Command, mut look: impl FnMut()) -> Result<(), Failure> {
+        let program = PathBuf::from(command.get_program());
         let mut child = win::spawn(command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()))
             .map_err(other("open", &program))?;
         loop {
-            self.tell(before + size(part).unwrap_or(0));
+            look();
             if self.cancel.load(Relaxed) {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -246,6 +363,36 @@ impl Work {
                 }
             }
         }
+    }
+}
+
+/// How fast a file grows, by its last seconds: the connection goes up and down all the time.
+#[derive(Default)]
+struct Pace(VecDeque<(Instant, u64)>);
+
+impl Pace {
+    const LAST: Duration = Duration::from_secs(15);
+
+    /// Bytes per second, or 0 while it is too soon to tell.
+    fn see(&mut self, now: Instant, size: u64) -> u64 {
+        self.0.push_back((now, size));
+        while self.0.front().is_some_and(|(t, _)| now - *t > Self::LAST) {
+            self.0.pop_front();
+        }
+        let (first, before) = self.0[0];
+        let time = (now - first).as_secs_f64();
+        if time < 2.0 { 0 } else { (size.saturating_sub(before) as f64 / time) as u64 }
+    }
+}
+
+/// The one for this computer, or none if no model of these would open here. The best one was measured with 12 GB in the card
+/// and 32 of memory, and needs 12 free.
+pub fn suggested(m: &Machine) -> Option<&'static Llm> {
+    match m.gpu {
+        // a card of 12 GB says a little less
+        11.9.. if m.memory >= 23.0 => Some(BEST),
+        7.9.. => Some(SMALL),
+        _ => None,
     }
 }
 
@@ -268,7 +415,7 @@ mod tests {
     }
 
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    static SMALL: Model =
+    static FIRST: Model =
         Model { name: "small", folder: "from", files: [("a", 3, ABC), ("b", 3, ABC), ("c", 3, ABC), ("d", 3, ABC), ("e", 3, ABC)] };
 
     static OTHER: Model =
@@ -276,7 +423,7 @@ mod tests {
 
     fn get(home: &Path) -> Result<(), Failure> {
         let source = format!("file:///{}", home.display().to_string().replace('\\', "/"));
-        let d = Download::from(source, home, vec![&SMALL, &OTHER], || {});
+        let d = Download::start(home, [&FIRST, &OTHER].map(|m| Item::speech_from(&source, m)).into(), 0.0, || {});
         d.end.recv().unwrap()
     }
 
@@ -300,11 +447,64 @@ mod tests {
         std::fs::write(from.join("e"), "abc").unwrap();
         assert_eq!(get(&home), Ok(()));
         assert_eq!(std::fs::read(home.join("models/other/d")).unwrap(), b"abc");
-        for f in SMALL.files {
+        for f in FIRST.files {
             assert_eq!(std::fs::read(to.join(f.0)).unwrap(), b"abc");
             assert!(!to.join(format!("{}.part", f.0)).exists());
         }
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn how_fast() {
+        let (start, mut pace) = (Instant::now(), Pace::default());
+        let mut at = |s: u64, size| pace.see(start + Duration::from_secs(s), size);
+        // 5000 were already here
+        assert_eq!([at(0, 5000), at(1, 6000), at(2, 7000), at(10, 15_000)], [0, 0, 1000, 1000]);
+        // then it slows down, and stops
+        assert_eq!([at(25, 15_000), at(41, 15_000)], [0, 0]);
+    }
+
+    #[test]
+    fn llama_is_opened_and_takes_its_place_whole() {
+        let home = std::env::temp_dir().join(format!("luna_llama_{}", std::process::id()));
+        let from = home.join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        let zip = |name: &'static str, inside: &str| {
+            std::fs::write(from.join(inside), "abc").unwrap();
+            let mut tar = Command::new(win::system32("tar.exe"));
+            assert!(tar.arg("-acf").arg(from.join(name)).arg("-C").arg(&from).arg(inside).status().unwrap().success());
+            let sha256 = win::sha256(&from.join(name), |_| true).unwrap().leak();
+            let url = format!("file:///{}/{name}", from.display().to_string().replace('\\', "/"));
+            Part { name, url, size: size(&from.join(name)).unwrap(), sha256 }
+        };
+        let (dll, server) = (zip("a.zip", "cuda.dll"), zip("b.zip", "llama-server.exe"));
+        let get = |files: &[&Part]| {
+            let files = files.iter().map(|f| (*f).clone()).collect();
+            let item = Item { what: What::Llama, folder: LLAMA_NEW.into(), files };
+            // with a limit that these do not reach
+            Download::start(&home, vec![item], 100.0, || {}).end.recv().unwrap()
+        };
+        assert!(matches!(get(&[&dll]), Err(Failure::Other(e)) if e.contains("no llama-server.exe")));
+        assert!(luna_common::llms::llama(&home).is_none());
+        assert_eq!(get(&[&server, &dll]), Ok(()));
+        assert!(luna_common::llms::llama(&home).is_some() && home.join("llama/cuda.dll").is_file());
+        assert!(!home.join(LLAMA_NEW).exists());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn what_goes_where() {
+        let all: Vec<Item> = luna_common::llms::LLMS.iter().map(Item::llm).chain([Item::llama()]).collect();
+        for item in &all {
+            assert!(item.files.iter().all(|f| f.url.starts_with("https://") && !f.name.contains('/')), "{item:?}");
+        }
+        let best = &all[0];
+        assert_eq!(best.size(), BEST.size());
+        assert_eq!(Path::new("x").join(&best.folder).join(best.files[0].name), BEST.path(Path::new("x")));
+        let name = |gpu, memory| suggested(&Machine { gpu, driver: 600, memory }).map(|m| m.name);
+        assert_eq!([name(11.99, 31.2), name(24.0, 63.0)], [Some(BEST.name); 2]);
+        assert_eq!([name(11.99, 15.8), name(8.0, 31.2)], [Some(SMALL.name); 2]);
+        assert_eq!([name(6.0, 63.0), name(0.0, 63.0)], [None; 2]);
     }
 
     #[test]

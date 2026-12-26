@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use luna_common::files::decode;
-use luna_common::settings::{self, Kind, SETTINGS};
+use luna_common::settings::{self, Kind};
 use serde_json::{Map, Value};
 
 pub struct State {
@@ -13,7 +13,7 @@ pub struct State {
     pub names: String,
     /// False for a file in another encoding: saving it again would spoil the names.
     pub names_readable: bool,
-    /// The folders in models/.
+    /// The folders in models/, but for the one of the language models.
     pub models: Vec<String>,
     /// settings.json cannot be read: these are the defaults, and saving puts them in its place.
     pub broken: bool,
@@ -21,7 +21,7 @@ pub struct State {
 }
 
 fn defaults() -> Map<String, Value> {
-    SETTINGS.iter().map(|(key, kind)| (key.to_string(), kind.default())).collect()
+    settings::all().map(|(key, kind)| (key.to_string(), kind.default())).collect()
 }
 
 impl State {
@@ -45,7 +45,7 @@ impl State {
             problems.push(format!("{}: not in UTF-8", file.display()));
         }
         let entries = std::fs::read_dir(folder.join("models")).into_iter().flatten().flatten();
-        let models = entries.filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let models = entries.filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "llm").collect();
         let saved = (values.clone(), names.clone());
         (State { folder, values, names, names_readable, models, broken, saved }, problems)
     }
@@ -67,6 +67,11 @@ impl State {
         self.saved.0[key].as_str().unwrap_or_default()
     }
 
+    /// As in the file.
+    pub fn saved_number(&self, key: &str) -> f64 {
+        self.saved.0[key].as_f64().unwrap_or_default()
+    }
+
     /// Only this one: the other changes go on waiting to be saved.
     pub fn save_one(&mut self, key: &str, value: Value) -> Result<(), String> {
         let mut map = self.saved.0.clone();
@@ -79,7 +84,7 @@ impl State {
 
     /// Only what is not the default goes to the file, so a better default in a new version is used.
     fn write(&self, values: &Map<String, Value>) -> Result<(), String> {
-        let is_default = |k: &str, v: &Value| SETTINGS.iter().any(|(key, kind)| *key == k && kind.default() == *v);
+        let is_default = |k: &str, v: &Value| settings::all().any(|(key, kind)| *key == k && kind.default() == *v);
         let map: Map<String, Value> =
             values.iter().filter(|(k, v)| !is_default(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect();
         let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
@@ -96,7 +101,7 @@ impl State {
     }
 
     pub fn valid(&self) -> bool {
-        SETTINGS.iter().all(|(key, kind)| match kind {
+        settings::all().all(|(key, kind)| match kind {
             Kind::List(_) => settings::is_list(self.text(key)),
             _ => *key != "out" || !self.text(key).trim().is_empty(),
         })
