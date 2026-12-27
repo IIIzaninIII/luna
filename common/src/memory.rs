@@ -58,6 +58,8 @@ pub struct Fact {
     /// "2026-12-26", or nothing if the user wrote the line.
     pub day: String,
     pub text: String,
+    /// The last day in which it is true, or nothing if it has no end.
+    pub until: String,
     /// What it corrected, for that to be undone. Only one: that one has none.
     pub before: Option<Box<Fact>>,
 }
@@ -66,7 +68,8 @@ impl Fact {
     fn words(&self) -> String {
         let mark = self.mark.map(|k| format!("[{}] ", KINDS[k].1)).unwrap_or_default();
         let day = if self.day.is_empty() { String::new() } else { format!("{} ", self.day) };
-        format!("{day}{mark}{}\r\n", self.text)
+        let until = if self.until.is_empty() { String::new() } else { format!("(até {}) ", self.until) };
+        format!("{day}{mark}{until}{}\r\n", self.text)
     }
 
     pub fn line(&self) -> String {
@@ -75,12 +78,14 @@ impl Fact {
     }
 
     fn read(subject: usize, line: &str) -> Option<Fact> {
-        static LINE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^(?:-\s+)?(?:(\d{4}-\d\d-\d\d)\s+)?(?:\[([^\]]*)\]\s*)?(.+)$").unwrap());
+        static LINE: LazyLock<Regex> = LazyLock::new(|| {
+            let day = r"\d{4}-\d\d-\d\d";
+            Regex::new(&format!(r"^(?:-\s+)?(?:({day})\s+)?(?:\[([^\]]*)\]\s*)?(?:\(até ({day})\)\s*)?(.+)$")).unwrap()
+        });
         let c = LINE.captures(line.trim())?;
         let part = |i| c.get(i).map_or("", |m| m.as_str());
         let mark = KINDS.iter().position(|k| plain(k.1) == plain(part(2)));
-        Some(Fact { subject, mark, day: part(1).into(), text: part(3).trim().into(), before: None })
+        Some(Fact { subject, mark, day: part(1).into(), text: part(4).trim().into(), until: part(3).into(), before: None })
     }
 
     /// Those of a file.
@@ -93,6 +98,11 @@ impl Fact {
             }
         }
         out
+    }
+
+    /// Whether it is still true. The days are compared as they are written.
+    fn lasts(&self, today: &str) -> bool {
+        self.until.is_empty() || self.until.as_str() >= today
     }
 
     /// The name in KINDS of what it is marked as.
@@ -125,6 +135,8 @@ pub struct Rules {
     pub on: bool,
     may: [May; KINDS.len()],
     blocked: Vec<String>,
+    /// What was not asked for is kept too, if it matters.
+    pub alone: bool,
     /// What is said with no "ei luna" counts too.
     pub follow_up: bool,
 }
@@ -143,6 +155,7 @@ impl Rules {
             on: settings::value(saved, "memory") == true,
             may,
             blocked,
+            alone: settings::value(saved, "memory-alone") == true,
             follow_up: settings::value(saved, "memory-follow-up") == true,
         }
     }
@@ -356,6 +369,20 @@ impl Store {
         done.map(|_| out)
     }
 
+    /// Without what is over. What it had corrected is true again: "estou em outra cidade até sexta".
+    pub fn expire(&mut self, today: &str) -> Result<(), String> {
+        if self.facts.iter().all(|f| f.lasts(today)) {
+            return Ok(());
+        }
+        self.change(|facts| {
+            let left = std::mem::take(facts).into_iter().filter_map(|f| {
+                let lasts = |f: &Fact| f.lasts(today);
+                if lasts(&f) { Some(f) } else { f.before.map(|b| *b).filter(lasts) }
+            });
+            *facts = left.collect();
+        })
+    }
+
     /// `new` in the place of `old`, or None to forget it. False: it is not there anymore.
     pub fn replace(&mut self, old: &Fact, new: Option<Fact>) -> Result<bool, String> {
         self.change(|facts| {
@@ -383,7 +410,7 @@ mod tests {
     use super::*;
 
     fn fact(text: &str) -> Fact {
-        Fact { subject: 0, mark: None, day: "2026-12-26".into(), text: text.into(), before: None }
+        Fact { subject: 0, mark: None, day: "2026-12-26".into(), text: text.into(), until: String::new(), before: None }
     }
 
     /// As the brain and the window do.
@@ -413,6 +440,23 @@ mod tests {
         one.change(Vec::clear).unwrap();
         assert!(other.refresh().unwrap() && other.facts().is_empty() && !folder.join("voce.txt").exists());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_is_over() {
+        let until = |text: &str, day: &str| Fact { until: day.into(), ..fact(text) };
+        let trip = until("Estou em Rio Claro", "2027-01-10");
+        assert_eq!(Fact::all(0, &trip.line()), std::slice::from_ref(&trip));
+        assert_eq!(trip.line(), "- 2026-12-26 (até 2027-01-10) Estou em Rio Claro\r\n");
+        let rules = Rules::read(&Map::new());
+        let home = fact("Estou em Vila Imaginária");
+        let mut store = Store::open(None);
+        let all = [trip.correcting(&home, &rules), until("Tenho prova de violão", "2027-01-10"), fact("Gosto de samba")];
+        store.change(|f| f.extend(all.clone())).unwrap();
+        store.expire("2027-01-10").unwrap();
+        assert_eq!(store.facts(), all);
+        store.expire("2027-01-11").unwrap();
+        assert_eq!(store.facts(), [home, fact("Gosto de samba")]);
     }
 
     #[test]

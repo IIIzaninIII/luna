@@ -28,6 +28,19 @@ Measured on 2026-12-24 and 25, on an RTX with 12 GB and 32 GB of RAM, with llama
   decisions in 0.7 s and 95% of them in 1.5 s; `gemma-4-12b`, 97.5%, 2.1 s and 4.5 s. No undue action in either. Of the 26
   of `memory_cases.jsonl`, 25 and 26. In the round before, "me lembra às oito" made both remind of a medicine that the memory
   had for that hour, and `gemma-4-12b` got 94.4%: an hour alone now brings nothing from the memory.
+- **What she keeps with nobody asking** (2026-12-27, the 68 invented conversations of `learn_cases.jsonl`, 1 round):
+  `qwen4-35b` kept 30 facts, 28 of them right, and found 26 of the 29 that matter, in 1.3 s; `gemma-4-12b`, 30 of 32 and
+  28 of 29, in 5.1 s. Nothing from the TV, no password and no document. The instructions were changed while looking at these
+  same conversations, so expect less with others. In the round before, 31 of 31 and 29 of 30, but the last day of a fact
+  was an argument of `remember`, and the 160 cases got 98.8% and 94.4%: it is now at the end of the fact.
+  After that round a nickname no longer takes the name away, the same fact twice is one, and "até 2026-09-11" is read
+  without parentheses too: tested without the model.
+  Who only tells something, as in the 10 cases C of `memory_cases.jsonl`, gets an answer to it, and it is kept later. When the
+  model wants to keep it at once it is asked again: half of those answers took 2.3 s and 5.8 s, and the others about 1.3 s
+  and 4.6 s. Both asked for the right tool in all of the 14 that ask to keep, to forget or to be reminded.
+  The next question waits as long as before (0.2 s) if she had finished to look. If somebody speaks in the first second of
+  it, `qwen4-35b` takes up to 0.2 s more, and `gemma-4-12b` nothing. To read the conversation again while the user still
+  speaks did not help, maybe because of the `--checkpoint-min-step` of llama.cpp (8192): not tried.
 - `qwen3.8-flash-next` with reasoning is the best of all (99.7% in 2 rounds) and does not fit: it takes all the RAM,
   reads the SSD all the time, and half of its decisions take more than 3 s.
 - `qwen3.8-27b`, `muse-glimmer-1.5` and `mistral-5-nano` also get 98.8% (1 round), but take from 3 to 10 s.
@@ -151,6 +164,7 @@ mkdir brain\brain_bench\out\brain-1
 target\release\luna_brain.exe --cases brain\brain_bench\cases.jsonl > brain\brain_bench\out\brain-1\qwen4-35b.jsonl
 # with the model for when there is little RAM: --cases brain\brain_bench\cases.jsonl small
 # with a full long memory, the invented one of memory.txt: --cases brain\brain_bench\cases.jsonl memory
+# what she would keep with nobody asking, which score_learn.py reads: --learn brain\brain_bench\learn_cases.jsonl
 # and what is about it, which score.py does not read: --cases brain\brain_bench\memory_cases.jsonl memory
 ```
 

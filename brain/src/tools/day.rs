@@ -4,9 +4,21 @@ use luna_common::process::local_time;
 
 use crate::shortcut::{number, plain};
 
-pub const WEEK: [&str; 7] = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+pub const WEEK: [&str; 7] =
+    ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 pub const MONTHS: [&str; 12] = [
-    "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
 ];
 
 /// Without what people say around a day.
@@ -58,6 +70,12 @@ impl Day {
         let month = if m < 10 { m + 3 } else { m - 9 };
         let year = year + 400 * since.div_euclid(146_097) + i64::from(month <= 2);
         (year, month, in_year - (153 * m + 2) / 5 + 1)
+    }
+
+    /// "2026-09-02".
+    pub fn iso(self) -> String {
+        let (y, m, d) = self.date();
+        format!("{y:04}-{m:02}-{d:02}")
     }
 
     /// 0 is Sunday.
@@ -142,7 +160,9 @@ impl Day {
             // "2026-12-25"
             [y, m, d] if y > 31 => Day::new(y, m, d),
             [d, m, y] => Day::new(if y < 100 { 2000 + y } else { y }, m, d),
-            [d] => (0..12).filter_map(|i| Day::new(year + (month - 1 + i) / 12, (month - 1 + i) % 12 + 1, d)).find(|day| *day >= today),
+            [d] => (0..12)
+                .filter_map(|i| Day::new(year + (month - 1 + i) / 12, (month - 1 + i) % 12 + 1, d))
+                .find(|day| *day >= today),
             _ => None,
         }
     }

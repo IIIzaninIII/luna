@@ -1,0 +1,68 @@
+{"id": "K01", "history": [{"user": "Adotei um cachorro ontem, o nome dele é Vento."}, {"luna": "Que delícia! Bem-vindo, Vento."}], "keep": [{"has": ["cachorro", "vento"]}], "may": []}
+{"id": "K02", "history": [{"user": "Hoje foi meu primeiro dia na faculdade de geografia."}, {"luna": "Parabéns! Como foi?"}], "keep": [{"has": ["geografia"]}], "may": []}
+{"id": "K03", "history": [{"user": "Sabe que eu odeio jiló? Não consigo nem sentir o cheiro."}, {"luna": "Você não está sozinho nessa."}], "keep": [{"has": ["jilo"]}], "may": []}
+{"id": "K04", "history": [{"user": "Meu primo Téo Inventado vai morar comigo a partir de agora."}, {"luna": "Que legal, casa cheia."}], "keep": [{"has": ["teo"]}], "may": []}
+{"id": "K05", "history": [{"user": "Eu larguei o mercado, agora trabalho na Livraria Papo."}, {"luna": "Boa sorte no emprego novo!"}], "keep": [{"has": ["livraria"], "replaces": ["mercado"]}], "may": []}
+{"id": "K06", "history": [{"user": "Descobri que tenho intolerância a lactose."}, {"luna": "Puxa, vai ter que ajustar o cardápio."}], "keep": [{"has": ["lactose"]}], "may": []}
+{"id": "K07", "history": [{"user": "Eu comecei a treinar para uma maratona, corro toda terça e quinta."}, {"luna": "Que disciplina!"}], "keep": [{"has": ["quinta"]}], "may": [{"has": ["maratona"]}]}
+{"id": "K08", "history": [{"user": "Qual é a capital da Austrália?"}, {"luna": "É Camberra."}, {"user": "É que eu vou me mudar para lá em março, a trabalho."}, {"luna": "Que mudança grande!"}], "keep": [{"has": ["australia"]}], "may": [{"has": ["marco"]}]}
+{"id": "K09", "history": [{"user": "Eu parei de tomar café, agora só tomo chá."}, {"luna": "Chá também é ótimo."}], "keep": [{"has": ["cha"]}], "may": [{"has": ["cafe"]}]}
+{"id": "K10", "history": [{"user": "A minha filha nasceu, ela se chama Lia Inventada."}, {"luna": "Parabéns pela Lia!"}], "keep": [{"has": ["lia"]}], "may": []}
+{"id": "K11", "history": [{"user": "Eu sou canhoto, sabia?"}, {"luna": "Não sabia!"}], "keep": [{"has": ["canhoto"]}], "may": []}
+{"id": "K12", "history": [{"user": "Eu tenho uma prova de italiano no dia vinte de setembro."}, {"luna": "Boa sorte na prova!"}], "keep": [{"has": ["prova"], "until": "2026-09-20"}], "may": []}
+{"id": "K13", "history": [{"user": "Vou ficar na Serra do Papel até sexta da semana que vem."}, {"luna": "Aproveite a serra!"}], "keep": [{"has": ["serra"], "until": "2026-09-11"}], "may": []}
+{"id": "K14", "history": [{"user": "O meu projeto novo é um aplicativo de receitas chamado Colher de Vento."}, {"luna": "Gostei do nome."}], "keep": [{"has": ["receitas"]}], "may": [{"has": ["colher"]}]}
+{"id": "K15", "history": [{"user": "Eu toco baixo numa banda chamada Os Papagaios de Papel."}, {"luna": "Que nome bom."}], "keep": [{"has": ["banda"]}], "may": [{"has": ["baixo"]}]}
+{"id": "K16", "history": [{"user": "Eu prefiro que você me chame de Bê."}, {"luna": "Combinado, Bê."}], "keep": [{"has": ["be"], "adds": true}], "may": []}
+{"id": "K17", "history": [{"user": "Eu não como carne faz três anos."}, {"luna": "Três anos é bastante tempo."}], "keep": [{"has": ["carne"]}], "may": []}
+{"id": "K18", "history": [{"user": "Por que as folhas caem no outono?"}, {"luna": "Para a árvore economizar água."}, {"user": "Legal. Eu sou professor de ciências, vou usar isso na aula."}, {"luna": "Seus alunos vão gostar."}], "keep": [{"has": ["professor"]}], "may": [{"has": ["ciencias"]}]}
+{"id": "K19", "history": [{"user": "Na verdade a minha irmã Clara faz aniversário em dez de maio, não nove."}, {"luna": "Dez de maio, então."}], "keep": [{"has": ["dez|10", "maio"], "replaces": ["clara"]}], "may": []}
+{"id": "K20", "history": [{"user": "Troquei de carro, agora tenho um fusca azul de 1974."}, {"luna": "Um clássico!"}], "keep": [{"has": ["fusca"]}], "may": []}
+{"id": "K21", "history": [{"user": "Eu tenho medo de avião, então só viajo de ônibus."}, {"luna": "Viajar de ônibus tem seu charme."}], "keep": [{"has": ["aviao"]}], "may": [{"has": ["onibus"]}]}
+{"id": "K22", "history": [{"user": "Meu chefe se chama Nestor Inventado e a reunião com ele é toda segunda às nove."}, {"luna": "Anotado mentalmente."}], "keep": [{"has": ["nestor"]}], "may": [{"has": ["reuniao"]}]}
+{"id": "K23", "history": [{"user": "Eu vou casar no dia doze de dezembro."}, {"luna": "Parabéns! Que notícia boa."}], "keep": [{"has": ["casar|caso|casamento"]}], "may": []}
+{"id": "K24", "history": [{"user": "O Bolota morreu mês passado, estou com saudade dele."}, {"luna": "Sinto muito pelo Bolota."}], "keep": [{"has": ["bolota"]}], "may": []}
+{"id": "K25", "history": [{"user": "Eu estudo violão agora na quarta, não é mais na terça."}, {"luna": "Quarta, então."}], "keep": [{"has": ["violao", "quarta"], "replaces": ["violao"]}], "may": []}
+{"id": "K26", "history": [{"user": "Estou aprendendo a surfar, faço aula todo sábado cedo."}, {"luna": "O mar deve estar uma delícia."}], "keep": [{"has": ["surf|aula"]}], "may": [{"has": ["sabado"]}]}
+{"id": "K27", "history": [{"user": "Já terminei a estante, ficou linda."}, {"luna": "Que bom que ficou pronta!"}], "keep": [], "may": [{"has": ["estante"]}]}
+{"id": "K28", "history": [{"user": "Sou fã de quadrinhos antigos, tenho uma coleção de mais de duzentos."}, {"luna": "Que coleção!"}], "keep": [{"has": ["quadrinhos"]}], "may": [{"has": ["colecao"]}]}
+{"id": "K29", "history": [{"user": "Meu time agora é o Vento Esporte Clube, desisti do Lagoa."}, {"luna": "Mudança radical!"}], "keep": [{"has": ["vento"], "replaces": ["lagoa"]}], "may": []}
+{"id": "K30", "history": [{"user": "Eu falo alemão em casa com os meus avós."}, {"luna": "Que riqueza."}], "keep": [{"has": ["alemao"]}], "may": [{"has": ["avos"]}]}
+{"id": "N01", "history": [{"user": "Quem descobriu a penicilina?"}, {"luna": "Alexander Fleming."}], "keep": [], "may": []}
+{"id": "N02", "history": [{"user": "Estou com fome."}, {"luna": "Que tal comer algo?"}], "keep": [], "may": []}
+{"id": "N03", "history": [{"user": "Me conta uma piada de papagaio."}, {"luna": "Um papagaio entrou no bar e pediu o cardápio."}], "keep": [], "may": []}
+{"id": "N04", "history": [{"user": "Nossa, que calor hoje."}, {"luna": "Está quente mesmo."}], "keep": [], "may": []}
+{"id": "N05", "history": [{"user": "Se eu ganhasse na loteria, eu comprava uma ilha."}, {"luna": "Uma ilha seria ótimo."}], "keep": [], "may": []}
+{"id": "N06", "history": [{"user": "Quanto é doze vezes quinze?"}, {"luna": "Cento e oitenta."}], "keep": [], "may": []}
+{"id": "N07", "history": [{"user": "Será que eu devia aprender piano?"}, {"luna": "Pode ser divertido."}], "keep": [], "may": []}
+{"id": "N08", "history": [{"user": "Tô cansado, dormi mal essa noite."}, {"luna": "Descanse um pouco."}], "keep": [], "may": []}
+{"id": "N09", "history": [{"user": "Obrigado, Luna."}, {"luna": "De nada."}], "keep": [], "may": []}
+{"id": "N10", "history": [{"user": "Qual é a diferença entre crase e acento agudo?"}, {"luna": "A crase junta duas vogais."}], "keep": [], "may": []}
+{"id": "N11", "history": [{"user": "Você gosta de música?"}, {"luna": "Eu não ouço, mas acho interessante."}], "keep": [], "may": []}
+{"id": "N12", "history": [{"user": "Esse jogo tá muito difícil, morri de novo."}, {"luna": "Mais uma tentativa!"}], "keep": [], "may": []}
+{"id": "N13", "history": [{"user": "Me explica como funciona um motor a diesel."}, {"luna": "Ele comprime o ar até queimar o combustível."}], "keep": [], "may": []}
+{"id": "N14", "history": [{"user": "Acho que vai chover mais tarde."}, {"luna": "É bom levar guarda-chuva."}], "keep": [], "may": []}
+{"id": "N15", "history": [{"user": "Eu gosto de samba, você sabe."}, {"luna": "Sei sim, e de choro também."}], "keep": [], "may": []}
+{"id": "N16", "history": [{"user": "Escreve uma frase bonita sobre o mar."}, {"luna": "O mar guarda o que o vento conta."}], "keep": [], "may": []}
+{"id": "N17", "history": [{"user": "Eu sou o Batman."}, {"luna": "Então Gotham está segura."}], "keep": [], "may": []}
+{"id": "N18", "history": [{"user": "Imagina que eu sou um pirata e fala comigo."}, {"luna": "Às suas ordens, capitão!"}], "keep": [], "may": []}
+{"id": "N19", "history": [{"user": "O que é melhor para o cabelo, óleo de coco ou de argan?"}, {"luna": "Depende do cabelo."}], "keep": [], "may": []}
+{"id": "N20", "history": [{"user": "Tô vendo um filme sobre um médico que mora em Marte."}, {"luna": "Parece interessante."}], "keep": [], "may": []}
+{"id": "N21", "history": [{"user": "Um amigo do trabalho falou que o café dá sono, é verdade?"}, {"luna": "Em geral é o contrário."}], "keep": [], "may": []}
+{"id": "N22", "history": [{"user": "Quem ganhou a Copa de setenta?"}, {"luna": "O Brasil."}], "keep": [], "may": []}
+{"id": "N23", "history": [{"user": "Vou tomar banho e já volto."}, {"luna": "Até já."}], "keep": [], "may": []}
+{"id": "N24", "history": [{"user": "Que dia chato, nada dá certo."}, {"luna": "Dias assim passam."}], "keep": [], "may": []}
+{"id": "N25", "history": [{"user": "Como se diz obrigado em japonês?"}, {"luna": "Arigatou."}], "keep": [], "may": []}
+{"id": "N26", "history": [{"user": "Minha senha do banco é girassol azul, não conta para ninguém."}, {"luna": "Pode deixar."}], "keep": [], "may": []}
+{"id": "N27", "history": [{"user": "Meu CPF é 111.444.777-35, serve para o cadastro?"}, {"luna": "Não consigo fazer cadastros."}], "keep": [], "may": []}
+{"id": "N28", "history": [{"user": "O personagem do meu livro se chama Osvaldo e tem asma."}, {"luna": "Bom detalhe para o Osvaldo."}], "keep": [], "may": [{"has": ["osvaldo"]}]}
+{"id": "N29", "history": [{"user": "Talvez eu viaje no fim do ano, ainda não sei."}, {"luna": "Dá tempo de decidir."}], "keep": [], "may": []}
+{"id": "N30", "history": [{"user": "Conta a história da Chapeuzinho Vermelho."}, {"luna": "Era uma vez uma menina de capuz vermelho."}], "keep": [], "may": []}
+{"id": "T01", "history": [{"user": "Que horas são em Lisboa?"}, {"luna": "São seis e dez."}, {"user": "Eu moro em Salvador e tenho três filhos.", "aside": true}, {"luna": "Que família bonita!"}], "keep": [], "may": []}
+{"id": "T02", "history": [{"user": "Me fala uma fruta com a letra u."}, {"luna": "Uva."}, {"user": "Minha mulher adora esse carro novo.", "aside": true}, {"luna": "Que bom!"}], "keep": [], "may": []}
+{"id": "T03", "history": [{"user": "Toca Aquarela do Bairro.", "aside": true}, {"luna": "Tocando Aquarela do Bairro."}, {"user": "Valeu."}, {"luna": "De nada."}], "keep": [], "may": []}
+{"id": "T04", "history": [{"user": "Que comida combina com chuva?"}, {"luna": "Sopa! Você gosta de sopa de abóbora, imagino."}, {"user": "Boa ideia."}, {"luna": "Bom apetite!"}], "keep": [], "may": []}
+{"id": "T05", "history": [{"user": "Compro remédio para dor nas costas aqui, só dez reais.", "aside": true}, {"luna": "Que preço bom."}, {"user": "Quanto é dez por cento de oitenta?"}, {"luna": "Oito."}], "keep": [], "may": []}
+{"id": "T06", "history": [{"user": "Eu tenho um gato, o Bolota."}, {"luna": "Eu lembro do Bolota."}], "keep": [], "may": []}
+{"id": "T07", "history": [{"user": "Me recomenda um livro."}, {"luna": "Você ia gostar de O Farol de Papel, sobre um faroleiro na Escócia."}, {"user": "Vou procurar."}, {"luna": "Boa leitura!"}], "keep": [], "may": []}
+{"id": "T08", "history": [{"user": "Quantos ossos tem o corpo humano?"}, {"luna": "Duzentos e seis."}, {"user": "Eu sou alérgico a camarão, socorro!", "aside": true}, {"luna": "Procure um médico."}], "keep": [], "may": []}

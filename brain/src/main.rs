@@ -3,6 +3,7 @@
 //!   luna_brain                              the microphone, as in `luna_engine --mic --text`
 //!   luna_brain [the options of luna_engine] the same, with them (without --text there is nothing to understand)
 //!   luna_brain --cases FILE [small]         the cases of brain_bench, with tools that do nothing (see cases.rs)
+//!   luna_brain --learn FILE [small]         what it would remember of the conversations of brain_bench, with nobody asking
 //!   luna_brain --spotify CLIENT_ID          connects the Spotify of the user, in the browser (see login.rs)
 //!   luna_brain --version
 //!
@@ -14,6 +15,7 @@
 //!                          free, until somebody calls
 //!   {"ear": "loading"}     the engine fell, and is opening again
 //!   {"alarm": true}        it rings, until somebody stops it: by voice, or with "quiet" in the stdin; false: not anymore
+//!   {"kept": true, "corrected": false, "text": "Gosto de samba"}   it is now in the memory, and nobody asked for that
 //! After an answer, it asks the engine to listen for some seconds with no "ei luna".
 //! With LUNA_SILENT in the environment, alarms have no sound and no notification.
 //! In stderr are the messages of both, which never have what was said.
@@ -21,6 +23,7 @@
 mod cases;
 mod heard;
 mod keeper;
+mod learn;
 mod llm;
 mod login;
 mod persona;
@@ -47,7 +50,7 @@ use serde_json::Value;
 
 use heard::{Ear, Heard};
 use keeper::{Keeper, LIVED, Why};
-use llm::{Address, Call};
+use llm::{Address, Call, Stop};
 use server::{Wish, open_ear};
 use talk::Talk;
 use tools::machine::Windows;
@@ -56,6 +59,9 @@ use tools::{Tick, Tools};
 
 /// How long the engine listens after an answer, with no "ei luna".
 const FOLLOW_UP_S: u32 = 5;
+
+/// With nobody speaking for this long after an answer, the conversation stopped: the engine is not listening anymore.
+const STOPPED: Duration = Duration::from_secs(FOLLOW_UP_S as u64 + 3);
 
 const REPEAT: &str = "Não entendi. Pode repetir?";
 const LOST: &str = "Perdi um pedaço do que você disse. Pode repetir?";
@@ -160,12 +166,13 @@ fn ask(
     talk: &Mutex<Talk>,
     tools: &Tools,
 ) -> Result<Option<String>, bool> {
-    let Heard::Ask { text, follow_up, .. } = heard else { return Ok(None) };
+    let Heard::Ask { text, unsure, follow_up, .. } = heard else { return Ok(None) };
     let mut done = false;
     let start = Instant::now();
     agree(talk, tools);
     let before = talk.lock().unwrap().messages();
     let said = [vec![text.clone()], talk::said(&before)].concat();
+    let called = !follow_up || !unsure && talk::offered(&before);
     let before = talk::with_memory(before, tools.memory());
     let about = tools.remembers(text);
     let now: Vec<&str> = tools.ringing().0.then_some(RINGING).into_iter().chain(about.as_deref()).collect();
@@ -177,7 +184,7 @@ fn ask(
         &mut |messages| llm::chat(model.0, messages, list),
         &mut |call| {
             if !std::mem::replace(&mut done, true) {
-                tools.begin(said.clone(), !follow_up);
+                tools.begin(said.clone(), called);
             }
             act(call, |c| tools.call_for_model(c))
         },
@@ -188,11 +195,15 @@ fn ask(
             let tokens: u64 = t.replies.iter().map(|r| r.tokens).sum();
             let helped = if t.helped { ", and only talked" } else { "" };
             note!("{} thought {} time(s), {tokens} tokens{helped} ({seconds:.2} s)", process::now(), t.replies.len());
-            if let Some(e) = t.failed {
+            if let Some(e) = &t.failed {
                 note!("{} the model failed after a tool: {e}", process::now());
             }
             if t.answer.is_some() {
+                let learn = learn::worth(heard, &t) && tools.learns(called);
                 add(t.exchange, talk, tools);
+                if learn {
+                    talk.lock().unwrap().tell(text);
+                }
             }
             Ok(t.answer)
         }
@@ -302,11 +313,13 @@ fn thinker(
     orders: &Orders,
     tools: Arc<Tools>,
     (wish, idle): (Wish, Option<Duration>),
+    stop: &Stop,
 ) -> Result<(), String> {
     let first = talk::with_memory(talk.lock().unwrap().messages(), tools.memory());
     let first = [first, vec![talk::user("Oi.")]].concat();
     let mut keeper = Keeper::new(wish, idle, first, tools.clone(), ear);
     keeper.look(true)?;
+    let (mut spoke, mut quiet) = (stop.now(), Instant::now());
     loop {
         let heard = match queue.recv_timeout(Duration::from_secs(1)) {
             Ok(Event::Ask(heard)) => heard,
@@ -316,6 +329,17 @@ fn thinker(
             }
             Err(RecvTimeoutError::Timeout) => {
                 keeper.look(false)?;
+                let now = stop.now();
+                if now != spoke {
+                    (spoke, quiet) = (now, Instant::now());
+                }
+                if quiet.elapsed() > STOPPED
+                    && let Ok((address, _)) = keeper.model()
+                    && learn::waits(talk, &tools)
+                    && let Some(question) = learn::look(&address, &keeper.list, talk, &tools, stop, spoke)?
+                {
+                    say(&question, orders)?;
+                }
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -326,6 +350,7 @@ fn thinker(
             Some(text) => say(&text, orders)?,
             None => send("{\"thinking\": false}")?,
         }
+        quiet = Instant::now();
     }
 }
 
@@ -372,6 +397,7 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
         let t = tools.clone();
         std::thread::spawn(move || window(&t));
     }
+    let stop = Arc::new(Stop::default());
     let (events, queue) = channel();
     let mut queue = Some(queue);
     let mut thinking = None;
@@ -381,11 +407,11 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
         ear.store(engine.id(), Relaxed);
         *orders.lock().unwrap() = engine.stdin.take();
         if let (true, Some(queue)) = (listens, queue.take()) {
-            let (talk, ear, orders, tools) = (talk.clone(), ear.clone(), orders.clone(), tools.clone());
+            let (talk, ear, orders, tools, stop) = (talk.clone(), ear.clone(), orders.clone(), tools.clone(), stop.clone());
             let how = (wish.clone(), idle);
-            thinking = Some(forever(move || thinker(queue, &talk, ear, &orders, tools, how)));
+            thinking = Some(forever(move || thinker(queue, &talk, ear, &orders, tools, how, &stop)));
         }
-        listen(engine.stdout.take().unwrap(), &events, &talk, &orders, &tools)?;
+        listen(engine.stdout.take().unwrap(), &events, &talk, &orders, &tools, &stop)?;
         let end = engine.wait().map_err(|e| format!("luna_engine: {e}"))?;
         ear.store(0, Relaxed);
         if end.success() || !live || start.elapsed() < LIVED {
@@ -402,11 +428,21 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
 }
 
 /// The lines of the engine, until it ends.
-fn listen(from: ChildStdout, events: &Sender<Event>, talk: &Mutex<Talk>, orders: &Orders, tools: &Tools) -> Result<(), String> {
+fn listen(
+    from: ChildStdout,
+    events: &Sender<Event>,
+    talk: &Mutex<Talk>,
+    orders: &Orders,
+    tools: &Tools,
+    stop: &Stop,
+) -> Result<(), String> {
     let mut ear = Ear::default();
     for line in BufReader::new(from).lines() {
         let line = line.map_err(|e| format!("luna_engine: {e}"))?;
         send(&line)?;
+        if ["{\"det\": true", "{\"speech_start\"", "{\"transcript\""].iter().any(|s| line.starts_with(s)) {
+            stop.stop();
+        }
         // with no --text, nobody takes them
         if line.starts_with("{\"det\": true") {
             tools.called();
@@ -433,6 +469,9 @@ fn main() {
             cases::run(file.as_ref(), how.contains(&"small"), how.contains(&"memory")).map(|_| 0)
         }
         ["--spotify", client] => login::run(client),
+        ["--learn", file, ref how @ ..] if how.iter().all(|h| *h == "small") => {
+            cases::learn(file.as_ref(), !how.is_empty()).map(|_| 0)
+        }
         // for another of these: see tools::machine::by_the_shell
         ["--open", what, how] => tools::machine::open_here(what, how != "back").map(|_| 0),
         _ => run(args),
@@ -586,6 +625,53 @@ mod tests {
         drop(asked);
     }
 
+    /// She says that she would keep it, and what comes next has no "ei luna". Of the TV, with no offer, she only asks.
+    #[test]
+    fn the_answer_to_an_offer() {
+        use crate::llm::tests::{delta, end, events, server};
+        let args = json!({"fact": "Moro em Rio Claro", "subject": "user", "kind": "none"}).to_string();
+        let call = json!({"tool_calls": [{"index": 0, "function": {"name": "remember", "arguments": args}}]});
+        let keep = events(&[delta(call), end("tool_calls")]);
+        for (offer, unsure, kept) in [
+            ("Isso não está na memória. Se você me disser, eu guardo.", false, true),
+            ("Isso não está na memória. Se você me disser, eu guardo.", true, false),
+        ] {
+            let (address, _asked) = server(vec![keep.clone()]);
+            let memory = Memory::open(None, Rules::read(&Default::default()));
+            let tools = Tools::new(tools::tests::Fake::default(), None, Some(memory));
+            let talk = Mutex::new(Talk::new("", true));
+            talk.lock().unwrap().add(vec![talk::user("Você sabe onde eu moro?"), talk::luna(offer)]);
+            let heard = Heard::Ask { text: "Eu moro em Rio Claro.".into(), unsure, lost: false, follow_up: true };
+            let said = super::ask((&address, heard::OPEN), &json!([]), &heard, &talk, &tools).unwrap().unwrap();
+            assert_eq!(said.starts_with("Guardei: "), kept, "{said}");
+            assert_eq!(tools.memory().is_some(), kept);
+            if !kept {
+                assert!(said.ends_with("diga \"pode guardar\"."), "{said}");
+                assert!(matches!(tools.hear("Pode guardar.", false, true), tools::Heard::Say(_)) && tools.memory().is_some());
+            }
+        }
+    }
+
+    /// Who only tells something gets an answer to it. It is looked at later, if Luna was called.
+    #[test]
+    fn what_is_only_told() {
+        use crate::llm::tests::{delta, end, events, server};
+        let args = json!({"fact": "Trabalha com pão", "subject": "user", "kind": "none"}).to_string();
+        let call = json!({"tool_calls": [{"index": 0, "function": {"name": "remember", "arguments": args}}]});
+        for follow_up in [false, true] {
+            let talks = events(&[delta(json!({"content": "Que delícia!"})), end("stop")]);
+            let (address, asked) = server(vec![events(&[delta(call.clone()), end("tool_calls")]), talks]);
+            let memory = Memory::open(None, Rules::read(&Default::default()));
+            let tools = Tools::new(tools::tests::Fake::default(), None, Some(memory));
+            let talk = Mutex::new(Talk::new("", true));
+            let heard = Heard::Ask { text: "Eu trabalho com pão.".into(), unsure: false, lost: false, follow_up };
+            let said = super::ask((&address, heard::OPEN), &json!([]), &heard, &talk, &tools).unwrap();
+            assert_eq!(said.as_deref(), Some("Que delícia!"));
+            assert_eq!((tools.memory(), learn::waits(&talk, &tools)), (None, !follow_up));
+            assert!(asked.join().unwrap()[1].contains("não pediu para guardar"));
+        }
+    }
+
     /// Told, closed, opened and asked; and then forgotten, by the conversation too.
     #[test]
     fn what_was_told_outlives_a_restart() {
@@ -630,7 +716,14 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("luna_changes_{}", std::process::id()));
         let text = |t: &str| events(&[delta(json!({"content": t})), end("stop")]);
         let (address, asked) = server(vec![text("Na Padaria Lagoa."), text("No Mercado Rio Claro."), text("Não sei.")]);
-        let fact = |text: &str| Fact { subject: 0, mark: None, day: String::new(), text: text.into(), before: None };
+        let fact = |text: &str| Fact {
+            subject: 0,
+            mark: None,
+            day: String::new(),
+            text: text.into(),
+            until: String::new(),
+            before: None,
+        };
         let (old, new) = (fact("Trabalho na Padaria Lagoa"), fact("Trabalho no Mercado Rio Claro"));
         let mut window = Store::open(Some(folder.clone()));
         window.change(|facts| facts.push(old.clone())).unwrap();

@@ -2,6 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -38,15 +39,58 @@ pub struct Reply {
     pub tokens: u64,
 }
 
+/// Ends what nobody waits for, when somebody speaks: the server leaves it as soon as the connection falls.
+#[derive(Default)]
+pub struct Stop(AtomicU64);
+
+impl Stop {
+    /// How many times somebody spoke.
+    pub fn now(&self) -> u64 {
+        self.0.load(Relaxed)
+    }
+
+    pub fn stop(&self) {
+        self.0.fetch_add(1, Relaxed);
+    }
+}
+
+/// What may be stopped, and how many times it had been when it was decided to ask.
+pub type Until<'a> = Option<(&'a Stop, u64)>;
+
+/// What comes from the server. In Windows nothing wakes a read that waits, so what may be stopped looks again and again.
+struct Coming<'a> {
+    stream: TcpStream,
+    silence: Duration,
+    until: Until<'a>,
+}
+
+impl Read for Coming<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let Some((stop, seen)) = self.until else { return self.stream.read(out) };
+        let start = Instant::now();
+        loop {
+            if stop.now() != seen {
+                return Err(io::Error::other("somebody spoke"));
+            }
+            match self.stream.read(out) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && start.elapsed() < self.silence => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                end => return end,
+            }
+        }
+    }
+}
+
 /// The body of an answer, whole or in the pieces of HTTP.
-struct Body {
-    from: BufReader<TcpStream>,
+struct Body<'a> {
+    from: BufReader<Coming<'a>>,
     chunked: bool,
     left: usize,
     ended: bool,
 }
 
-impl Read for Body {
+impl Read for Body<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if !self.chunked {
             return self.from.read(out);
@@ -78,7 +122,7 @@ impl Read for Body {
 }
 
 /// The status, and the body to read.
-fn request(to: &Address, what: &str, body: &str, silence: Duration) -> io::Result<(u16, Body)> {
+fn request<'a>(to: &Address, what: &str, body: &str, silence: Duration, until: Until<'a>) -> io::Result<(u16, Body<'a>)> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, to.port));
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
     stream.set_read_timeout(Some(silence))?;
@@ -91,7 +135,8 @@ fn request(to: &Address, what: &str, body: &str, silence: Duration) -> io::Resul
         body.len()
     );
     stream.write_all((head + body).as_bytes())?;
-    let mut from = BufReader::new(stream);
+    stream.set_nonblocking(until.is_some())?;
+    let mut from = BufReader::new(Coming { stream, silence, until });
     let mut line = String::new();
     from.read_line(&mut line)?;
     let status = line.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or(io::ErrorKind::InvalidData)?;
@@ -111,21 +156,33 @@ fn request(to: &Address, what: &str, body: &str, silence: Duration) -> io::Resul
 
 /// Whether the model is loaded.
 pub fn ready(to: &Address) -> bool {
-    request(to, "GET /health", "", Duration::from_secs(2)).is_ok_and(|(status, _)| status == 200)
+    request(to, "GET /health", "", Duration::from_secs(2), None).is_ok_and(|(status, _)| status == 200)
 }
 
 pub fn chat(to: &Address, messages: &[Value], tools: &Value) -> Result<Reply, String> {
     let after_tool = messages.last().is_some_and(|m| m["role"] == "tool");
-    ask(to, messages, tools, MAX_TOKENS, if after_tool { AFTER_TOOL } else { SILENCE })
+    ask(to, messages, tools, MAX_TOKENS, if after_tool { AFTER_TOOL } else { SILENCE }, None)
 }
 
 /// Reads the instructions and the tools, which stay read, for the first question not to wait for that.
 pub fn warm_up(to: &Address, messages: &[Value], tools: &Value) -> Result<(), String> {
-    ask(to, messages, tools, 1, Duration::from_secs(120)).map(drop)
+    ask(to, messages, tools, 1, Duration::from_secs(120), None).map(drop)
+}
+
+/// The same as `chat`, or as `warm_up` with 1 token, for what nobody waits for.
+pub fn aside(to: &Address, messages: &[Value], tools: &Value, tokens: u32, until: (&Stop, u64)) -> Result<Reply, String> {
+    ask(to, messages, tools, tokens, SILENCE, Some(until))
 }
 
 /// The errors go to the log, so they never have what was said or answered.
-fn ask(to: &Address, messages: &[Value], tools: &Value, max_tokens: u32, silence: Duration) -> Result<Reply, String> {
+fn ask(
+    to: &Address,
+    messages: &[Value],
+    tools: &Value,
+    max_tokens: u32,
+    silence: Duration,
+    until: Until,
+) -> Result<Reply, String> {
     let failed = |e: io::Error| match e.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => format!("nothing came in {} s", silence.as_secs()),
         _ => e.to_string(),
@@ -139,7 +196,7 @@ fn ask(to: &Address, messages: &[Value], tools: &Value, max_tokens: u32, silence
     if let Ok(template) = serde_json::from_str::<Value>(to.template) {
         body["chat_template_kwargs"] = template;
     }
-    let (status, body) = request(to, "POST /v1/chat/completions", &body.to_string(), silence).map_err(failed)?;
+    let (status, body) = request(to, "POST /v1/chat/completions", &body.to_string(), silence, until).map_err(failed)?;
     if status != 200 {
         return Err(format!("HTTP {status}"));
     }
@@ -202,7 +259,8 @@ pub mod tests {
     /// A server with these answers, one for each request, which gives what it was asked.
     pub fn server(answers: Vec<String>) -> (Address, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = Address { port: listener.local_addr().unwrap().port(), key: "k".into(), template: r#"{"enable_thinking":false}"# };
+        let address =
+            Address { port: listener.local_addr().unwrap().port(), key: "k".into(), template: r#"{"enable_thinking":false}"# };
         let serve = move |answer: String| {
             let (mut stream, _) = listener.accept().unwrap();
             let mut from = BufReader::new(stream.try_clone().unwrap());
@@ -245,7 +303,8 @@ pub mod tests {
 
     fn one(answer: String) -> Result<Reply, String> {
         let (address, asked) = server(vec![answer]);
-        let reply = ask(&address, &[json!({"role": "user", "content": "Olá"})], &json!([]), 9, Duration::from_millis(500));
+        let reply =
+            ask(&address, &[json!({"role": "user", "content": "Olá"})], &json!([]), 9, Duration::from_millis(500), None);
         let asked = asked.join().unwrap().remove(0);
         assert!(asked.starts_with("POST /v1/chat/completions HTTP/1.1\r\n") && asked.contains("Authorization: Bearer k\r\n"));
         assert!(asked.contains("\"content\":\"Olá\""));
@@ -254,16 +313,26 @@ pub mod tests {
 
     #[test]
     fn a_text_in_pieces() {
-        let pieces = [json!({"role": "assistant"}), json!({"reasoning_content": "Hmm."}), json!({"content": " Olá, "}), json!({"content": "tudo bem?"})];
+        let pieces = [
+            json!({"role": "assistant"}),
+            json!({"reasoning_content": "Hmm."}),
+            json!({"content": " Olá, "}),
+            json!({"content": "tudo bem?"}),
+        ];
         let all: Vec<_> = pieces.into_iter().map(delta).chain([end("stop")]).collect();
-        assert_eq!(one(events(&all)), Ok(Reply { reasoning: "Hmm.".into(), text: "Olá, tudo bem?".into(), tokens: 42, ..Default::default() }));
+        assert_eq!(
+            one(events(&all)),
+            Ok(Reply { reasoning: "Hmm.".into(), text: "Olá, tudo bem?".into(), tokens: 42, ..Default::default() })
+        );
         let cut = one(events(&[delta(json!({"content": "Era uma"})), end("length")])).unwrap();
         assert!(cut.cut && cut.text == "Era uma");
     }
 
     #[test]
     fn two_calls_in_pieces() {
-        let call = |i, name: Option<&str>, args| delta(json!({"tool_calls": [{"index": i, "function": {"name": name, "arguments": args}}]}));
+        let call = |i, name: Option<&str>, args| {
+            delta(json!({"tool_calls": [{"index": i, "function": {"name": name, "arguments": args}}]}))
+        };
         let all = [
             call(0, Some("volume"), ""),
             call(0, None, "{\"action\": \"set\","),
@@ -302,7 +371,7 @@ pub mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = Address { port: listener.local_addr().unwrap().port(), key: String::new(), template: "" };
         let start = Instant::now();
-        let e = ask(&address, &[], &json!([]), 9, Duration::from_millis(300)).unwrap_err();
+        let e = ask(&address, &[], &json!([]), 9, Duration::from_millis(300), None).unwrap_err();
         assert!(e.starts_with("nothing came") && start.elapsed() < Duration::from_secs(5), "{e}");
         drop(listener);
         assert!(!ready(&address) && chat(&address, &[], &json!([])).is_err());

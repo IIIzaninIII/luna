@@ -618,6 +618,15 @@ pub fn remember(text: &str) -> Option<Call> {
     (!TOLD.is_match(&plain(fact))).then(|| ("remember".into(), json!({"fact": fact, "subject": "user", "kind": "none"})))
 }
 
+/// Whether the user asks for something to be kept, in any way. Who only tells something gets an answer to it, and what
+/// matters is kept later, with no word about it.
+pub fn asks_to_keep(text: &str) -> bool {
+    static KEEP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(lembr(a|e|ar)|guard(a|e|ar)|anot(a|e|ar)|memoriz(a|e|ar)|registr(a|e|ar)|esquec(a|e|er)|memoria)\b").unwrap()
+    });
+    KEEP.is_match(&plain(text))
+}
+
 /// Reading the memory is not keeping something in it.
 pub fn right_memory(text: &str, call: &mut Call) {
     if let ("recall", Some(right)) = (call.0.as_str(), remember(text)) {
@@ -638,6 +647,16 @@ pub fn about(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::talk;
+
+    #[test]
+    fn who_asks_and_who_only_tells() {
+        for text in ["Lembra que eu tenho asma.", "Eu moro em Rio Claro, guarda isso.", "Não esquece: eu sou canhoto.", "Põe na memória."] {
+            assert!(asks_to_keep(text), "{text}");
+        }
+        for text in ["Eu trabalho numa padaria.", "Eu me lembro da minha avó.", "Eu guardo moedas antigas.", "Eu esqueci o casaco."] {
+            assert!(!asks_to_keep(text), "{text}");
+        }
+    }
 
     #[test]
     fn what_is_to_be_kept() {

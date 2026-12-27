@@ -1,19 +1,25 @@
 //! What was said lately, as the model reads it: it is what makes "mais um pouco" mean something. Only in memory, and only
 //! while the conversation goes on.
 
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::llm::Call;
 use crate::persona::instructions;
+use crate::shortcut::{self, plain};
 
 /// After this long with nothing said, it is another conversation.
 const OVER: Duration = Duration::from_secs(10 * 60);
 /// About 1700 tokens, of the 8 thousand that the model has for everything: the instructions, the tools and the names of the
 /// programs take more than 4, a full memory up to 1.1, and what it thinks up to 1.
 const MOST: usize = 6_000;
+
+/// How many of what the user told it keeps.
+const TOLD: usize = 12;
 
 pub fn user(text: &str) -> Value {
     json!({"role": "user", "content": text})
@@ -55,11 +61,25 @@ pub fn said(messages: &[Value]) -> Vec<String> {
     messages.iter().rev().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str()).map(String::from).collect()
 }
 
+/// Whether the last thing that Luna said was that she would keep what she was told: "Se você me disser, eu guardo". What comes
+/// right after it is the answer, even with no "ei luna", and so is what comes after she asked what it was. When she wants a
+/// "pode guardar", only that will do.
+pub fn offered(messages: &[Value]) -> bool {
+    static OFFER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(guardo|guarde|guardar|anoto|anotar)\b").unwrap());
+    let last = messages.last().filter(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or_default();
+    let asked = || last.trim_end().ends_with('?') && said(messages).first().is_some_and(|t| shortcut::asks_to_keep(t));
+    // "vou guardar isso" waits for nothing
+    let will = plain(last).contains("vou guardar") || plain(last).contains("vou anotar");
+    !last.contains("\"pode guardar\"") && !will && (OFFER.is_match(last) || asked())
+}
+
 pub struct Talk {
     instructions: String,
     /// What was said, what was done and what was answered, each time.
     exchanges: Vec<Vec<Value>>,
     last: Option<Instant>,
+    /// What the user told Luna, clearly and by calling her, and whether she already looked for what to remember in it.
+    told: Vec<(String, bool)>,
 }
 
 impl Default for Talk {
@@ -70,13 +90,13 @@ impl Default for Talk {
 
 impl Talk {
     pub fn new(persona: &str, memory: bool) -> Talk {
-        Talk { instructions: instructions(persona, memory), exchanges: Vec::new(), last: None }
+        Talk { instructions: instructions(persona, memory), exchanges: Vec::new(), last: None, told: Vec::new() }
     }
 
     /// The instructions and the conversation until now.
     pub fn messages(&mut self) -> Vec<Value> {
         if self.last.is_some_and(|t| t.elapsed() > OVER) {
-            self.exchanges.clear();
+            self.clear();
         }
         let first = json!({"role": "system", "content": self.instructions});
         std::iter::once(first).chain(self.exchanges.iter().flatten().cloned()).collect()
@@ -84,6 +104,23 @@ impl Talk {
 
     pub fn clear(&mut self) {
         self.exchanges.clear();
+        self.told.clear();
+    }
+
+    pub fn tell(&mut self, text: &str) {
+        self.told.push((text.into(), false));
+        let old = self.told.len().saturating_sub(TOLD);
+        self.told.drain(..old);
+    }
+
+    /// All of it, or only what is new, the first one first.
+    pub fn told(&self, all: bool) -> Vec<String> {
+        self.told.iter().filter(|t| all || !t.1).map(|t| t.0.clone()).collect()
+    }
+
+    /// What was new when it looked, and no more than that.
+    pub fn looked(&mut self, new: &[String]) {
+        self.told.iter_mut().filter(|t| new.contains(&t.0)).for_each(|t| t.1 = true);
     }
 
     pub fn add(&mut self, exchange: Vec<Value>) {
@@ -102,6 +139,16 @@ impl Talk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_she_offers_to_keep() {
+        let last = |text: &str| offered(&[user("Eu sabe onde eu moro?"), luna(text)]);
+        assert!(last("Não, isso não está na memória. Se você me disser, eu guardo.") && last("Não sei. Quer que eu guarde?"));
+        assert!(offered(&[user("Lembra de uma coisa pra mim."), luna("Claro, o que é?")]) && !last("Não sei. Onde é?"));
+        assert!(!last("Muito tempo mesmo. Vou guardar isso."));
+        assert!(!last("Guardei: \"Moro em Rio Claro\".") && !last("Não sei onde você mora.") && !offered(&[]));
+        assert!(!last("Guardo \"Moro em Rio Claro\"? Para confirmar, diga \"pode guardar\"."));
+    }
 
     #[test]
     fn a_call_and_what_came_out_of_it() {

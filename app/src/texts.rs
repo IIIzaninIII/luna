@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(personas, PERSONAS.map(|p| p.0));
         let settings: Vec<&str> = luna_common::settings::all().map(|s| s.0).filter(|k| k.starts_with("memory")).collect();
         let kinds = luna_common::memory::KINDS.map(|k| format!("memory-{}", k.0));
-        assert_eq!(settings, [vec!["memory"], kinds.iter().map(String::as_str).collect(), vec!["memory-blocked", "memory-follow-up"]].concat());
+        assert_eq!(settings, [vec!["memory"], kinds.iter().map(String::as_str).collect(), vec!["memory-blocked", "memory-alone", "memory-follow-up"]].concat());
         for key in all {
             let [en, en_help, pt, pt_help] = of(key).unwrap();
             assert!(!en.is_empty() && !pt.is_empty() && en_help.is_empty() == pt_help.is_empty(), "{key}");

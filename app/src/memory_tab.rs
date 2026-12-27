@@ -59,6 +59,21 @@ impl MemoryTab {
     }
 }
 
+impl MemoryTab {
+    /// Takes out what Luna kept alone, and what it corrected is there again. False: it could not be saved.
+    pub fn undo(&mut self, text: &str) -> bool {
+        let done = self.store.change(|facts| {
+            // it may have been deleted, or changed, since
+            if let Some(i) = facts.iter().position(|f| f.text == text) {
+                let gone = facts.remove(i);
+                facts.extend(gone.before.map(|b| *b));
+            }
+        });
+        self.message = done.err().map(Err);
+        self.message.is_none()
+    }
+}
+
 /// What may be done to a fact, for after all of them are drawn.
 enum Do {
     Edit(Fact),
@@ -97,7 +112,12 @@ impl App {
                 }
             }
         });
-        let help = if self.state.saved_flag("memory") {
+        let help = if self.state.saved_flag("memory") && self.state.saved_flag("memory-alone") {
+            self.say(
+                "Luna keeps what matters by herself, and what you ask for: \"ei luna, lembra que...\".",
+                "A Luna guarda sozinha o que importa, e o que você pedir: \"ei luna, lembra que...\".",
+            )
+        } else if self.state.saved_flag("memory") {
             self.say("Say \"ei luna, lembra que...\" and what it is.", "Diga \"ei luna, lembra que...\" e o que é.")
         } else {
             self.say(
@@ -189,7 +209,10 @@ impl App {
                 ui.set_width(width);
                 ui.add(Label::new(&fact.text).wrap());
                 let mark = fact.mark.map(|k| format!("{}: {}", self.say("sensitive", "sensível"), self.kind(Some(k))));
-                let about: Vec<String> = [self.day(&fact.day)].into_iter().filter(|d| !d.is_empty()).chain(mark).collect();
+                let until = Some(&fact.until).filter(|u| !u.is_empty());
+                let until = until.map(|u| format!("{} {}", self.say("until", "vale até"), self.day(u)));
+                let day = Some(self.day(&fact.day)).filter(|d| !d.is_empty());
+                let about: Vec<String> = day.into_iter().chain(until).chain(mark).collect();
                 if !about.is_empty() {
                     ui.label(RichText::new(about.join(" · ")).size(12.5).weak());
                 }
@@ -270,7 +293,7 @@ impl App {
                 Fact { subject, mark, ..e.old.clone() }
             } else {
                 let day = format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay);
-                Fact { subject, mark, day, text, before: None }.correcting(&e.old, &rules)
+                Fact { subject, mark, day, text, until: e.old.until.clone(), before: None }.correcting(&e.old, &rules)
             };
             let old = e.old.clone();
             if new == old || self.replace(&old, Some(new)) {
@@ -346,6 +369,16 @@ impl App {
         ui.label(RichText::new(help).size(12.5).weak());
         ui.add_space(8.0);
         self.blocked(ui);
+        ui.add_space(8.0);
+        let mut on = self.state.saved_flag("memory-alone");
+        if ui.checkbox(&mut on, self.say("Keep what matters by herself", "Guardar sozinha o que importa")).changed() {
+            self.set("memory-alone", on.into());
+        }
+        let help = self.say(
+            "When a conversation stops, she looks for what is worth keeping, and shows it in the Luna tab. Off, only what you ask for.",
+            "Quando a conversa para, ela vê o que vale guardar e mostra na aba Luna. Desligado, só o que você pedir.",
+        );
+        ui.label(RichText::new(help).size(12.5).weak());
         ui.add_space(8.0);
         let mut on = self.state.saved_flag("memory-follow-up");
         let text =

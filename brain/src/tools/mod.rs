@@ -3,7 +3,7 @@
 pub mod apps;
 mod clock;
 mod confirm;
-mod day;
+pub mod day;
 pub mod list;
 pub mod machine;
 mod media;
@@ -88,6 +88,15 @@ pub enum Heard {
     Other,
 }
 
+/// What was kept with nobody asking for it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Learned {
+    /// And whether it corrected another one.
+    pub kept: Vec<(String, bool)>,
+    /// What the user wants to be asked about.
+    pub question: Option<String>,
+}
+
 /// What Luna says with nobody asking.
 #[derive(Debug, PartialEq)]
 pub enum Tick {
@@ -160,7 +169,7 @@ impl Tools {
     }
 
     /// Before the first tool of a request: what the one before it asked about is over. `said`: by the user, the last one
-    /// first. `called`: with "ei luna".
+    /// first. `called`: with "ei luna", or as the answer to what she had just asked for.
     pub fn begin(&self, said: Vec<String>, called: bool) {
         let mut desk = self.desk.lock().unwrap();
         (desk.waiting, desk.said) = (None, (said, called));
@@ -169,6 +178,28 @@ impl Tools {
     /// What the model reads of the memory: always, and because of what was said.
     pub fn memory(&self) -> Option<String> {
         self.fresh().memory()?.always()
+    }
+
+    /// Whether to look for what to keep in what was said.
+    pub fn learns(&self, called: bool) -> bool {
+        self.fresh().memory().is_some_and(|m| m.alone(called))
+    }
+
+    /// Keeps what the model found in the conversation, by the same rules as what was asked for.
+    pub fn learn(&self, calls: &[Call], new: &[String], told: &[String], today: day::Day) -> Result<Learned, String> {
+        let mut desk = self.fresh();
+        let waits = desk.waiting.as_ref().is_some_and(|w| !w.over());
+        let Some(memory) = desk.memory().filter(|m| m.alone(true)) else { return Ok(Learned::default()) };
+        let (keep, ask) = memory.learn(calls, new, told, today);
+        let mut out = Learned::default();
+        for (fact, old) in keep {
+            let text = fact.text.clone();
+            out.kept.extend(memory.put(fact, &old)?.map(|corrected| (text, corrected)));
+        }
+        drop(desk);
+        // not in the place of another question
+        out.question = (!ask.is_empty() && !waits).then(|| self.ask(Act::Keep(ask), to_keep));
+        Ok(out)
     }
 
     pub fn remembers(&self, said: &str) -> Option<String> {
@@ -241,20 +272,19 @@ impl Tools {
         let mut desk = self.fresh();
         let (said, called) = desk.said.clone();
         let Some(memory) = desk.memory() else { return Ok(NO_MEMORY.into()) };
-        if !called && !memory.follow_up() {
-            return Ok("Para eu guardar algo, me chame antes: \"ei luna, lembra que\", e o que é.".into());
-        }
+        // it may be the TV
+        let sure = called || memory.follow_up();
         let old = text(args, "replaces");
-        match memory.judge(text(args, "fact"), text(args, "subject"), text(args, "kind"), &said, time::local(now).0) {
+        let today = time::local(now).0;
+        let (fact, until) = memory::ending(text(args, "fact"), today);
+        let until = until.ok().flatten().map(day::Day::iso).unwrap_or_default();
+        let fact = memory::as_said(&fact, said.first().map_or("", String::as_str));
+        match memory.judge(&fact, text(args, "subject"), text(args, "kind"), &said, today) {
             Verdict::No(why) => Ok(why),
-            Verdict::Keep(fact) => memory.keep(fact, old),
-            Verdict::Ask(fact) => {
+            Verdict::Keep(fact) if sure => memory.keep(memory::Fact { until, ..fact }, old),
+            Verdict::Keep(fact) | Verdict::Ask(fact) => {
                 drop(desk);
-                Ok(self.ask(Act::Keep(vec![(fact, old.into())]), |act| {
-                    let Act::Keep(facts) = act else { return String::new() };
-                    let facts: Vec<String> = facts.iter().map(|f| format!("\"{}\"", f.0.text)).collect();
-                    format!("Guardo {}?", facts.join(" e "))
-                }))
+                Ok(self.ask(Act::Keep(vec![(memory::Fact { until, ..fact }, old.into())]), to_keep))
             }
         }
     }
@@ -666,6 +696,13 @@ fn whole(args: &Value, key: &str) -> Option<u64> {
     (n >= 0.0).then_some(n.round() as u64)
 }
 
+/// What it asks about before keeping it.
+fn to_keep(act: &Act) -> String {
+    let Act::Keep(facts) = act else { return String::new() };
+    let facts: Vec<String> = facts.iter().map(|f| format!("\"{}\"", f.0.text)).collect();
+    format!("Guardo {}?", facts.join(" e "))
+}
+
 const NO_MEMORY: &str = "A minha memória está desligada nas configurações.";
 
 /// What works, for "o que você sabe fazer?".
@@ -818,9 +855,10 @@ pub mod tests {
         assert!(find("O que você sabe sobre mim?").unwrap().starts_with("Ainda não guardei nada"));
         assert_eq!((find("Esquece isso."), find("Esquece tudo.")), (None, Some("A memória já está vazia.".into())));
         let said = "Lembra que a minha irmã se chama Clara Inventada.";
+        // with no "ei luna", only with a "pode guardar"
         assert_eq!(
-            remember(&tools, said, false, "Minha irmã se chama Clara Inventada", "others").split(':').next(),
-            Some("Para eu guardar algo, me chame antes")
+            remember(&tools, said, false, "Minha irmã se chama Clara Inventada", "others"),
+            "Guardo \"Minha irmã se chama Clara Inventada\"? Para confirmar, diga \"pode guardar\"."
         );
         assert_eq!(tools.memory(), None);
         assert_eq!(

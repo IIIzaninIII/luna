@@ -24,3 +24,13 @@
 {"id": "F02", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Pode esquecer o nome do meu gato.", "confidence": 0.92}], "expect": [{"calls": [["forget", {"which": ["~gato", "~bolota"]}]]}]}
 {"id": "F03", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Esquece, deixa pra lá.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}, {"calls": [["ignore", {}]]}]}
 {"id": "F04", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Eu gosto muito de samba, sabia?", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C01", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Eu trabalho numa padaria.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C02", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Eu nasci em três de abril de 1990.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C03", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Adotei um cachorro, ele se chama Vento.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C04", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Eu comecei a fazer aula de violão.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C05", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Meu primo Téo vai casar em maio.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C06", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Eu não como mais carne.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C07", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Hoje eu troquei de carro.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C08", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Eu tenho medo de avião.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C09", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Minha cor favorita agora é roxo.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}
+{"id": "C10", "lines": [{"transcript": true, "final": true, "part": 1, "text": "Eu me mudei para Rio Claro.", "confidence": 0.92}], "expect": [{"say": true}, {"ask": true}]}

@@ -21,6 +21,9 @@ You need Windows 10 or 11 (x64). Unzip the whole package in a folder of yours, a
 2. Press Start, and say "ei luna" and a command. The text and the answer appear in the window. Closing it ends
    Luna.
 
+Luna remembers what you ask her to ("ei luna, lembra que...") and, when the conversation stops, what matters in what you told
+her. It is in plain text in `memory\`, in this folder. The Memory tab shows all of it, to correct, delete or turn off.
+
 Windows may warn of an unknown publisher the first time, because the programs are not signed. If the Visual C++
 Redistributable is missing, the window says so and opens Microsoft's page.
 

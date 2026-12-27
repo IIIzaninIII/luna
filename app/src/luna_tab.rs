@@ -9,7 +9,7 @@ use luna_common::settings::AUTO;
 use eframe::egui::{self, Align, Button, Checkbox, Color32, Layout, ProgressBar, RichText, ScrollArea, Ui, vec2};
 
 use crate::App;
-use crate::engine::{Model, Status};
+use crate::engine::{Kept, Model, Status};
 use crate::models::{Download, Failure, Item, MODELS, What, installed, suggested};
 use crate::win;
 
@@ -534,8 +534,24 @@ impl App {
             ui.label(RichText::new(nothing).weak());
             return;
         }
+        let mut undo = None;
         ScrollArea::vertical().id_salt("said").stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
-            for e in &heard.entries {
+            for (i, e) in heard.entries.iter().enumerate() {
+                if let (Some(kept), Ok(text)) = (e.kept, &e.text) {
+                    let what = match kept {
+                        Kept::New => self.say("Kept in the memory:", "Guardei na memória:"),
+                        Kept::Corrected => self.say("Corrected in the memory:", "Corrigi na memória:"),
+                        Kept::Undone => self.say("Undone:", "Desfeito:"),
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{what} \"{text}\"")).weak());
+                        if kept != Kept::Undone && ui.push_id(i, |ui| ui.small_button(self.say("Undo", "Desfazer"))).inner.clicked() {
+                            undo = Some(i);
+                        }
+                    });
+                    ui.add_space(8.0);
+                    continue;
+                }
                 ui.horizontal_top(|ui| {
                     if e.answer {
                         // the color of the moon, or a darker one where the window is light
@@ -571,5 +587,11 @@ impl App {
                 ui.label(RichText::new(format!("{}...", heard.partial)).size(16.0).weak());
             }
         });
+        if let Some(entry) = undo.and_then(|i| self.engine.heard.entries.get_mut(i))
+            && let Ok(text) = &entry.text
+            && self.memory.undo(text)
+        {
+            entry.kept = Some(Kept::Undone);
+        }
     }
 }

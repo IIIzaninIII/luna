@@ -1,5 +1,8 @@
 //! One command and the model: it asks for tools, the program uses them, and what is said in the end.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::Value;
 
 use crate::llm::{Call, Reply};
@@ -9,6 +12,12 @@ use crate::tools;
 
 /// It may need what came out of a tool to use another one, or to answer.
 const STEPS: usize = 3;
+
+/// What comes out of "remember" when the user only told something.
+const ONLY_TOLD: &str = "Ele só contou, não pediu para guardar. Responda ao que ele disse, como em uma conversa, em uma frase curta, \
+                         sem falar em guardar nem em memória.";
+/// If the model has nothing to say about it.
+const HEARD: &str = "Entendi.";
 
 #[derive(Debug, Default)]
 pub struct Thought {
@@ -30,6 +39,16 @@ pub fn spoken(text: &str) -> String {
     text.replace(emoji, " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// "Anotado. Sem carne, então.": without what says that it was kept or will be, since it was not yet and may never be. An
+/// offer stays: "se você me disser, eu guardo".
+fn not_kept(text: &str) -> String {
+    static KEPT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)[^.!?]*\b(anotad[oa]|anotei|guardei|registrad[oa]|registrei|vou (guardar|anotar|registrar|me lembrar|lembrar))\b[^.!?]*[.!?]*\s*").unwrap()
+    });
+    let left = KEPT.replace_all(text, "").trim().to_string();
+    if left.is_empty() { HEARD.into() } else { left }
+}
+
 /// `before`: the instructions and the conversation. `said`: with the notes, and `text` with none of them. `clear`: what to do
 /// if the model only talks about it.
 pub fn think(
@@ -40,6 +59,10 @@ pub fn think(
     ask: &mut dyn FnMut(&[Value]) -> Result<Reply, String>,
     act: &mut dyn FnMut(&Call) -> String,
 ) -> Result<Thought, String> {
+    let to_keep = shortcut::asks_to_keep(text) || talk::offered(&before);
+    // "o nome não está anotado" may be the answer to a question
+    let question = text.contains('?');
+    let mut told = false;
     let mut messages = before;
     messages.push(talk::user(said));
     let mut out = Thought { exchange: vec![talk::user(text)], ..Default::default() };
@@ -48,7 +71,7 @@ pub fn think(
     for _ in 0..STEPS {
         let mut reply = match ask(&messages) {
             Ok(reply) => reply,
-            Err(e) if !done.is_empty() => {
+            Err(e) if told || !done.is_empty() => {
                 out.failed = Some(e);
                 break;
             }
@@ -58,6 +81,21 @@ pub fn think(
         if let Some(call) = clear.take().filter(|_| reply.calls.is_empty()) {
             (reply.calls, reply.text, out.helped) = (vec![call], String::new(), true);
         }
+        if !to_keep && reply.calls.iter().any(|c| c.0 == "remember") {
+            let all = reply.calls.clone();
+            reply.calls.retain(|c| c.0 != "remember");
+            if reply.calls.is_empty() && reply.text.trim().is_empty() {
+                // it is not in the exchange: nothing was done, and it is looked at when the conversation stops
+                let last = messages.len();
+                messages.extend(talk::called(&all, &vec![ONLY_TOLD; all.len()], ""));
+                if !reply.reasoning.is_empty() {
+                    messages[last]["reasoning_content"] = reply.reasoning.as_str().into();
+                }
+                told = true;
+                out.replies.push(reply);
+                continue;
+            }
+        }
         for call in &mut reply.calls {
             shortcut::for_spotify_to_know(text, call);
             shortcut::right_volume(text, call);
@@ -65,6 +103,7 @@ pub fn think(
         }
         let (calls, reasoning) = (reply.calls.clone(), reply.reasoning.clone());
         let text = spoken(&reply.text);
+        let text = if !to_keep && (told || !question) && calls.is_empty() && out.replies.iter().all(|r| r.calls.is_empty()) && !text.is_empty() { not_kept(&text) } else { text };
         out.replies.push(reply);
         if calls.is_empty() {
             if !text.is_empty() {
@@ -92,6 +131,9 @@ pub fn think(
         if hidden || !calls.iter().any(|c| tools::goes_on(&c.0)) || results.iter().any(|r| tools::is_question(r)) {
             break;
         }
+    }
+    if done.is_empty() && told {
+        done = vec![(HEARD.into(), HEARD.into())];
     }
     if done.is_empty() {
         return Err("no text and no tool".into());
@@ -141,6 +183,44 @@ mod tests {
         assert_eq!((asked, out.answer.as_deref()), (1, Some("Oi!")));
         assert_eq!(out.exchange, [talk::user("Oi."), talk::luna("Oi!")]);
         assert!(run(vec![says("")]).1.is_err());
+    }
+
+    #[test]
+    fn who_only_tells_gets_an_answer() {
+        let keep = || calls(&[("remember", json!({"fact": "Moro em Rio Claro"}))]);
+        let run = |said: &str, replies: Vec<Reply>| {
+            let mut left = replies.into_iter();
+            let mut ask = |_: &[Value]| left.next().ok_or("asked again".to_string());
+            think(vec![], said, said, None, &mut ask, &mut |c| format!("{}.", c.0)).unwrap()
+        };
+        let said = "Eu moro em Rio Claro.";
+        let out = run(said, vec![keep(), says("Que lugar bonito!")]);
+        assert_eq!(out.answer.as_deref(), Some("Que lugar bonito!"));
+        // as if it had never been called: it is still to be looked at
+        assert_eq!(out.exchange, [talk::user(said), talk::luna("Que lugar bonito!")]);
+        assert!(out.replies.iter().all(|r| r.calls.is_empty()));
+        for (says_so, right) in [
+            ("Anotado, Beto. Sem carne então.", "Sem carne então."),
+            ("Certo, anotado: 3 de abril de 1990.", HEARD),
+            ("Entendido, eu anotei aqui.", HEARD),
+            ("Que legal, Beto! Bem-vindo, Vento.", "Que legal, Beto! Bem-vindo, Vento."),
+        ] {
+            assert_eq!(run(said, vec![keep(), says(says_so)]).answer.as_deref(), Some(right));
+        }
+        let direct = |text: &str| run(said, vec![says(text)]).answer.unwrap();
+        assert_eq!(direct("Muito tempo mesmo. Vou guardar isso."), "Muito tempo mesmo.");
+        for stays in ["Não sei. Se você me disser, eu guardo.", "Quer que eu guarde isso?"] {
+            assert_eq!(direct(stays), stays);
+        }
+        let answer = "O nome não está anotado.";
+        assert_eq!(run("Que remédio eu tomo?", vec![says(answer)]).answer.as_deref(), Some(answer));
+        // it insists, it stops answering, it had already answered, and it did something else too
+        assert_eq!(run(said, vec![keep(), keep(), keep()]).answer.as_deref(), Some(HEARD));
+        assert_eq!(run(said, vec![keep()]).answer.as_deref(), Some(HEARD));
+        assert_eq!(run(said, vec![Reply { text: "Que bom!".into(), ..keep() }]).answer.as_deref(), Some("Que bom!"));
+        let both = calls(&[("remember", json!({})), ("volume", json!({"action": "up"}))]);
+        assert_eq!(run(said, vec![both]).answer.as_deref(), Some("Volume."));
+        assert_eq!(run("Lembra que eu moro em Rio Claro.", vec![keep()]).answer.as_deref(), Some("Remember."));
     }
 
     #[test]

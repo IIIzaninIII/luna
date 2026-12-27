@@ -2,14 +2,18 @@
 //! model reads. `Luna` changes the same files, and the rules, while this is open.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 pub use luna_common::memory::{Fact, KINDS, Rules, SUBJECTS};
 use luna_common::memory::{May, Seen, Store, digits, seen, tidy};
 use luna_common::{note, process, settings};
+use regex::Regex;
 use serde_json::Map;
 
-use super::day::Day;
+use crate::llm::Call;
+
+use super::day::{Day, MONTHS};
 use crate::shortcut::{number, plain};
 
 /// Letters of what is always told to the model: some 450 tokens, of the thousand that nothing else uses.
@@ -23,6 +27,9 @@ const RECENT: Duration = Duration::from_secs(10 * 60);
 /// How it says that it forgot something.
 pub const FORGOT: &str = "Esqueci:";
 
+/// Facts of each time that it looks for them alone.
+const MOST_ALONE: usize = 3;
+
 /// What the model is told that the kind of "others" is: with that name, it was used for all that is none of the others.
 pub const ANOTHER: &str = "another_person";
 
@@ -34,6 +41,9 @@ pub enum Verdict {
     /// What to say.
     No(String),
 }
+
+/// A fact, and what it corrects.
+pub type Found = (Fact, String);
 
 #[derive(Debug, PartialEq)]
 pub enum Which {
@@ -50,12 +60,14 @@ pub struct Memory {
     settings: Option<(PathBuf, Seen)>,
     /// The text of the last one that was kept, and when.
     last: Option<(String, Instant)>,
+    /// The day in which what was over left.
+    day: Option<Day>,
 }
 
 impl Memory {
     /// `folder`: None is only here.
     pub fn open(folder: Option<PathBuf>, rules: Rules) -> Memory {
-        Memory { store: Store::open(folder), rules, settings: None, last: None }
+        Memory { store: Store::open(folder), rules, settings: None, last: None, day: None }
     }
 
     /// The rules are read again when this file changes.
@@ -76,10 +88,17 @@ impl Memory {
                 }
             }
         }
-        self.store.refresh().unwrap_or_else(|e| {
+        let changed = self.store.refresh().unwrap_or_else(|e| {
             note!("{} {e}", process::now());
             false
-        })
+        });
+        let today = Day::today();
+        if self.day.replace(today) != Some(today)
+            && let Err(e) = self.store.expire(&today.iso())
+        {
+            note!("{} {e}", process::now());
+        }
+        changed
     }
 
     pub fn on(&self) -> bool {
@@ -102,6 +121,11 @@ impl Memory {
             }
         }
         memory
+    }
+
+    /// Whether it looks for what to keep in what was said, with "ei luna" or not.
+    pub fn alone(&self, called: bool) -> bool {
+        self.rules.alone && (called || self.rules.follow_up)
     }
 
     pub fn follow_up(&self) -> bool {
@@ -131,9 +155,8 @@ impl Memory {
         // what was just said always has to do with it
         let around: Vec<String> = around.iter().take(1).chain(around.iter().skip(1).filter(near)).cloned().collect();
         let (may, kind, blocked) = self.rules.judge(&text, &around, kind);
-        let (y, m, d) = today.date();
         let mark = kind.filter(|_| may != May::Keep);
-        let fact = Fact { subject, mark, day: format!("{y:04}-{m:02}-{d:02}"), text, before: None };
+        let fact = Fact { subject, mark, day: today.iso(), text, until: String::new(), before: None };
         match (may, kind) {
             (May::Never, _) if blocked => Verdict::No("Não guardei: tem uma palavra que você bloqueou na memória.".into()),
             (May::Never, kind) => {
@@ -145,11 +168,64 @@ impl Memory {
         }
     }
 
+    /// What to keep, and what to ask about, of what the model asked for with nobody asking it to. It is not trusted: what the
+    /// user did not say does not enter, nor what would be wrong tomorrow. `new`: what was said since the last time, and `told`
+    /// all that the user told in this conversation.
+    pub fn learn(&self, calls: &[Call], new: &[String], told: &[String], today: Day) -> (Vec<Found>, Vec<Found>) {
+        let (mut keep, mut ask): (Vec<Found>, _) = (Vec::new(), Vec::new());
+        for (_, args) in calls.iter().filter(|c| c.0 == "remember").take(MOST_ALONE) {
+            let arg = |key: &str| args[key].as_str().unwrap_or_default().trim();
+            let (old, (fact, until)) = (arg("replaces"), ending(arg("fact"), today));
+            // it is already over, or nobody knows when it will be
+            let Ok(day) = until else { continue };
+            let fact = as_said(&fact, &new.join(" "));
+            if !comes_from(&fact, old, new, told, day.is_some(), today) {
+                continue;
+            }
+            // what somebody prefers to be called is not a new name
+            let old = if plain(old).starts_with("me chamo ") && !plain(&fact).contains("me chamo ") && CALLED.is_match(&fact) {
+                ""
+            } else {
+                old
+            };
+            if old.is_empty() && self.facts().iter().any(|f| says_the_same(&f.text, &fact)) {
+                continue;
+            }
+            // twice in the same answer, and only one of them may say what it corrects
+            if let Some(k) = keep.iter_mut().chain(&mut ask).find(|k| says_the_same(&k.0.text, &fact)) {
+                if k.1.is_empty() {
+                    k.1 = old.to_string();
+                }
+                continue;
+            }
+            // what it was taken from tells what it is
+            let mut around = told.to_vec();
+            around.sort_by_key(|t| std::cmp::Reverse(shared(&fact, t)));
+            let with_end = |f: Fact| (Fact { until: day.map(Day::iso).unwrap_or_default(), ..f }, old.to_string());
+            match self.judge(&fact, arg("subject"), arg("kind"), &around, today) {
+                Verdict::Keep(fact) => keep.push(with_end(fact)),
+                Verdict::Ask(fact) => ask.push(with_end(fact)),
+                Verdict::No(_) => {}
+            }
+        }
+        (keep, ask)
+    }
+
     /// `old`: what it corrects, as the model read it.
     pub fn keep(&mut self, fact: Fact, old: &str) -> Result<String, String> {
+        let text = fact.text.clone();
+        Ok(match self.put(fact, old)? {
+            None => "Não guardei: as configurações da memória não deixam mais.".into(),
+            Some(true) => format!("Corrigi na memória: \"{text}\"."),
+            Some(false) => format!("Guardei: \"{text}\"."),
+        })
+    }
+
+    /// Whether it corrected another one, or None if it may not be there.
+    pub fn put(&mut self, fact: Fact, old: &str) -> Result<Option<bool>, String> {
         // the rules may have changed since it was asked
         if !self.rules.allows(&fact) {
-            return Ok("Não guardei: as configurações da memória não deixam mais.".into());
+            return Ok(None);
         }
         let (old, text) = (plain(old), fact.text.clone());
         let rules = &self.rules;
@@ -161,8 +237,8 @@ impl Memory {
             });
             old.is_some()
         })?;
-        self.last = Some((text.clone(), Instant::now()));
-        Ok(format!("{}: \"{text}\".", if corrected { "Corrigi na memória" } else { "Guardei" }))
+        self.last = Some((text, Instant::now()));
+        Ok(Some(corrected))
     }
 
     /// Whether "esquece isso" is about something that was just kept.
@@ -349,6 +425,101 @@ fn same(a: &str, b: &str) -> bool {
     a == b || !number(a) && !number(b) && n >= 5 && a[..n.max(6) - 1] == b[..n.max(6) - 1] && a.len().abs_diff(b.len()) <= 3
 }
 
+/// "Prefiro que me chamem de Bê", "Pode me chamar de Bê".
+static CALLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(me cham(em|e|ar|am)|cham(em|e)-me)\b").unwrap());
+
+/// "Tenho prova (até 2026-09-20)", or with no parentheses if it is in digits: the fact, and its last day. The error is a day that is over or does not exist. It is not
+/// an argument of the tool: with one more, the smaller model got worse at what has nothing to do with it.
+pub fn ending(fact: &str, today: Day) -> (String, Result<Option<Day>, ()>) {
+    static END: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*(?:\(at[eé] (?:o )?([^)]+)\)|,? at[eé] (\d{4}-\d\d-\d\d))[.\s]*$").unwrap());
+    let Some(c) = END.captures(fact) else { return (fact.into(), Ok(None)) };
+    let day = Day::read(c.get(1).or(c.get(2)).unwrap().as_str(), today).filter(|d| *d >= today);
+    (fact[..c.get(0).unwrap().start()].into(), day.map(Some).ok_or(()))
+}
+
+/// "Trabalha com pão", of who said "eu trabalho com pão": as the user would say it, for it to be found and corrected later. The
+/// words are always the ones that the user said.
+pub fn as_said(fact: &str, said: &str) -> String {
+    const ODD: [(&str, &str); 14] = [
+        ("e", "sou"),
+        ("tem", "tenho"),
+        ("vai", "vou"),
+        ("esta", "estou"),
+        ("foi", "fui"),
+        ("faz", "faço"),
+        ("fez", "fiz"),
+        ("quer", "quero"),
+        ("veio", "vim"),
+        ("sabe", "sei"),
+        ("pode", "posso"),
+        ("teve", "tive"),
+        ("se", "me"),
+        ("ve", "vejo"),
+    ];
+    const ENDS: [(&str, &str); 7] =
+        [("cou", "quei"), ("gou", "guei"), ("ou", "ei"), ("eu", "i"), ("iu", "i"), ("a", "o"), ("e", "o")];
+    let said: Vec<&str> = said.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).collect();
+    if !said.iter().any(|w| ["eu", "me"].contains(&plain(w).as_str())) {
+        return fact.into();
+    }
+    let mine = |word: &str| {
+        let word = plain(word);
+        let odd = ODD.iter().filter(|o| o.0 == word).map(|o| plain(o.1));
+        let end = |(his, mine): &(&str, &str)| word.strip_suffix(his).filter(|s| s.len() > 1).map(|s| format!("{s}{mine}"));
+        let forms: Vec<String> = odd.chain(ENDS.iter().filter_map(end)).collect();
+        // what the user said of somebody else stays as it is
+        let his = said.iter().any(|w| plain(w) == word);
+        said.iter().find(|w| !his && forms.contains(&plain(w))).copied()
+    };
+    // where a verb may be: at the start, and after these
+    let (mut out, mut verb) = (Vec::new(), true);
+    for (i, word) in fact.split_whitespace().enumerate() {
+        let bare = word.trim_end_matches([',', '.', ';']);
+        let new = mine(bare).filter(|_| verb).map(str::to_lowercase);
+        verb = new.as_deref() == Some("me") || ["nao", "e", "mas", "so", "tambem", "ja"].contains(&plain(bare).as_str());
+        let new = new.unwrap_or_else(|| bare.into());
+        let mut letters = new.chars();
+        let new = match letters.next() {
+            Some(first) if i == 0 => first.to_uppercase().chain(letters).collect(),
+            _ => new,
+        };
+        out.push(new + &word[bare.len()..]);
+    }
+    out.join(" ")
+}
+
+/// How many words of the fact are in what was said, in any form: "viajo" and "viajar".
+fn shared(fact: &str, said: &str) -> usize {
+    let said = words(said);
+    let near = |a: &str, b: &str| same(a, b) || a.len().min(b.len()) >= 5 && a[..4] == b[..4];
+    words(fact).iter().filter(|w| said.iter().any(|s| near(w, s))).count()
+}
+
+/// Whether the user said it, and part of it now. What it corrects was said before, and the model may count when it was.
+/// And it has to be as true in a month: "amanhã" is not.
+fn comes_from(fact: &str, old: &str, new: &[String], told: &[String], ends: bool, today: Day) -> bool {
+    let near = format!(" {} ", plain(fact));
+    let moves = ["hoje", "amanha", "ontem", "anteontem", "que vem", "essa semana", "esta semana", "esse mes", "este mes"];
+    if moves.iter().any(|m| near.contains(&format!(" {m} "))) {
+        return false;
+    }
+    let all = told.join(" ");
+    // a number may be said in many ways, but not out of nothing
+    let numbers = plain(&all).split(' ').any(|w| number(w).is_some());
+    let made_up = !ends && !numbers && !digits(&fact.replace(&today.date().0.to_string(), "")).is_empty();
+    let when = |w: &&String| ["desde", "ano", "anos", "mes"].contains(&w.as_str()) || MONTHS.iter().any(|m| plain(m) == **w);
+    let n = words(fact).iter().filter(|w| !when(w)).count();
+    !made_up && n > 0 && shared(fact, &new.join(" ")) > 0 && shared(fact, &format!("{all} {old}")) * 5 >= n * 3
+}
+
+/// "Gosto de café" is in "Gosto de café sem açúcar", and not in "Não gosto de café".
+fn says_the_same(there: &str, fact: &str) -> bool {
+    let no = |t: &str| plain(t).split(' ').any(|w| ["nao", "nunca", "odeio", "detesto", "parei"].contains(&w));
+    let (fact, there, equal) = (words(fact), words(there), no(there) == no(fact));
+    equal && !fact.is_empty() && fact.iter().all(|w| there.iter().any(|t| same(w, t)))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -380,6 +551,81 @@ mod tests {
             ("Tenho alergia a amendoim", "user", "health"),
             ("Meu gato se chama Bolota", "people", ""),
         ])
+    }
+
+    #[test]
+    fn as_the_user_would_say_it() {
+        for (said, fact, right) in [
+            ("Eu trabalho com pão.", "Trabalha com pão", "Trabalho com pão"),
+            ("Eu nasci em três de abril.", "Nasceu em 3 de abril", "Nasci em 3 de abril"),
+            ("Eu troquei de carro e tenho um fusca.", "Trocou de carro e tem um fusca", "Troquei de carro e tenho um fusca"),
+            ("Eu não como jiló.", "Não come jiló", "Não como jiló"),
+            ("Eu me chamo Beto Inventado.", "Se chama Beto Inventado", "Me chamo Beto Inventado"),
+            ("Eu sou canhoto.", "É canhoto", "Sou canhoto"),
+            // of somebody else, already right, and with other words
+            ("Eu moro com a Clara, que trabalha na padaria.", "Clara trabalha na padaria", "Clara trabalha na padaria"),
+            ("A minha irmã mora em Rio Claro.", "Mora em Rio Claro", "Mora em Rio Claro"),
+            ("Eu moro em Rio Claro.", "Moro em Rio Claro", "Moro em Rio Claro"),
+            ("Eu adoro chá.", "Gosta de chá", "Gosta de chá"),
+        ] {
+            assert_eq!(as_said(fact, said), right, "{said}");
+        }
+    }
+
+    #[test]
+    fn what_it_finds_alone() {
+        let today = Day::new(2026, 9, 2).unwrap();
+        let m = Memory::invented("tastes\tnone\tGosto de café sem açúcar\nuser\tnone\tTrabalho no Mercado Rio Claro");
+        let find = |said: &str, fact: &str, old: &str, until: &str| {
+            let call = (
+                "remember".to_string(),
+                json!({"fact": format!("{fact}{until}"), "subject": "user", "kind": "none", "replaces": old}),
+            );
+            let said = [said.to_string()];
+            m.learn(&[call], &said, &said, today).0.pop().map(|(f, old)| (f.text, f.until, old))
+        };
+        let kept = |text: &str, until: &str, old: &str| Some((text.to_string(), until.to_string(), old.to_string()));
+        let said = "Agora eu trabalho na Padaria Lagoa.";
+        let old = "Trabalho no Mercado Rio Claro";
+        assert_eq!(find(said, "Trabalho na Padaria Lagoa", old, ""), kept("Trabalho na Padaria Lagoa", "", old));
+        let said = "Sexta eu viajo para a Serra do Papel e volto no dia dez.";
+        assert_eq!(
+            find(said, "Vou viajar para a Serra do Papel", "", " (até 2026-09-10)"),
+            kept("Vou viajar para a Serra do Papel", "2026-09-10", "")
+        );
+        assert_eq!(
+            find(said, "Vou viajar para a Serra do Papel", "", " até 2026-09-10"),
+            kept("Vou viajar para a Serra do Papel", "2026-09-10", "")
+        );
+        // a nickname does not take the name away, and a new name does
+        let name = "Me chamo Beto Inventado";
+        let nick = "Prefiro que me chamem de Bê";
+        assert_eq!(find("Eu prefiro que me chamem de Bê.", nick, name, ""), kept(nick, "", ""));
+        let new = "Me chamo Beto Imaginário";
+        assert_eq!(find("Na verdade eu me chamo Beto Imaginário.", new, name, ""), kept(new, "", name));
+        // twice, and only the second time with what it corrects
+        let said = ["Agora eu trabalho na Padaria Lagoa.".to_string()];
+        let twice = ["", old].map(|old| {
+            let args = json!({"fact": "Trabalho na Padaria Lagoa", "subject": "user", "kind": "none", "replaces": old});
+            ("remember".to_string(), args)
+        });
+        let found = m.learn(&twice, &said, &said, today).0;
+        assert_eq!(found.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(), [old]);
+        for (said, fact, until) in [
+            // not said, wrong tomorrow, already over, already there, and a number from nowhere
+            ("Me conta uma piada.", "Gosto de piadas de português", ""),
+            ("Amanhã eu viajo para a Serra.", "Viajo amanhã para a Serra", ""),
+            ("Viajei para a Serra.", "Vou viajar para a Serra", " (até 2026-08-01)"),
+            ("Eu gosto de café.", "Gosto de café", ""),
+            ("Eu tenho uns gatos.", "Tenho 3 gatos", ""),
+        ] {
+            assert_eq!(find(said, fact, "", until), None, "{fact}");
+        }
+        assert!(find("Eu não gosto mais de café.", "Não gosto de café", "", "").is_some());
+        assert!(find("Eu não como carne faz três anos.", "Não como carne desde 2023", "", "").is_some());
+        assert!(find("O violão quebrou mês passado.", "Meu violão quebrou em agosto de 2026", "", "").is_some());
+        assert!(find("Eu parei com o café, agora só chá.", "Parei com o café, agora só tomo chá", "", "").is_some());
+        assert!(find("Eu tenho três gatos.", "Tenho 3 gatos", "", "").is_some());
     }
 
     #[test]

@@ -143,6 +143,14 @@ the login again every 180 days.
 
 ### What she remembers
 
+She keeps what you ask for ("ei luna, lembra que...") and, when a conversation stops, what matters in what you told her: who
+you are, people, tastes, routine, projects. The model reads the conversation once more, some 8 seconds after the last answer,
+and "ei luna" stops that at once. What was kept appears in the Luna tab, with a button to undo it. What was said with
+no "ei luna", which may be the TV, what was not well heard and what was asked of a tool, music included, are not looked at. But
+the answer to her "se você me disser, eu guardo" is kept with no "ei luna". A trip or an exam has a last day,
+and leaves the memory after it. With a program in full screen the model is closed, and nothing is kept that way.
+`"memory-alone": false` turns only this off.
+
 The Memory tab has all of it, to correct, delete and undo, and what she may keep. A change there counts from the next request.
 What a fact corrected stays with it, to go back to, until the fact is deleted. What is deleted leaves the disk at once, and can
 only be undone while the window is open.

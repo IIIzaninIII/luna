@@ -486,7 +486,7 @@ mod tests {
             std::fs::create_dir_all(&folder).unwrap();
             let mut brain = Store::open(Some(folder.join("memory")));
             let fact = |subject, mark, text: &str| {
-                Fact { subject, mark, day: "2026-12-26".into(), text: text.into(), before: None }
+                Fact { subject, mark, day: "2026-12-26".into(), text: text.into(), until: String::new(), before: None }
             };
             let long = "Gosto de passear no parque da cidade inventada aos domingos de manhã, quando não chove, com uma garrafa de \
                         água, um livro e o cachorro da vizinha";
@@ -548,6 +548,27 @@ mod tests {
             brain.change(|f| f.push(fact(2, None, "Gosto de samba"))).unwrap();
             looked(&mut s);
             assert!(s.find("Gosto de samba").is_some());
+
+            // what she kept alone, in the other tab
+            brain.refresh().unwrap();
+            let home = fact(0, None, "Moro em Vila Imaginária");
+            let trip = Fact { until: "2027-01-10".into(), before: Some(Box::new(home)), ..fact(0, None, "Estou em Rio Claro") };
+            brain.change(|f| f.push(trip)).unwrap();
+            looked(&mut s);
+            let about = [say("2026-12-26", "26/12/2026"), say("until 2027-01-10", "vale até 10/01/2027")].join(" · ");
+            assert!(s.find(&about).is_some());
+            s.app.engine.heard.out(r#"{"kept": true, "corrected": true, "text": "Estou em Rio Claro"}"#);
+            // with the text off there is nothing to download
+            s.app.state.save_one("text", false.into()).unwrap();
+            s.click("Luna");
+            assert!(s.find(say("Corrected in the memory: \"Estou em Rio Claro\"", "Corrigi na memória: \"Estou em Rio Claro\"")).is_some());
+            s.click(say("Undo", "Desfazer"));
+            assert!(texts(&s).contains(&"Moro em Vila Imaginária".into()) && !texts(&s).contains(&"Estou em Rio Claro".into()));
+            assert!(s.find(say("Undo", "Desfazer")).is_none());
+            brain.refresh().unwrap();
+            brain.change(|f| f.retain(|f| f.text != "Moro em Vila Imaginária")).unwrap();
+            s.click(say("Memory", "Memória"));
+            looked(&mut s);
 
             // what is there when its kind becomes "never"
             let saved = || luna_common::settings::read(&folder.join("settings.json")).unwrap().unwrap_or_default();

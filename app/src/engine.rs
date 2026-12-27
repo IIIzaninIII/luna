@@ -32,6 +32,14 @@ pub enum Status {
     Failed(String),
 }
 
+/// What Luna remembered with nobody asking her to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kept {
+    New,
+    Corrected,
+    Undone,
+}
+
 /// A command, and what it said or, without the text, how long it was; or an answer of Luna.
 #[derive(Debug, PartialEq)]
 pub struct Entry {
@@ -42,11 +50,13 @@ pub struct Entry {
     /// Said with no "ei luna", and whether Luna took it for the TV, or for somebody else's.
     pub follow_up: bool,
     pub ignored: bool,
+    /// The text is of the memory.
+    pub kept: Option<Kept>,
 }
 
 impl Entry {
     fn new(text: Result<String, f64>) -> Self {
-        Entry { time: win::now(), text, doubtful: false, answer: false, follow_up: false, ignored: false }
+        Entry { time: win::now(), text, doubtful: false, answer: false, follow_up: false, ignored: false, kept: None }
     }
 }
 
@@ -156,6 +166,10 @@ impl Heard {
             self.partial.clear();
         } else if let Some(alarm) = v["alarm"].as_bool() {
             self.alarm = alarm;
+        } else if is("kept") {
+            let text = v["text"].as_str().unwrap_or_default();
+            let kept = Some(if is("corrected") { Kept::Corrected } else { Kept::New });
+            push(&mut self.entries, Entry { kept, ..Entry::new(Ok(text.into())) });
         } else if is("answer") {
             self.thought();
             let text = v["text"].as_str().unwrap_or_default();
@@ -327,6 +341,17 @@ mod tests {
         h.out(r#"{"answer": true, "text": "N\u00e3o entendi."}"#);
         let said: Vec<_> = h.entries.iter().map(|e| (e.text.clone().unwrap(), e.doubtful, e.answer)).collect();
         assert_eq!(said, [("Era uma vezé fim".into(), true, false), ("Não entendi.".into(), false, true)]);
+    }
+
+    #[test]
+    fn what_was_kept_alone() {
+        let mut h = heard(true);
+        h.err("2026-12-24 11:44:35 listening: Microfone (48000 Hz, 1 channel(s))");
+        h.out(r#"{"kept": true, "corrected": false, "text": "Gosto de samba"}"#);
+        h.out(r#"{"kept": true, "corrected": true, "text": "Moro longe"}"#);
+        let kept: Vec<_> = h.entries.iter().map(|e| (e.text.clone().unwrap(), e.kept.unwrap(), e.answer)).collect();
+        assert_eq!(kept, [("Gosto de samba".into(), Kept::New, false), ("Moro longe".into(), Kept::Corrected, false)]);
+        assert_eq!(h.status, Status::Listening);
     }
 
     #[test]

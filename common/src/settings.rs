@@ -52,7 +52,7 @@ pub const SETTINGS: [(&str, Kind); 28] = [
 ];
 
 /// Those that are not of the engine: of the brain, and of what the window downloads.
-pub const BRAIN: [(&str, Kind); 16] = [
+pub const BRAIN: [(&str, Kind); 17] = [
     ("persona", Choice("warm", &["warm", "playful", "brief", "formal"])),
     ("llm", Text(AUTO)), // or a name of llms.rs, or the path of one of the next
     ("llm-files", Text("")), // the models that the user added, with | between them
@@ -69,6 +69,7 @@ pub const BRAIN: [(&str, Kind); 16] = [
     ("memory-address", Choice("mark", MAY_KEEP)),
     ("memory-others", Choice("mark", MAY_KEEP)),
     ("memory-blocked", Text("")), // words of the user, with | between them: what has one of them is never kept
+    ("memory-alone", Flag(true)), // what matters of a conversation too, and not only what was asked for
     ("memory-follow-up", Flag(false)), // also what is said with no "ei luna", which may be of the TV
 ];
 /// Never, only after asking, marked as sensitive, or as anything else.

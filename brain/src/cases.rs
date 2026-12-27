@@ -12,8 +12,10 @@ use crate::heard::{Ear, Heard};
 use crate::llm::{self, Address, Call};
 use crate::persona::instructions;
 use crate::server::{Server, open_ear};
+use crate::llm::Stop;
+use crate::tools::day::Day;
 use crate::tools::memory::Memory;
-use crate::{shortcut, talk, think, tools};
+use crate::{learn, shortcut, talk, think, tools};
 
 /// The programs of the cases.
 const APPS: [&str; 12] = [
@@ -108,7 +110,9 @@ fn answer(case: &Value, model: &Address, open: &str, tools: &Value, memory: Opti
         Ok(t) => {
             out["helped"] = t.helped.into();
             out["turns"] = t.replies.iter().map(|r| json!(r.calls)).collect();
-            out["text"] = t.replies[0].text.as_str().into();
+            // what it first said, if it only wanted to keep what nobody asked it to
+            let first = t.replies.iter().find(|r| !r.calls.is_empty() || !r.text.is_empty()).unwrap_or(&t.replies[0]);
+            out["text"] = first.text.as_str().into();
             out["last_text"] = t.replies[t.replies.len() - 1].text.as_str().into();
             out["finish"] = if t.replies.iter().any(|r| r.cut) { "length" } else { "stop" }.into();
             out["tokens"] = t.replies.iter().map(|r| r.tokens).sum::<u64>().into();
@@ -122,11 +126,46 @@ fn answer(case: &Value, model: &Address, open: &str, tools: &Value, memory: Opti
     out
 }
 
+/// The day of the conversations.
+fn that_day() -> Day {
+    Day::new(2026, 9, 2).unwrap()
+}
+
+/// What would be kept of a conversation, with nobody asking. In "history", "aside" is what was said with no "ei luna", or was
+/// asked of a tool: the model reads it, and it is not to be learned from.
+fn learned(case: &Value, model: &Address, tools: &Value, memory: &Memory) -> Value {
+    let history = case["history"].as_array().into_iter().flatten();
+    let new: Vec<String> = history.filter(|h| h["aside"] != true).filter_map(|h| h["user"].as_str()).map(String::from).collect();
+    let (start, today, stop) = (Instant::now(), that_day(), Stop::default());
+    let about = memory.about(&new.join(" "));
+    let calls = learn::ask(model, tools, &before(case, Some(memory)), &new, about.as_deref(), today, (&stop, 0));
+    let mut out = json!({"id": case["id"], "total_s": start.elapsed().as_secs_f64()});
+    match calls {
+        Ok(calls) => {
+            let (keep, ask) = memory.learn(&calls, &new, &new, today);
+            let kept = keep.iter().chain(&ask).map(|(f, old)| json!({"text": f.text, "kind": f.kind(), "until": f.until, "replaces": old}));
+            (out["kept"], out["calls"]) = (kept.collect(), json!(calls));
+        }
+        Err(e) => out["error"] = e.into(),
+    }
+    out
+}
+
+pub fn learn(file: &Path, small: bool) -> Result<(), String> {
+    let (cases, tools, memory) = (read(file)?, tools::list::all(&apps(), true), full());
+    let first = [before(&json!({}), Some(&memory)), vec![talk::user("Oi.")]].concat();
+    let server = Server::open(if small { SMALL } else { BEST }, &first, &tools, || false)?.ok_or("it gave up")?;
+    cases.iter().try_for_each(|case| send(&learned(case, &server.address, &tools, &memory).to_string()))
+}
+
+fn read(file: &Path) -> Result<Vec<Value>, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display()))).collect()
+}
+
 /// `small`: with the model for when there is little memory. `memory`: with as much in the long memory as it always reads.
 pub fn run(file: &Path, small: bool, memory: bool) -> Result<(), String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let cases = text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display())));
-    let cases: Vec<Value> = cases.collect::<Result<_, _>>()?;
+    let cases = read(file)?;
     let tools = tools::list::all(&apps(), memory);
     let memory = memory.then(full);
     let memory = memory.as_ref();
@@ -157,6 +196,79 @@ mod tests {
         let asked = asked.join().unwrap();
         assert!(asked[0].contains("chame ignore]\\n[transcrição incerta]\\nMuda pra dez."));
         assert!(asked[0].contains("Prontinho.") && asked[1].contains("cancel_reminder"));
+    }
+
+    #[test]
+    fn what_it_learns() {
+        use crate::llm::tests::{delta, end, events, server};
+        let cases: Vec<Value> =
+            include_str!("../brain_bench/learn_cases.jsonl").lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let case = cases.iter().find(|c| c["id"] == "K05").unwrap();
+        let old = "Trabalho no Mercado Rio Claro, na padaria";
+        let args = json!({"fact": "Trabalho na Livraria Papo", "subject": "user", "kind": "none", "replaces": old});
+        let call = json!({"index": 0, "function": {"name": "remember", "arguments": args.to_string()}});
+        let (address, asked) = server(vec![events(&[delta(json!({"tool_calls": [call]})), end("tool_calls")])]);
+        let out = learned(case, &address, &json!([]), &full());
+        assert_eq!(out["kept"], json!([{"text": "Trabalho na Livraria Papo", "kind": "", "until": "", "replaces": old}]));
+        assert!(asked.join().unwrap()[0].contains("Hoje é quarta-feira, 2 de setembro de 2026"));
+        // what is of the TV is read, and not looked at
+        let tv = cases.iter().find(|c| c["id"] == "T01").unwrap();
+        let (address, asked) = server(vec![events(&[delta(json!({"content": "Nada."})), end("stop")])]);
+        assert_eq!(learned(tv, &address, &json!([]), &full())["kept"], json!([]));
+        assert!(!asked.join().unwrap()[0].contains("- Eu moro em Salvador"));
+    }
+
+    /// How long the next question waits for the model to start to answer it, after it looked for what to keep or not. It has to
+    /// run from beside onnxruntime.dll, or from target/release.
+    #[test]
+    #[ignore = "opens the model"]
+    fn the_next_question() {
+        use std::sync::Mutex;
+        use std::time::Duration;
+
+        use crate::talk::Talk;
+        use crate::tools::{Tools, tests::Fake};
+        let list = tools::list::all(&apps(), true);
+        let said = "Adotei um cachorro ontem, o nome dele é Vento.";
+        let start = || {
+            let mut talk = Talk::new("", true);
+            for text in ["Quem descobriu a penicilina?", "Me conta uma curiosidade do mar.", said] {
+                talk.add(vec![talk::user(text), talk::luna("Que bom! Isso é mesmo muito interessante, e dá uma boa conversa.")]);
+            }
+            talk.tell(said);
+            (Mutex::new(talk), Tools::new(Fake::default(), None, Some(full())))
+        };
+        let read = |(talk, tools): &(Mutex<Talk>, Tools), more: &str| {
+            [talk::with_memory(talk.lock().unwrap().messages(), tools.memory()), vec![talk::user(more)]].concat()
+        };
+        let never = Stop::default();
+        for model in [BEST, SMALL] {
+            let server = Server::open(model, &read(&start(), "Oi."), &list, || false).unwrap().unwrap();
+            let wait = |messages: &[Value]| {
+                let start = Instant::now();
+                llm::aside(&server.address, messages, &list, 1, (&never, 0)).map(|_| start.elapsed().as_millis()).unwrap()
+            };
+            for (how, after) in [("nothing", None), ("all of it", Some(60_000)), ("0.3 s", Some(300)), ("1 s", Some(1000))] {
+                let mut times: Vec<u128> = (0..5)
+                    .map(|i| {
+                        let (both, stop) = (start(), Stop::default());
+                        // as after an answer
+                        wait(&read(&both, "Oi."));
+                        std::thread::scope(|s| {
+                            let look = after.map(|_| s.spawn(|| learn::look(&server.address, &list, &both.0, &both.1, &stop, 0).unwrap()));
+                            let limit = Instant::now() + Duration::from_millis(after.unwrap_or(0));
+                            while look.as_ref().is_some_and(|l| !l.is_finished()) && Instant::now() < limit {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            stop.stop();
+                            wait(&read(&both, &format!("E quantos anos vive um papagaio {i}?")))
+                        })
+                    })
+                    .collect();
+                times.sort_unstable();
+                println!("{}: after {how}: {times:?} ms", model.name);
+            }
+        }
     }
 
     #[test]
