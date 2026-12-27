@@ -95,6 +95,13 @@ fn add(exchange: Vec<Value>, talk: &Mutex<Talk>, tools: &Tools) {
     talk.add(exchange);
 }
 
+/// The conversation forgets what was changed in the window, before anything is made of it.
+fn agree(talk: &Mutex<Talk>, tools: &Tools) {
+    if tools.forgot() {
+        talk.lock().unwrap().clear();
+    }
+}
+
 /// What needs no model.
 fn settle(heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Next {
     let (text, unsure, follow_up) = match heard {
@@ -104,6 +111,7 @@ fn settle(heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Next {
         Heard::Ask { lost: true, .. } => return Next::Think,
         Heard::Ask { text, unsure, follow_up, .. } => (text, *unsure, *follow_up),
     };
+    agree(talk, tools);
     // no model has a say in it
     if let tools::Heard::Say(said) = tools.hear(text, unsure, follow_up) {
         add(vec![talk::user(text), talk::luna(&said)], talk, tools);
@@ -155,6 +163,7 @@ fn ask(
     let Heard::Ask { text, follow_up, .. } = heard else { return Ok(None) };
     let mut done = false;
     let start = Instant::now();
+    agree(talk, tools);
     let before = talk.lock().unwrap().messages();
     let said = [vec![text.clone()], talk::said(&before)].concat();
     let before = talk::with_memory(before, tools.memory());
@@ -355,7 +364,7 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
     // with the sound of a file, what is asked for ends with it
     let file: Option<PathBuf> = (live && listens).then(|| files::home().join("reminders.json"));
     let folder = file.is_some().then(|| files::home().join("memory"));
-    let memory = remembers.then(|| Memory::open(folder, Rules::read(&saved)));
+    let memory = remembers.then(|| Memory::open(folder, Rules::read(&saved)).watching(settings::path()));
     let tools = Arc::new(Tools::new(Windows::new(), file, memory));
     if live && listens {
         let (t, talk, orders) = (tools.clone(), talk.clone(), orders.clone());
@@ -610,6 +619,37 @@ mod tests {
         let asked = asked.join().unwrap();
         assert!(asked[1].contains("[memória: Minha irmã se chama Clara Inventada]\\nComo é"));
         assert!(!asked[2].contains("Clara") && !asked[2].contains("Certo."), "{}", asked[2]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The next request already has what was changed there, and nothing of what was said before of it.
+    #[test]
+    fn what_changes_in_the_window() {
+        use crate::llm::tests::{delta, end, events, server};
+        use luna_common::memory::{Fact, Store};
+        let folder = std::env::temp_dir().join(format!("luna_changes_{}", std::process::id()));
+        let text = |t: &str| events(&[delta(json!({"content": t})), end("stop")]);
+        let (address, asked) = server(vec![text("Na Padaria Lagoa."), text("No Mercado Rio Claro."), text("Não sei.")]);
+        let fact = |text: &str| Fact { subject: 0, mark: None, day: String::new(), text: text.into(), before: None };
+        let (old, new) = (fact("Trabalho na Padaria Lagoa"), fact("Trabalho no Mercado Rio Claro"));
+        let mut window = Store::open(Some(folder.clone()));
+        window.change(|facts| facts.push(old.clone())).unwrap();
+        let memory = Memory::open(Some(folder.clone()), Rules::read(&Default::default()));
+        let tools = Tools::new(tools::tests::Fake::default(), None, Some(memory));
+        let talk = Mutex::new(Talk::new("", true));
+        let ask = || {
+            let heard = Heard::Ask { text: "Onde eu trabalho?".into(), unsure: false, lost: false, follow_up: false };
+            super::ask((&address, heard::OPEN), &json!([]), &heard, &talk, &tools).unwrap().unwrap()
+        };
+        ask();
+        window.replace(&old, Some(new.clone())).unwrap();
+        ask();
+        window.replace(&new, None).unwrap();
+        ask();
+        let asked = asked.join().unwrap();
+        assert!(asked[0].contains("Padaria"));
+        assert!(asked[1].contains("Mercado") && !asked[1].contains("Padaria"), "{}", asked[1]);
+        assert!(!asked[2].contains("Mercado"), "{}", asked[2]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

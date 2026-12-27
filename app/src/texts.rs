@@ -50,6 +50,28 @@ pub const PERSONAS: [(&str, &str, &str); 4] = [
     ("formal", "Formal and neutral", "Formal e neutra"),
 ];
 
+/// Of the memory, in the order of luna_common::memory.
+pub const SUBJECTS: [(&str, &str); 5] =
+    [("You", "Você"), ("People", "Pessoas"), ("Tastes", "Gostos"), ("Routine", "Rotina"), ("Projects", "Projetos")];
+pub const KINDS: [(&str, &str); 7] = [
+    ("Passwords and codes", "Senhas e códigos"),
+    ("Documents", "Documentos"),
+    ("Cards and bank accounts", "Cartões e contas de banco"),
+    ("Health", "Saúde"),
+    ("Money", "Dinheiro"),
+    ("Address and telephone", "Endereço e telefone"),
+    ("Other people", "Outras pessoas"),
+];
+/// None of those.
+pub const COMMON: (&str, &str) = ("Common", "Comum");
+/// As in settings.json.
+pub const MAY: [(&str, &str, &str); 4] = [
+    ("never", "Never", "Nunca"),
+    ("ask", "Ask first", "Perguntar antes"),
+    ("mark", "Keep, as sensitive", "Guardar como sensível"),
+    ("keep", "Keep", "Guardar"),
+];
+
 /// The label and the explanation of a setting: in English, and then in Portuguese.
 #[rustfmt::skip]
 pub fn of(key: &str) -> Option<[&'static str; 4]> {
@@ -134,6 +156,9 @@ mod tests {
         assert_eq!(shown, all);
         let luna_common::settings::Kind::Choice(_, personas) = luna_common::settings::BRAIN[0].1 else { panic!() };
         assert_eq!(personas, PERSONAS.map(|p| p.0));
+        let settings: Vec<&str> = luna_common::settings::all().map(|s| s.0).filter(|k| k.starts_with("memory")).collect();
+        let kinds = luna_common::memory::KINDS.map(|k| format!("memory-{}", k.0));
+        assert_eq!(settings, [vec!["memory"], kinds.iter().map(String::as_str).collect(), vec!["memory-blocked", "memory-follow-up"]].concat());
         for key in all {
             let [en, en_help, pt, pt_help] = of(key).unwrap();
             assert!(!en.is_empty() && !pt.is_empty() && en_help.is_empty() == pt_help.is_empty(), "{key}");

@@ -143,8 +143,12 @@ the login again every 180 days.
 
 ### What she remembers
 
+The Memory tab has all of it, to correct, delete and undo, and what she may keep. A change there counts from the next request.
+What a fact corrected stays with it, to go back to, until the fact is deleted. What is deleted leaves the disk at once, and can
+only be undone while the window is open.
+
 It is in `memory/`, in this folder (git ignores it): one text file for each subject, with one fact in each line, that you may
-read and change with Luna closed. Nothing of it leaves this computer, and whole conversations are never there. It is plain
+also read and change in any editor. Nothing of it leaves this computer, and whole conversations are never there. It is plain
 text: any program that you run can read it.
 
 What may be kept is decided by the program, and not by the model, for each kind of thing. In `settings.json`, `never`, `ask`,
@@ -229,9 +233,9 @@ detected, cut and written, one of them with a wrong word. It also worked live, w
 | `engine/` | `luna_engine.exe`, which listens. [`REPORT.md`](engine/REPORT.md) has how it works inside, every measurement and the options in detail |
 | `wakeword/` | the "ei luna" model, how it was trained and tested |
 | `brain/` | `luna_brain.exe`, which understands, does and answers, and `brain_bench/`, which compared the language models |
-| `app/` | `Luna.exe`, the window: the download of the models, Start and Stop, what was said and answered, and the settings |
+| `app/` | `Luna.exe`, the window: the download of the models, Start and Stop, what was said and answered, the memory and the settings |
 | `vad/` | where the command starts and ends: library, small program and the two models |
-| `common/` | what the programs share: finding their files, the settings, ONNX Runtime, JSON lines, opening each other |
+| `common/` | what the programs share: finding their files, the settings, the memory, ONNX Runtime, JSON lines, opening each other |
 | `stt/` | speech to text: library, small program and `stt_bench/`, which compared the models |
 | `install.ps1` | downloads and builds |
 | `scripts/` | what the release package needs: the license notices of the crates and its README |

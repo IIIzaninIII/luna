@@ -7,6 +7,7 @@ description = "What Luna's programs share: finding their files, opening ONNX Run
 
 [dependencies]
 ort.workspace = true
+regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

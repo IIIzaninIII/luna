@@ -16,8 +16,8 @@ mod time;
 mod volume;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use luna_common::{note, process};
@@ -96,6 +96,13 @@ pub enum Tick {
     Say(String),
 }
 
+impl Desk {
+    /// None if it is off.
+    fn memory(&mut self) -> Option<&mut Memory> {
+        self.memory.as_mut().filter(|m| m.on())
+    }
+}
+
 impl Power {
     fn doing(self) -> &'static str {
         match self {
@@ -137,7 +144,7 @@ impl Tools {
             Err(e) => note!("{} {e}", process::now()),
         }
         let apps = self.apps.lock().unwrap();
-        list::all(&apps::told(&apps), self.desk.lock().unwrap().memory.is_some())
+        list::all(&apps::told(&apps), self.fresh().memory().is_some())
     }
 
     /// A whole sentence with a single meaning, which needs no model.
@@ -149,7 +156,7 @@ impl Tools {
 
     /// "Esquece isso" may be only giving up, if nothing was just kept.
     fn has_to_do_with_memory(&self, (_, args): &Call) -> bool {
-        self.desk.lock().unwrap().memory.as_ref().is_some_and(|m| args["which"] != "last" || m.has_last())
+        self.fresh().memory().is_some_and(|m| args["which"] != "last" || m.has_last())
     }
 
     /// Before the first tool of a request: what the one before it asked about is over. `said`: by the user, the last one
@@ -161,15 +168,25 @@ impl Tools {
 
     /// What the model reads of the memory: always, and because of what was said.
     pub fn memory(&self) -> Option<String> {
-        self.desk.lock().unwrap().memory.as_ref()?.always()
+        self.fresh().memory()?.always()
     }
 
     pub fn remembers(&self, said: &str) -> Option<String> {
-        self.desk.lock().unwrap().memory.as_ref()?.about(said)
+        self.fresh().memory()?.about(said)
+    }
+
+    /// With what the window may have changed in the memory, which the conversation no longer agrees with.
+    fn fresh(&self) -> MutexGuard<'_, Desk> {
+        let mut desk = self.desk.lock().unwrap();
+        if desk.memory.as_mut().is_some_and(Memory::refresh) {
+            self.forgot.store(true, Relaxed);
+        }
+        desk
     }
 
     /// Whether something was forgotten since it was last asked.
     pub fn forgot(&self) -> bool {
+        drop(self.fresh());
         self.forgot.swap(false, Relaxed)
     }
 
@@ -212,9 +229,8 @@ impl Tools {
             "remember" => self.remember(args, now),
             "forget" => self.forget(text(args, "which")),
             "recall" => {
-                let desk = desk();
                 let about = text(args, "about").trim();
-                Ok(desk.memory.as_ref().map_or(NO_MEMORY.into(), |m| if about.is_empty() { m.say() } else { m.recall(about) }))
+                Ok(self.fresh().memory().map_or(NO_MEMORY.into(), |m| if about.is_empty() { m.say() } else { m.recall(about) }))
             }
             _ => Ok("Isso eu ainda não sei fazer.".into()),
         }
@@ -222,9 +238,9 @@ impl Tools {
 
     /// The only way into the memory, but for the "pode guardar" that it asks for.
     fn remember(&self, args: &Value, now: i64) -> Result<String, String> {
-        let mut desk = self.desk.lock().unwrap();
+        let mut desk = self.fresh();
         let (said, called) = desk.said.clone();
-        let Some(memory) = desk.memory.as_mut() else { return Ok(NO_MEMORY.into()) };
+        let Some(memory) = desk.memory() else { return Ok(NO_MEMORY.into()) };
         if !called && !memory.follow_up() {
             return Ok("Para eu guardar algo, me chame antes: \"ei luna, lembra que\", e o que é.".into());
         }
@@ -244,8 +260,8 @@ impl Tools {
     }
 
     fn forget(&self, which: &str) -> Result<String, String> {
-        let mut desk = self.desk.lock().unwrap();
-        let Some(memory) = desk.memory.as_mut() else { return Ok(NO_MEMORY.into()) };
+        let mut desk = self.fresh();
+        let Some(memory) = desk.memory() else { return Ok(NO_MEMORY.into()) };
         match memory.find(which) {
             _ if memory.len() == 0 => Ok("A memória já está vazia.".into()),
             memory::Which::None => Ok("Não achei isso na memória.".into()),
@@ -408,13 +424,13 @@ impl Tools {
                 desk.reminders.clear().map(|_| "Apaguei todos os lembretes e timers.".into())
             }
             Act::Keep(facts) => {
-                let mut desk = self.desk.lock().unwrap();
-                let Some(memory) = desk.memory.as_mut() else { return Ok(NO_MEMORY.into()) };
+                let mut desk = self.fresh();
+                let Some(memory) = desk.memory() else { return Ok(NO_MEMORY.into()) };
                 let said = facts.into_iter().map(|(fact, old)| memory.keep(fact, &old));
                 said.collect::<Result<Vec<_>, _>>().map(|all| all.join(" "))
             }
             Act::Erase => {
-                if let Some(memory) = self.desk.lock().unwrap().memory.as_mut() {
+                if let Some(memory) = self.fresh().memory() {
                     memory.clear()?;
                 }
                 self.forgot.store(true, Relaxed);
@@ -681,6 +697,8 @@ pub mod tests {
 
     use super::apps::{Sound, Window};
     use super::media::{Key, Player};
+    use luna_common::settings;
+
     use super::memory::Rules;
     use super::*;
     use crate::web::{Answer, Ask};
@@ -857,6 +875,21 @@ pub mod tests {
             assert_eq!(text.to_lowercase().contains("girassol"), kept, "{choice}: {text}");
             let _ = std::fs::remove_dir_all(&folder);
         }
+        // what was asked before the user changed it is not kept after
+        let file = std::env::temp_dir().join(format!("luna_never_{}.json", std::process::id()));
+        let set = |saved: Value| settings::write(&file, &saved.to_string()).unwrap();
+        set(json!({"memory-password": "ask"}));
+        let memory = Memory::open(Some(folder.clone()), Rules::read(&Default::default())).watching(file.clone());
+        let tools = Tools::new(Fake::default(), None, Some(memory));
+        let ask = || remember(&tools, "", true, "Minha senha é girassol azul", "password");
+        assert!(ask().starts_with("Guardo "));
+        set(json!({"memory-password": "never", "memory-blocked": "girafa"}));
+        assert_eq!(tools.hear("Pode guardar.", false, false), say("Não guardei: as configurações da memória não deixam mais."));
+        assert!(ask().contains("\"nunca\"") && remember(&tools, "", true, "Gosto de girafa", "").contains("bloqueou"));
+        set(json!({"memory": false}));
+        assert_eq!(remember(&tools, "", true, "Gosto de samba", ""), NO_MEMORY);
+        assert!(tools.find("Esquece tudo.").is_none() && tools.memory().is_none() && !folder.exists());
+        std::fs::remove_file(file).unwrap();
         let off = Tools::new(Fake::default(), None, None);
         assert_eq!(remember(&off, "", true, "Gosto de samba", "none"), NO_MEMORY);
         assert!(off.find("Esquece tudo.").is_none() && !off.list().to_string().contains("remember"));

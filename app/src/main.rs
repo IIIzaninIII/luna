@@ -1,5 +1,5 @@
 //! Luna — the window of the assistant. It downloads the models and llama.cpp, starts and stops `luna_brain` (which opens
-//! `luna_engine`), shows what was said and answered, and changes the settings (settings.json, which `luna_engine --mic`
+//! `luna_engine`), shows what was said and answered, and changes the memory and the settings (settings.json, which `luna_engine --mic`
 //! and `luna_brain` read when they open, and names.txt).
 //!
 //!   Luna [--lang en|pt]      (default: Portuguese if Windows is in Portuguese, else English)
@@ -8,6 +8,7 @@
 
 mod engine;
 mod luna_tab;
+mod memory_tab;
 mod models;
 mod settings_tab;
 mod spotify;
@@ -23,6 +24,7 @@ use eframe::egui::{self, Button, CentralPanel, Color32, Panel, ScrollArea, Ui};
 use engine::Engine;
 use luna_common::llms::{self, LLMS, Wrong, llama};
 use luna_common::settings::AUTO;
+use memory_tab::MemoryTab;
 use models::{Download, Failure, MODELS, What, installed, suggested};
 use spotify::Spotify;
 use state::State;
@@ -31,6 +33,7 @@ use texts::Language;
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Luna,
+    Memory,
     Settings,
 }
 
@@ -62,6 +65,7 @@ struct App {
     failure: Option<Failure>,
     has_visual_cpp: bool,
     spotify: Spotify,
+    memory: MemoryTab,
     closing: bool,
 }
 
@@ -85,6 +89,7 @@ impl App {
             machine: None,
             looking: (!cfg!(test)).then(|| look_at_machine(ctx.clone())),
             more_models: false,
+            memory: MemoryTab::new(&home),
             home,
             state,
             mics: Vec::new(),
@@ -248,6 +253,7 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Luna, "Luna");
+                ui.selectable_value(&mut self.tab, Tab::Memory, self.lang.pick("Memory", "Memória"));
                 ui.selectable_value(&mut self.tab, Tab::Settings, self.lang.pick("Settings", "Configurações"));
             });
             ui.add_space(4.0);
@@ -257,11 +263,11 @@ impl App {
         }
         CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Luna => self.luna(ui),
-            Tab::Settings => {
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            tab => {
+                ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(ui, |ui| {
                     // room for the scroll bar
                     let room = egui::Margin { right: 14, ..Default::default() };
-                    egui::Frame::NONE.inner_margin(room).show(ui, |ui| self.settings(ui));
+                    egui::Frame::NONE.inner_margin(room).show(ui, |ui| if tab == Tab::Memory { self.memory(ui) } else { self.settings(ui) });
                 });
             }
         });
@@ -385,6 +391,15 @@ mod tests {
             })
         }
 
+        /// In a menu, which is drawn over the rest.
+        fn choose(&mut self, text: &str) {
+            let all = self.shapes.iter().rev().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() / 2.0),
+                _ => None,
+            });
+            self.click_at(all.unwrap_or_else(|| panic!("no {text}")));
+        }
+
         fn click(&mut self, text: &str) {
             let pos = self.find(text).unwrap_or_else(|| panic!("no {text}"));
             self.click_at(pos);
@@ -459,6 +474,128 @@ mod tests {
             assert!(vault::read(NAME).is_none() && s.find(connect).is_some());
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// All of it invented, and with no brain open.
+    #[test]
+    fn what_luna_knows() {
+        use luna_common::memory::{Fact, Store};
+        for lang in [Language::Portuguese, Language::English] {
+            let say = |en, pt| lang.pick(en, pt);
+            let folder = std::env::temp_dir().join(format!("luna_tab_{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut brain = Store::open(Some(folder.join("memory")));
+            let fact = |subject, mark, text: &str| {
+                Fact { subject, mark, day: "2026-12-26".into(), text: text.into(), before: None }
+            };
+            let long = "Gosto de passear no parque da cidade inventada aos domingos de manhã, quando não chove, com uma garrafa de \
+                        água, um livro e o cachorro da vizinha";
+            brain.change(|f| f.extend([
+                fact(0, None, "Trabalho na Padaria Lagoa"),
+                fact(0, Some(3), "Tenho alergia a amendoim"),
+                fact(1, Some(6), "Minha irmã se chama Clara Inventada"),
+                fact(2, None, long),
+            ])).unwrap();
+            let ctx = egui::Context::default();
+            let mut s = Screen { app: App::new(lang, folder.clone(), &ctx), ctx, shapes: vec![], time: 0.0 };
+            s.frame(vec![]);
+            s.click(say("Memory", "Memória"));
+            let fits = |s: &Screen| {
+                for shape in &s.shapes {
+                    if let Shape::Text(t) = &shape.shape {
+                        assert!(t.pos.x + t.galley.size().x < 610.0, "{}", t.galley.text());
+                    }
+                }
+            };
+            fits(&s);
+            let looked = |s: &mut Screen| {
+                std::thread::sleep(std::time::Duration::from_millis(1100));
+                s.frame(vec![]);
+                s.frame(vec![]);
+            };
+            let texts = |s: &Screen| s.app.memory_facts();
+            let about = [say("2026-12-26", "26/12/2026"), say("sensitive: Health", "sensível: Saúde")].join(" · ");
+            assert!(s.find(&about).is_some() && s.find(long).is_some());
+
+            // corrected, and back
+            let write = |s: &mut Screen, old: &str, new: &str| {
+                let place = s.find(old).unwrap();
+                s.click_at(place);
+                let all = Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+                s.frame(vec![all]);
+                s.frame(vec![Event::Text(new.into())]);
+                s.frame(vec![]);
+                s.click(say("Save correction", "Salvar correção"));
+            };
+            let correct = say("Correct", "Corrigir");
+            s.click(correct);
+            write(&mut s, "Trabalho na Padaria Lagoa", "Minha senha é girassol");
+            assert!(texts(&s).contains(&"Trabalho na Padaria Lagoa".into()), "{:?}", texts(&s));
+            fits(&s);
+            write(&mut s, "Minha senha é girassol", "Trabalho no Mercado Rio Claro.");
+            assert!(brain.refresh().unwrap() && brain.facts().iter().any(|f| f.text == "Trabalho no Mercado Rio Claro"));
+            assert!(s.find(say("before: \"Trabalho na Padaria Lagoa\"", "antes: \"Trabalho na Padaria Lagoa\"")).is_some());
+            s.click(say("Go back", "Voltar"));
+            assert!(texts(&s).contains(&"Trabalho na Padaria Lagoa".into()));
+            // deleted, and back
+            let delete = say("Delete", "Apagar");
+            s.click(delete);
+            assert_eq!(texts(&s).len(), 3);
+            fits(&s);
+            s.click(say("Undo", "Desfazer"));
+            assert_eq!(texts(&s).len(), 4);
+            // Luna keeps something while the window is open
+            brain.change(|f| f.push(fact(2, None, "Gosto de samba"))).unwrap();
+            looked(&mut s);
+            assert!(s.find("Gosto de samba").is_some());
+
+            // what is there when its kind becomes "never"
+            let saved = || luna_common::settings::read(&folder.join("settings.json")).unwrap().unwrap_or_default();
+            let row = |s: &Screen, text: &str| Pos2::new(450.0, s.find(text).unwrap().y);
+            let place = row(&s, say("Health", "Saúde"));
+            s.click_at(place);
+            s.choose(say("Never", "Nunca"));
+            assert_eq!(saved()["memory-health"], "never");
+            assert!(s.find("• Tenho alergia a amendoim").is_some());
+            s.click(say("Leave them", "Deixar"));
+            assert_eq!(texts(&s).len(), 5);
+            let place = row(&s, say("Other people", "Outras pessoas"));
+            s.click_at(place);
+            s.choose(say("Never", "Nunca"));
+            s.click(say("Delete them", "Apagar estes"));
+            assert!(texts(&s).len() == 4 && !texts(&s).iter().any(|t| t.contains("Clara")));
+            // what is kept as common text is asked about
+            for (answer, then) in [(say("Cancel", "Cancelar"), None), (say("Allow", "Liberar"), Some("keep"))] {
+                let place = row(&s, say("Passwords and codes", "Senhas e códigos"));
+                s.click_at(place);
+                s.choose(say("Keep", "Guardar"));
+                s.click(answer);
+                assert_eq!(saved().get("memory-password").and_then(Value::as_str), then);
+            }
+            // a word
+            let place = s.find(say("a word or a name", "uma palavra ou um nome")).unwrap();
+            s.click_at(place);
+            s.frame(vec![Event::Text("Samba".into())]);
+            s.frame(vec![]);
+            s.click(say("Block", "Bloquear"));
+            assert!(saved()["memory-blocked"] == "Samba" && s.find("• Gosto de samba").is_some());
+            s.click(say("Delete them", "Apagar estes"));
+            assert_eq!(texts(&s).len(), 3);
+            s.click("Samba  ×");
+            assert!(saved().get("memory-blocked").is_none());
+
+            s.click(say("Use the memory", "Usar a memória"));
+            assert_eq!(saved()["memory"], false);
+            assert!(!s.app.state.changed());
+            s.click(say("Delete everything...", "Apagar tudo..."));
+            s.click(say("Cancel", "Cancelar"));
+            assert_eq!(texts(&s).len(), 3);
+            s.click(say("Delete everything...", "Apagar tudo..."));
+            s.click(say("Delete everything", "Apagar tudo"));
+            assert!(texts(&s).is_empty() && s.find(say("Nothing yet.", "Nada ainda.")).is_some());
+            assert!(brain.refresh().unwrap() && brain.facts().is_empty());
+            std::fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     #[test]

@@ -1730,6 +1730,7 @@ name = "luna_common"
 version = "0.1.0"
 dependencies = [
  "ort",
+ "regex",
  "serde_json",
  "windows-sys 0.61.2",
 ]

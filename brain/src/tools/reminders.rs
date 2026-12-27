@@ -1,6 +1,7 @@
 //! Reminders and timers: which there are, and how to say them. They go to a file at each change, so that they outlive a
 //! fall and a restart of the computer.
 
+pub use luna_common::text::capital;
 use std::path::{Path, PathBuf};
 
 use luna_common::{note, process};
@@ -250,11 +251,6 @@ fn read(bytes: &[u8]) -> Option<Vec<Reminder>> {
 fn tidy(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     text.trim_end_matches(['.', ',', ';', ':', '!']).chars().take(200).collect()
-}
-
-pub fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default() + letters.as_str()
 }
 
 #[cfg(test)]

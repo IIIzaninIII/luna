@@ -7,25 +7,7 @@ use serde_json::{Value, json};
 
 use crate::llm::Call;
 use crate::tools::{self, apps};
-
-/// Lower case, no accents, no punctuation.
-pub fn plain(text: &str) -> String {
-    let letter = |c| match c {
-        'à'..='å' => 'a',
-        'ç' => 'c',
-        'è'..='ë' => 'e',
-        'ì'..='ï' => 'i',
-        'ñ' => 'n',
-        'ò'..='ö' => 'o',
-        'ù'..='ü' => 'u',
-        'a'..='z' | '0'..='9' | '%' => c,
-        _ => ' ',
-    };
-    // an accent may also come after its letter
-    let text = text.to_lowercase();
-    let letters: String = text.chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).map(letter).collect();
-    letters.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+pub use luna_common::text::plain;
 
 /// The number, in digits or, as the engine writes the small ones, in words, up to a hundred.
 pub fn number(said: &str) -> Option<u32> {

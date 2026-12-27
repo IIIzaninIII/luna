@@ -58,6 +58,10 @@ impl State {
         self.values[key].as_str().unwrap_or_default()
     }
 
+    pub fn saved(&self) -> &Map<String, Value> {
+        &self.saved.0
+    }
+
     /// As in the file: what the engine reads, and not what is being changed.
     pub fn saved_flag(&self, key: &str) -> bool {
         self.saved.0[key].as_bool().unwrap_or_default()
@@ -91,9 +95,9 @@ impl State {
         settings::write(&self.folder.join("settings.json"), &(text + "\n"))
     }
 
-    /// The settings, but not the names, which have no default.
+    /// The settings, but not the names, which have no default, nor those of the memory, which has its own tab.
     pub fn restore(&mut self) {
-        self.values.extend(defaults());
+        self.values.extend(defaults().into_iter().filter(|(key, _)| !key.starts_with("memory")));
     }
 
     pub fn changed(&self) -> bool {
@@ -157,6 +161,11 @@ mod tests {
         let (mut s, _) = State::open(d.clone());
         s.values.insert("keep".into(), 7.into());
         s.save_one("stt-model", "cohere-nano-int8".into()).unwrap();
+        s.save_one("memory-health", "never".into()).unwrap();
+        s.restore();
+        assert_eq!(s.text("memory-health"), "never");
+        s.values.insert("keep".into(), 7.into());
+        s.values.insert("stt-model".into(), "cohere-nano-int8".into());
         assert!(s.changed() && s.saved_text("stt-model") == "cohere-nano-int8" && s.text("stt-model") == "cohere-nano-int8");
         assert!(settings::read(&d.join("settings.json")).unwrap().unwrap().get("keep").is_none());
         std::fs::remove_dir_all(d).unwrap();
