@@ -603,6 +603,46 @@ pub fn after(before: &[Value], text: &str) -> Option<Call> {
     Some(("volume".into(), args))
 }
 
+/// What is only about the memory. The rest of it needs the model, to know what the fact is.
+pub fn memory(text: &str) -> Option<Call> {
+    static MEMORY: LazyLock<[(Regex, &str, Value); 3]> = LazyLock::new(|| {
+        let what =
+            "(voce|vc) (ja )?(sabe|lembra|guardou|conhece)( tudo)? (sobre|de) mim|(tem|esta|ta) (guardado )?na (sua )?memoria";
+        [
+            (format!("(me )?((diz|fala|conta) )?(tudo )?o que (e que )?({what})"), "recall", json!({"about": ""})),
+            ("(pode )?(esquece|esqueca) isso( que eu (disse|falei))?".into(), "forget", json!({"which": "last"})),
+            (
+                "(esquece|esqueca) tudo|(esquece|esqueca|apaga|apague) (tudo (o )?que (voce )?(sabe|guardou)( (sobre|de) mim)?|(toda )?a (sua )?memoria)".into(),
+                "forget",
+                json!({"which": "all"}),
+            ),
+        ]
+        .map(|(p, tool, args)| (Regex::new(&format!("^({p})$")).unwrap(), tool, args))
+    });
+    let said = asked(text);
+    MEMORY.iter().find(|m| m.0.is_match(&said)).map(|(_, tool, args)| (tool.to_string(), args.clone()))
+}
+
+/// "Lembra que eu tenho um gato": what is clearly to be kept, if the model does something else with it.
+pub fn remember(text: &str) -> Option<Call> {
+    static REMEMBER: LazyLock<Regex> = LazyLock::new(|| {
+        let ask = "(lembr[ae]|guard[ae]|anot[ae]|não (se )?esque[cç][ae])( aí| isso)?( na memória)?";
+        // "lembra que eu te falei dele" is a question, even with no mark of one
+        Regex::new(&format!("(?i)^(ei,? )?(luna,? )?(por favor,? )?{ask}:? (de )?que (?<fact>[^?]+)$")).unwrap()
+    });
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new("^(eu )?(ja )?(te )?(falei|disse|contei|pedi)").unwrap());
+    let found = REMEMBER.captures(text.trim())?;
+    let fact = &found["fact"];
+    (!TOLD.is_match(&plain(fact))).then(|| ("remember".into(), json!({"fact": fact, "subject": "user", "kind": "none"})))
+}
+
+/// Reading the memory is not keeping something in it.
+pub fn right_memory(text: &str, call: &mut Call) {
+    if let ("recall", Some(right)) = (call.0.as_str(), remember(text)) {
+        *call = right;
+    }
+}
+
 /// "O que você sabe fazer?". The model would answer with every tool it was told about, the ones that do not work yet too.
 pub fn about(text: &str) -> bool {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
@@ -616,6 +656,48 @@ pub fn about(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::talk;
+
+    #[test]
+    fn what_is_to_be_kept() {
+        for (text, right) in [
+            ("Lembra que eu tenho asma.", "eu tenho asma."),
+            ("Luna, guarda aí que a chave fica na gaveta.", "a chave fica na gaveta."),
+            ("Não esquece que eu sou canhoto.", "eu sou canhoto."),
+            ("Lembra que eu te falei do gato", ""),
+            ("Lembra que dia é hoje?", ""),
+            ("Me lembra que eu tenho prova.", ""),
+            ("Lembra de comprar pão.", ""),
+        ] {
+            let mut call: Call = ("recall".into(), json!({}));
+            right_memory(text, &mut call);
+            assert_eq!(call.1["fact"].as_str().unwrap_or_default(), right, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_memory() {
+        for (text, right) in [
+            ("O que você sabe sobre mim?", "recall "),
+            ("Me fala tudo o que você sabe de mim.", "recall "),
+            ("O que tem na sua memória?", "recall "),
+            ("Esquece isso.", "forget last"),
+            ("Luna, esquece tudo.", "forget all"),
+            ("Esquece tudo que você sabe sobre mim.", "forget all"),
+            ("Apaga a memória.", "forget all"),
+            // it may be the reminders
+            ("Apaga tudo.", ""),
+            ("Esquece.", ""),
+            ("Esquece, deixa pra lá.", ""),
+            ("Esquece que eu gosto de samba.", ""),
+            ("O que você sabe sobre samba?", ""),
+        ] {
+            let found = memory(text).map(|(tool, args)| {
+                let of = |key: &str| args[key].as_str().unwrap_or_default().to_string();
+                format!("{tool} {}{}", of("which"), of("about"))
+            });
+            assert_eq!(found.unwrap_or_default(), right, "{text}");
+        }
+    }
 
     #[test]
     fn the_last_of_an_album() {

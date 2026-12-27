@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::null;
 use std::time::{Duration, Instant};
 
@@ -19,37 +19,45 @@ use windows::Win32::UI::Shell::{
     SIGDN_PARENTRELATIVEPARSING, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
 };
 use windows::core::{BSTR, Interface, PWSTR, w};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HWND, INVALID_HANDLE_VALUE, LPARAM};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_SUCCESS, GetLastError, HWND, INVALID_HANDLE_VALUE, LPARAM, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_LOOP, SND_NODEFAULT};
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME,
-    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_DUPLICATE, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
 use windows_sys::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::Power::SetSuspendState;
 use windows_sys::Win32::System::Shutdown::{EWX_POWEROFF, EWX_REBOOT, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, OpenProcessToken,
+    PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows_sys::Win32::UI::Shell::{
     ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, Shell_NotifyIconW,
+    ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow,
-    GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE, IDI_INFORMATION, IsIconic,
-    IsWindowVisible, LoadIconW, PM_REMOVE, PeekMessageW, PostMessageW, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL,
-    SetForegroundWindow, ShowWindow, WM_CLOSE, WS_EX_TOOLWINDOW,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, FindWindowW, GW_OWNER, GWL_EXSTYLE, GetClassNameW,
+    GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE,
+    IDI_INFORMATION, IsIconic, IsWindowVisible, LoadIconW, PM_REMOVE, PeekMessageW, PostMessageW, SW_RESTORE,
+    SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
 
 use super::apps::{App, Sound, Window};
 use super::confirm::{Power, Yes};
 use super::media::{self, Key, Player};
+use super::notice;
 use super::volume::{self, Change};
 use crate::web::{self, Answer, Ask};
 
@@ -57,6 +65,10 @@ use crate::web::{self, Answer, Ask};
 const OPENS: Duration = Duration::from_secs(10);
 /// With no new window until then, it was already open.
 const THERE: Duration = Duration::from_secs(2);
+/// For the window of a program to stay in front.
+const SETTLES: Duration = Duration::from_secs(2);
+/// In milliseconds, for Windows to say whether it opened.
+const OPENED: u32 = 5_000;
 /// How long a program has to close, before it is said that it did not.
 const CLOSES: Duration = Duration::from_secs(3);
 /// A notification goes away with its icon, by the clock.
@@ -146,9 +158,23 @@ fn menu() -> windows::core::Result<Vec<App>> {
     Ok(out)
 }
 
-/// By the Explorer, and not from here: what this program opens ends with it, and has its environment.
+/// Not from here: what this program opens ends with it, and has its environment.
 /// `front`: or else behind what the user has there, if the program lets it.
-pub fn explorer(what: &str, front: bool) -> windows::core::Result<()> {
+pub fn explorer(what: &str, front: bool) -> Result<(), String> {
+    let how = if front { SW_SHOWNORMAL } else { SW_SHOWMINNOACTIVE };
+    match desktop() {
+        Ok(shell) => {
+            let none = VARIANT::default();
+            unsafe { shell.ShellExecute(&BSTR::from(what), &none, &none, &none, &VARIANT::from(how)) }
+                .map_err(|e| e.to_string())
+        }
+        // another program may be in the place of the Explorer
+        Err(_) => by_the_shell(what, how as u16).map_err(|e| e.to_string()),
+    }
+}
+
+/// What opens programs in the Explorer.
+fn desktop() -> windows::core::Result<IShellDispatch2> {
     com()?;
     unsafe {
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
@@ -156,14 +182,87 @@ pub fn explorer(what: &str, front: bool) -> windows::core::Result<()> {
         let desktop: IDispatch = windows.FindWindowSW(&VARIANT::from(0), &none, SWC_DESKTOP, &mut window, SWFO_NEEDDISPATCH)?;
         let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
         let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
-        let shell: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
-        shell.ShellExecute(
-            &BSTR::from(what),
-            &none,
-            &none,
-            &none,
-            &VARIANT::from(if front { SW_SHOWNORMAL } else { SW_SHOWMINNOACTIVE }),
-        )
+        background.cast::<IShellFolderViewDual>()?.Application()?.cast()
+    }
+}
+
+/// This program, which opens it and ends.
+fn opener() -> PathBuf {
+    let this = std::env::current_exe().unwrap_or_default();
+    // that of the tests only runs tests: the program has to be built before
+    if cfg!(test) { this.ancestors().nth(5).unwrap().join("luna_brain.exe") } else { this }
+}
+
+/// What `--open` does.
+pub fn open_here(what: &str, front: bool) -> Result<(), String> {
+    com().map_err(|e| e.to_string())?;
+    let file = wide(what);
+    let mut ask: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    ask.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    (ask.fMask, ask.lpFile) = (SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, file.as_ptr());
+    ask.nShow = if front { SW_SHOWNORMAL } else { SW_SHOWMINNOACTIVE };
+    if unsafe { ShellExecuteExW(&mut ask) } == 0 { Err(std::io::Error::last_os_error().to_string()) } else { Ok(()) }
+}
+
+/// As if the program that shows the desktop had opened it, whichever that is.
+fn by_the_shell(what: &str, how: u16) -> std::io::Result<()> {
+    if what.contains('"') {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let ok = |done: i32| if done == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
+    let opener = opener();
+    let show = if how == SW_SHOWNORMAL as u16 { "front" } else { "back" };
+    let mut line = wide(&format!("\"{}\" --open \"{what}\" {show}", opener.display()));
+    let opener = wide(&opener.display().to_string());
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &mut pid);
+        let shell = OpenProcess(PROCESS_CREATE_PROCESS, 0, pid);
+        if shell.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let (mut token, mut environment) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // room for one attribute, aligned
+        let (mut list, mut size) = ([0usize; 16], size_of::<[usize; 16]>());
+        let attributes = list.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
+        let done = (|| {
+            ok(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token))?;
+            ok(CreateEnvironmentBlock(&mut environment, token, 0))?;
+            ok(InitializeProcThreadAttributeList(attributes, 1, 0, &mut size))?;
+            let parent = PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize;
+            let (value, n) = (&raw const shell as *const c_void, size_of_val(&shell));
+            ok(UpdateProcThreadAttribute(attributes, 0, parent, value, n, std::ptr::null_mut(), null()))?;
+            let mut start: STARTUPINFOEXW = std::mem::zeroed();
+            start.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            start.lpAttributeList = attributes;
+            let mut opened: PROCESS_INFORMATION = std::mem::zeroed();
+            ok(CreateProcessW(
+                opener.as_ptr(),
+                line.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                environment,
+                null(),
+                &start.StartupInfo,
+                &mut opened,
+            ))?;
+            // one that takes longer is asking the user something
+            let (ended, mut code) = (WaitForSingleObject(opened.hProcess, OPENED) == WAIT_OBJECT_0, 0);
+            GetExitCodeProcess(opened.hProcess, &mut code);
+            CloseHandle(opened.hThread);
+            CloseHandle(opened.hProcess);
+            if ended && code != 0 { Err(std::io::Error::other(format!("not opened: {what}"))) } else { Ok(()) }
+        })();
+        if !environment.is_null() {
+            DestroyEnvironmentBlock(environment);
+        }
+        if !token.is_null() {
+            CloseHandle(token);
+        }
+        CloseHandle(shell);
+        done
     }
 }
 
@@ -208,10 +307,15 @@ fn bring(app: &App, before: &[Window]) {
         let new = now.iter().find(|w| !before.iter().any(|b| b.handle == w.handle));
         let there = now.iter().find(|w| w.is_of(app)).filter(|_| start.elapsed() > THERE);
         if let Some(w) = new.or(there) {
-            // some do come by themselves
-            std::thread::sleep(Duration::from_millis(300));
-            if unsafe { GetForegroundWindow() } != w.handle as HWND {
-                to_front(w.handle as HWND);
+            // some do come by themselves, and what was in front may take its place back
+            let (end, mut stays) = (Instant::now() + SETTLES, 0);
+            while stays < 5 && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(100));
+                let there = unsafe { GetForegroundWindow() } == w.handle as HWND;
+                stays = if there { stays + 1 } else { 0 };
+                if !there && start.elapsed() > Duration::from_millis(300) {
+                    to_front(w.handle as HWND);
+                }
             }
             return;
         }
@@ -326,8 +430,18 @@ fn may_shut_down() -> Result<(), String> {
     }
 }
 
-/// A notification of Windows, for as long as this takes.
+/// Whether the taskbar is that of Windows, which is what shows its notifications.
+fn has_explorer() -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()), &mut pid) };
+    Path::new(&program(pid).0).file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"))
+}
+
+/// A notification, for as long as this takes.
 fn show(text: &str) {
+    if !has_explorer() {
+        return notice::show(text, SHOWN);
+    }
     unsafe {
         let window = CreateWindowExW(
             0,
@@ -400,7 +514,7 @@ impl Machine for Windows {
         let plain = app.id.contains("://") || app.id == app.file;
         let what = if plain { app.id.clone() } else { format!("shell:AppsFolder\\{}", app.id) };
         let (app, before) = (app.clone(), programs());
-        explorer(&what, front).map_err(|e| e.to_string())?;
+        explorer(&what, front)?;
         if front {
             std::thread::spawn(move || bring(&app, &before));
         }
@@ -501,36 +615,52 @@ impl Machine for Windows {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob};
+
     use super::super::apps;
     use super::*;
 
-    /// By the Explorer, with nothing to see: a script that writes who opened it, and whether it has what this one has.
+    /// With nothing to see: a script that writes who it is, and whether it has what this one has.
+    /// It is to have nothing of this one, nor to end with it.
     #[test]
     #[ignore = "it opens a program"]
     fn what_opens_a_program() {
         let folder = std::env::temp_dir().join(format!("luna_open_{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (script, out) = (folder.join("a.vbs"), folder.join("a.txt"));
-        let wmi = "GetObject(\"winmgmts:\").ExecQuery(\"SELECT * FROM Win32_Process WHERE Name='explorer.exe'\")";
+        let wmi = "GetObject(\"winmgmts:\").ExecQuery(\"SELECT * FROM Win32_Process WHERE Name='wscript.exe'\")";
         let text = format!(
             "Set f = CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"{}\")\r\n\
              Set e = CreateObject(\"WScript.Shell\").Environment(\"Process\")\r\n\
-             f.Write \"cargo=\" & e(\"CARGO\") & \" explorers=\" & {wmi}.Count\r\nf.Close\r\n",
-            out.display()
+             For Each p In {wmi}\r\nIf InStr(p.CommandLine, \"{}\") Then pid = p.ProcessId\r\nNext\r\n\
+             f.Write \"cargo=\" & e(\"CARGO\") & \" pid=\" & pid & \" end\"\r\nf.Close\r\nWScript.Sleep 2000\r\n",
+            out.display(),
+            script.display()
         );
+        let job = unsafe { CreateJobObjectW(null(), null()) };
+        assert_ne!(unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) }, 0);
         std::fs::write(&script, text).unwrap();
         let script = script.display().to_string();
         Windows { silent: true }.open(&App { name: "x".into(), id: script.clone(), file: script }, true).unwrap();
         let read = || std::fs::read_to_string(&out).unwrap_or_default();
         for _ in 0..100 {
-            if read().contains("explorers") {
+            if read().contains("end") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         println!("{:?}", read());
-        // cargo gives its own path to what it runs, and the Explorer knows nothing of it
-        assert!(read().starts_with("cargo= "));
+        // cargo gives its own path to what it runs, and the desktop knows nothing of it
+        let text = read();
+        assert!(text.starts_with("cargo= "));
+        let pid = text.split(['=', ' ']).nth(3).unwrap().parse().unwrap();
+        let mut with_this = 1;
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            assert_ne!(IsProcessInJob(process, job, &mut with_this), 0);
+            CloseHandle(process);
+        }
+        assert_eq!(with_this, 0, "it would end with this one");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

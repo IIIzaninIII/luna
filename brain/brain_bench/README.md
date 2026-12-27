@@ -24,6 +24,10 @@ Measured on 2026-12-24 and 25, on an RTX with 12 GB and 32 GB of RAM, with llama
   here too, once or twice in each round, and `score.py` does not see it, since it looks at the decision. `luna_brain` now
   gives it back what it was thinking before the tool (stuck in 1 of 15, and not in 11 of 14) and, if it gets stuck, says
   what came out of the tool.
+- **With a full long memory** (2026-12-27, 1 round, with the same 254 programs): `qwen4-35b` got 99.4%, half of the
+  decisions in 0.7 s and 95% of them in 1.5 s; `gemma-4-12b`, 97.5%, 2.1 s and 4.5 s. No undue action in either. Of the 26
+  of `memory_cases.jsonl`, 25 and 26. In the round before, "me lembra às oito" made both remind of a medicine that the memory
+  had for that hour, and `gemma-4-12b` got 94.4%: an hour alone now brings nothing from the memory.
 - `qwen3.8-flash-next` with reasoning is the best of all (99.7% in 2 rounds) and does not fit: it takes all the RAM,
   reads the SSD all the time, and half of its decisions take more than 3 s.
 - `qwen3.8-27b`, `muse-glimmer-1.5` and `mistral-5-nano` also get 98.8% (1 round), but take from 3 to 10 s.
@@ -146,6 +150,8 @@ The brain itself, with its own instructions and code, goes through the same case
 mkdir brain\brain_bench\out\brain-1
 target\release\luna_brain.exe --cases brain\brain_bench\cases.jsonl > brain\brain_bench\out\brain-1\qwen4-35b.jsonl
 # with the model for when there is little RAM: --cases brain\brain_bench\cases.jsonl small
+# with a full long memory, the invented one of memory.txt: --cases brain\brain_bench\cases.jsonl memory
+# and what is about it, which score.py does not read: --cases brain\brain_bench\memory_cases.jsonl memory
 ```
 
 and then `uv run python score.py --run brain-1`.

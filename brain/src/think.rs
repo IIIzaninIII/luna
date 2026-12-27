@@ -61,6 +61,7 @@ pub fn think(
         for call in &mut reply.calls {
             shortcut::for_spotify_to_know(text, call);
             shortcut::right_volume(text, call);
+            shortcut::right_memory(text, call);
         }
         let (calls, reasoning) = (reply.calls.clone(), reply.reasoning.clone());
         let text = spoken(&reply.text);

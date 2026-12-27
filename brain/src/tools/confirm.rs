@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::memory::Fact;
 use crate::shortcut::plain;
 
 /// After this long, the same words are a new request, and are asked about again.
@@ -27,6 +28,10 @@ pub enum Act {
     Power(Power, i64),
     /// All the reminders and timers.
     Forget,
+    /// What the user wants to be asked about before it is kept, and what each of them corrects.
+    Keep(Vec<(Fact, String)>),
+    /// All of the memory.
+    Erase,
 }
 
 impl Act {
@@ -38,6 +43,8 @@ impl Act {
             Act::Power(Power::Restart, _) => "reiniciar",
             Act::Power(Power::Sleep, _) => "suspender",
             Act::Forget => "apagar",
+            Act::Keep(_) => "guardar",
+            Act::Erase => "esquecer",
         }
     }
 
@@ -50,6 +57,9 @@ impl Act {
             Act::Power(Power::Restart, _) => ("reinici", "reinicie"),
             Act::Power(Power::Sleep, _) => ("suspend", "suspenda"),
             Act::Forget => ("apag", "apague"),
+            Act::Keep(_) => ("guard", "guarde"),
+            // "esquece isso" is also how people give up
+            Act::Erase => return said == word || said == "esqueca",
         };
         let now = if word.ends_with("er") { "e" } else { "a" };
         said == word || said == other || said.strip_prefix(root) == Some(now)
@@ -62,6 +72,8 @@ impl Act {
             Act::Close(Some(names)) => names.iter().any(|n| plain(n).split(' ').any(|w| w == said)),
             Act::Power(..) => ["computador", "pc", "maquina"].contains(&said),
             Act::Forget => ["tudo", "todos", "lembretes", "timers"].contains(&said),
+            Act::Keep(_) => ["memoria"].contains(&said),
+            Act::Erase => ["tudo", "memoria"].contains(&said),
         }
     }
 }
@@ -111,6 +123,9 @@ impl Waiting {
         const NO: [&str; 9] = ["nao", "cancela", "cancelar", "deixa", "esquece", "espera", "para", "desisto", "melhor"];
         let said = plain(text);
         let words: Vec<&str> = said.split_whitespace().collect();
+        if self.act == Act::Erase && words == ["esquece", "tudo"] {
+            return Said::Almost;
+        }
         // wherever it is: "pode fechar não"
         if words.contains(&"nao") || words.first().is_some_and(|w| NO.contains(w)) {
             return Said::No;
@@ -190,6 +205,8 @@ mod tests {
             Act::Power(Power::Restart, 0),
             Act::Power(Power::Sleep, 0),
             Act::Forget,
+            Act::Keep(Vec::new()),
+            Act::Erase,
         ];
         for act in &acts {
             assert!(is_question(&how(act)));
@@ -208,8 +225,15 @@ mod tests {
             (&acts[4], "Suspende."),
             (&acts[5], "Apaga tudo."),
             (&acts[1], "Feche."),
+            (&acts[6], "Pode guardar isso."),
+            (&acts[7], "Pode esquecer tudo."),
         ] {
             assert_eq!(said(act, text), "yes", "{text}");
+        }
+        for (text, right) in
+            [("Esquece.", "no"), ("Esquece isso.", "no"), ("Esquece tudo.", "almost"), ("Pode apagar.", "other")]
+        {
+            assert_eq!(said(&acts[7], text), right, "{text}");
         }
     }
 }

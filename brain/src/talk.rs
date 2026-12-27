@@ -11,9 +11,9 @@ use crate::persona::instructions;
 
 /// After this long with nothing said, it is another conversation.
 const OVER: Duration = Duration::from_secs(10 * 60);
-/// About 2000 tokens, of the 8 thousand that the model has for everything: the instructions, the tools and the names of the
-/// programs take more than 4, and what it thinks up to 1.
-const MOST: usize = 8_000;
+/// About 1700 tokens, of the 8 thousand that the model has for everything: the instructions, the tools and the names of the
+/// programs take more than 4, a full memory up to 1.1, and what it thinks up to 1.
+const MOST: usize = 6_000;
 
 pub fn user(text: &str) -> Value {
     json!({"role": "user", "content": text})
@@ -41,6 +41,20 @@ pub fn called(calls: &[Call], results: &[&str], text: &str) -> Vec<Value> {
     out
 }
 
+/// The instructions, what is always known, and the conversation. The memory is not in the instructions because the tools come
+/// after them, and all of it would be read again at each new fact.
+pub fn with_memory(mut messages: Vec<Value>, memory: Option<String>) -> Vec<Value> {
+    if let Some(memory) = memory {
+        messages.splice(1..1, [user(&memory), luna("Certo.")]);
+    }
+    messages
+}
+
+/// What the user said, the last one first.
+pub fn said(messages: &[Value]) -> Vec<String> {
+    messages.iter().rev().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str()).map(String::from).collect()
+}
+
 pub struct Talk {
     instructions: String,
     /// What was said, what was done and what was answered, each time.
@@ -50,13 +64,13 @@ pub struct Talk {
 
 impl Default for Talk {
     fn default() -> Talk {
-        Talk::new("")
+        Talk::new("", false)
     }
 }
 
 impl Talk {
-    pub fn new(persona: &str) -> Talk {
-        Talk { instructions: instructions(persona), exchanges: Vec::new(), last: None }
+    pub fn new(persona: &str, memory: bool) -> Talk {
+        Talk { instructions: instructions(persona, memory), exchanges: Vec::new(), last: None }
     }
 
     /// The instructions and the conversation until now.
@@ -66,6 +80,10 @@ impl Talk {
         }
         let first = json!({"role": "system", "content": self.instructions});
         std::iter::once(first).chain(self.exchanges.iter().flatten().cloned()).collect()
+    }
+
+    pub fn clear(&mut self) {
+        self.exchanges.clear();
     }
 
     pub fn add(&mut self, exchange: Vec<Value>) {

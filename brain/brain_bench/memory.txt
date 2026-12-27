@@ -1,0 +1,56 @@
+user	none	Me chamo Beto Inventado
+user	none	Moro em Vila Imaginária
+user	none	Trabalho no Mercado Rio Claro, na padaria
+user	none	Nasci em 14 de março de 1990
+people	others	Minha irmã se chama Clara Inventada
+people	others	Minha mãe se chama Dora Inventada
+people	others	Meu melhor amigo é o Gal Inventado
+people	others	O aniversário da Clara é em 9 de maio
+people	none	Meu gato se chama Bolota
+people	none	Minha cachorra se chama Farofa
+tastes	none	Gosto de café sem açúcar
+tastes	none	Gosto de samba e de choro
+tastes	none	Não gosto de coentro
+tastes	none	Meu filme favorito é O Farol de Papel
+tastes	none	Prefiro respostas curtas de manhã
+tastes	none	Gosto de jogar xadrez aos domingos
+tastes	none	Minha cor favorita é verde
+tastes	none	Torço para o Lagoa Futebol Clube
+tastes	none	Minha comida favorita é nhoque
+tastes	none	Gosto de ler histórias de detetive
+user	health	Tenho alergia a amendoim
+user	health	Tomo remédio para pressão às oito da noite
+user	money	Meu salário cai no dia 5
+user	address	Moro na Rua das Pedras Inventadas, 12
+routine	none	Acordo às seis e meia nos dias de semana
+routine	none	Vou à academia na segunda e na quarta
+routine	none	Faço feira no sábado de manhã
+routine	none	Estudo violão na terça à noite
+routine	none	Levo a Farofa para passear às sete da noite
+routine	none	Almoço ao meio-dia e meia
+routine	none	Faço backup do computador no primeiro dia do mês
+routine	none	Molho as plantas na quinta
+projects	none	Estou construindo uma estante de madeira
+projects	none	A estante vai ter cinco prateleiras de pinho
+projects	none	Estou escrevendo um livro chamado Vento na Lagoa
+projects	none	O livro já tem doze capítulos
+projects	none	Quero aprender italiano até o fim de 2027
+projects	none	Estou juntando peças para montar um computador novo
+projects	none	A placa-mãe do computador novo já chegou
+projects	none	Vou pintar o quarto de azul em fevereiro
+projects	none	Estou organizando um campeonato de xadrez no bairro
+projects	none	O campeonato de xadrez vai ser em abril
+projects	none	Meu blog se chama Papo de Padaria
+projects	none	Quero reformar a bicicleta vermelha
+projects	none	A bicicleta precisa de um pneu novo aro 26
+projects	none	Estou fazendo um curso de fotografia pela manhã
+routine	none	Leio um pouco antes de dormir
+routine	none	Ligo para os meus tios no domingo à noite
+routine	none	Troco o filtro da água a cada seis meses
+routine	none	Tomo banho antes do jantar
+projects	none	O curso de fotografia termina em junho
+projects	none	Quero expor as minhas fotos na biblioteca do bairro
+projects	none	Vou plantar tomates na varanda na primavera
+projects	none	Estou aprendendo a fazer pão de fermentação natural
+projects	none	O computador novo vai ser usado para editar fotos
+projects	none	Quero visitar a Serra do Papel nas férias

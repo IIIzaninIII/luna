@@ -13,11 +13,17 @@ const MANNERS: [(&str, &str); 4] = [
     ("formal", "formal e neutra, educada e impessoal. Sem gírias, brincadeiras nem intimidade."),
 ];
 
-/// `persona`: as in settings.json.
-pub fn instructions(persona: &str) -> String {
+/// `persona`: as in settings.json. `memory`: whether it is on.
+pub fn instructions(persona: &str, memory: bool) -> String {
     let manner = MANNERS.iter().find(|m| m.0 == persona).unwrap_or(&MANNERS[0]).1;
-    format!("{RULES}{manner} Só texto simples, sem listas, símbolos ou emojis.")
+    let rules = if memory { RULES.replace(ONLY_THIS, WITH_MEMORY) } else { RULES.into() };
+    format!("{rules}{manner} Só texto simples, sem listas, símbolos ou emojis.")
 }
+
+const ONLY_THIS: &str = "- Você só lembra desta conversa, dos últimos minutos.";
+const WITH_MEMORY: &str = "\
+- Você lembra desta conversa e do que está em [memória], que o usuário contou. Use só o que responde à pergunta. Se não está \
+lá, diga que não sabe.";
 
 const RULES: &str = "\
 Você é a Luna, assistente de voz em português do Brasil, no computador do usuário. Você recebe a transcrição do que foi \
@@ -58,9 +64,15 @@ mod tests {
     fn every_one_of_the_settings() {
         let Kind::Choice(first, all) = BRAIN[0].1 else { panic!() };
         assert_eq!(all, MANNERS.map(|m| m.0));
-        assert!(instructions(first).ends_with("Jeito de falar: calorosa e direta. Só texto simples, sem listas, símbolos ou emojis."));
+        let instructions = |persona| super::instructions(persona, false);
+        assert!(
+            instructions(first)
+                .ends_with("Jeito de falar: calorosa e direta. Só texto simples, sem listas, símbolos ou emojis.")
+        );
         for one in all {
             assert!(instructions(one).starts_with(RULES) && (*one == first || instructions(one) != instructions(first)));
         }
+        let with = super::instructions(first, true);
+        assert!(with.contains(WITH_MEMORY) && !with.contains(ONLY_THIS));
     }
 }

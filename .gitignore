@@ -7,6 +7,8 @@ commands/
 /settings.json
 # and what they asked Luna to remind them of
 /reminders.json*
+# and what they told her
+/memory/
 # their names until 2026-12-24
 comandos/
 nomes.txt

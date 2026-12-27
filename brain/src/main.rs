@@ -51,6 +51,7 @@ use llm::{Address, Call};
 use server::{Wish, open_ear};
 use talk::Talk;
 use tools::machine::Windows;
+use tools::memory::{Memory, Rules};
 use tools::{Tick, Tools};
 
 /// How long the engine listens after an answer, with no "ei luna".
@@ -85,6 +86,15 @@ enum Next {
     Think,
 }
 
+/// Adds it to the conversation, which forgets what the memory has just forgotten.
+fn add(exchange: Vec<Value>, talk: &Mutex<Talk>, tools: &Tools) {
+    let mut talk = talk.lock().unwrap();
+    if tools.forgot() {
+        talk.clear();
+    }
+    talk.add(exchange);
+}
+
 /// What needs no model.
 fn settle(heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Next {
     let (text, unsure, follow_up) = match heard {
@@ -96,7 +106,7 @@ fn settle(heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Next {
     };
     // no model has a say in it
     if let tools::Heard::Say(said) = tools.hear(text, unsure, follow_up) {
-        talk.lock().unwrap().add(vec![talk::user(text), talk::luna(&said)]);
+        add(vec![talk::user(text), talk::luna(&said)], talk, tools);
         return Next::Say(said);
     }
     // it may be the TV
@@ -117,13 +127,13 @@ fn settle(heard: &Heard, talk: &Mutex<Talk>, tools: &Tools) -> Next {
 
 /// Does what was asked for with no model, which reads of it later, and gives what to say.
 fn alone(text: &str, call: Call, talk: &Mutex<Talk>, tools: &Tools) -> String {
-    tools.begin();
+    tools.begin(vec![text.into()], false);
     let said = act(&call, |c| tools.call(c));
     let mut exchange = vec![talk::user(text)];
     let read = tools::kept(&call.0, &said).to_string();
     exchange.extend(talk::called(&[call], &[&read], ""));
     exchange.push(talk::luna(&read));
-    talk.lock().unwrap().add(exchange);
+    add(exchange, talk, tools);
     said
 }
 
@@ -142,20 +152,23 @@ fn ask(
     talk: &Mutex<Talk>,
     tools: &Tools,
 ) -> Result<Option<String>, bool> {
-    let Heard::Ask { text, .. } = heard else { return Ok(None) };
+    let Heard::Ask { text, follow_up, .. } = heard else { return Ok(None) };
     let mut done = false;
     let start = Instant::now();
     let before = talk.lock().unwrap().messages();
-    let now: &[&str] = if tools.ringing().0 { &[RINGING] } else { &[] };
+    let said = [vec![text.clone()], talk::said(&before)].concat();
+    let before = talk::with_memory(before, tools.memory());
+    let about = tools.remembers(text);
+    let now: Vec<&str> = tools.ringing().0.then_some(RINGING).into_iter().chain(about.as_deref()).collect();
     let thought = think::think(
         before,
-        &heard.with_notes(now, model.1),
+        &heard.with_notes(&now, model.1),
         text,
         heard.music(),
         &mut |messages| llm::chat(model.0, messages, list),
         &mut |call| {
             if !std::mem::replace(&mut done, true) {
-                tools.begin();
+                tools.begin(said.clone(), !follow_up);
             }
             act(call, |c| tools.call_for_model(c))
         },
@@ -170,7 +183,7 @@ fn ask(
                 note!("{} the model failed after a tool: {e}", process::now());
             }
             if t.answer.is_some() {
-                talk.lock().unwrap().add(t.exchange);
+                add(t.exchange, talk, tools);
             }
             Ok(t.answer)
         }
@@ -281,7 +294,8 @@ fn thinker(
     tools: Arc<Tools>,
     (wish, idle): (Wish, Option<Duration>),
 ) -> Result<(), String> {
-    let first = [talk.lock().unwrap().messages(), vec![talk::user("Oi.")]].concat();
+    let first = talk::with_memory(talk.lock().unwrap().messages(), tools.memory());
+    let first = [first, vec![talk::user("Oi.")]].concat();
     let mut keeper = Keeper::new(wish, idle, first, tools.clone(), ear);
     keeper.look(true)?;
     loop {
@@ -334,12 +348,15 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
     let name = text("llm");
     let wish = Wish { own: Llm::own(&name), name, memory: number("llm-memory-gb") };
     let idle = Some(number("llm-idle-min")).filter(|m| *m > 0.0).map(|m| Duration::from_secs_f64(m * 60.0));
-    let talk = Arc::new(Mutex::new(Talk::new(&text("persona"))));
+    let remembers = settings::value(&saved, "memory") == true;
+    let talk = Arc::new(Mutex::new(Talk::new(&text("persona"), remembers)));
     let orders = Arc::new(Orders::default());
     let ear = Arc::new(AtomicU32::new(0));
     // with the sound of a file, what is asked for ends with it
     let file: Option<PathBuf> = (live && listens).then(|| files::home().join("reminders.json"));
-    let tools = Arc::new(Tools::new(Windows::new(), file));
+    let folder = file.is_some().then(|| files::home().join("memory"));
+    let memory = remembers.then(|| Memory::open(folder, Rules::read(&saved)));
+    let tools = Arc::new(Tools::new(Windows::new(), file, memory));
     if live && listens {
         let (t, talk, orders) = (tools.clone(), talk.clone(), orders.clone());
         forever(move || clock(&t, &talk, &orders));
@@ -403,9 +420,12 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let end = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--version"] => return println!("luna_brain {}", env!("CARGO_PKG_VERSION")),
-        ["--cases", file] => cases::run(file.as_ref(), false).map(|_| 0),
-        ["--cases", file, "small"] => cases::run(file.as_ref(), true).map(|_| 0),
+        ["--cases", file, ref how @ ..] if how.iter().all(|h| ["small", "memory"].contains(h)) => {
+            cases::run(file.as_ref(), how.contains(&"small"), how.contains(&"memory")).map(|_| 0)
+        }
         ["--spotify", client] => login::run(client),
+        // for another of these: see tools::machine::by_the_shell
+        ["--open", what, how] => tools::machine::open_here(what, how != "back").map(|_| 0),
         _ => run(args),
     };
     match end {
@@ -557,6 +577,42 @@ mod tests {
         drop(asked);
     }
 
+    /// Told, closed, opened and asked; and then forgotten, by the conversation too.
+    #[test]
+    fn what_was_told_outlives_a_restart() {
+        use crate::llm::tests::{delta, end, events, server};
+        let folder = std::env::temp_dir().join(format!("luna_told_{}", std::process::id()));
+        let args = json!({"fact": "Minha irmã se chama Clara Inventada", "subject": "people", "kind": "others"}).to_string();
+        let call = json!({"tool_calls": [{"index": 0, "function": {"name": "remember", "arguments": args}}]});
+        let text = |t: &str| events(&[delta(json!({"content": t})), end("stop")]);
+        let (address, asked) =
+            server(vec![events(&[delta(call), end("tool_calls")]), text("Clara Inventada."), text("Não sei.")]);
+        let open = || {
+            let memory = Memory::open(Some(folder.clone()), Rules::read(&Default::default()));
+            (Mutex::new(Talk::new("", true)), Tools::new(tools::tests::Fake::default(), None, Some(memory)))
+        };
+        let heard = |text: &str| Heard::Ask { text: text.into(), unsure: false, lost: false, follow_up: false };
+        let (mut talk, mut tools) = open();
+        let ask = |text: &str, talk: &Mutex<Talk>, tools: &Tools| {
+            super::ask((&address, heard::OPEN), &json!([]), &heard(text), talk, tools).unwrap().unwrap()
+        };
+        let said = ask("Lembra que a minha irmã se chama Clara Inventada.", &talk, &tools);
+        assert_eq!(said, "Guardei: \"Minha irmã se chama Clara Inventada\".");
+        (talk, tools) = open();
+        assert_eq!(ask("Como é o nome da minha irmã?", &talk, &tools), "Clara Inventada.");
+        let Next::Say(question) = settle(&heard("Esquece tudo."), &talk, &tools) else { panic!() };
+        assert!(tools::is_question(&question));
+        assert_eq!(
+            settle(&heard("Pode esquecer."), &talk, &tools),
+            Next::Say("Esqueci tudo o que tinha guardado sobre você.".into())
+        );
+        ask("E o nome dela?", &talk, &tools);
+        let asked = asked.join().unwrap();
+        assert!(asked[1].contains("[memória: Minha irmã se chama Clara Inventada]\\nComo é"));
+        assert!(!asked[2].contains("Clara") && !asked[2].contains("Certo."), "{}", asked[2]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Whatever the model says of a song that it does not know, only the search knows.
     #[test]
     fn a_song_that_the_model_does_not_know() {
@@ -590,7 +646,7 @@ mod tests {
         let talk = Mutex::new(Talk::default());
         let answer = |text: &str, unsure| {
             let heard = Heard::Ask { text: text.into(), unsure, lost: false, follow_up: text.starts_with('E') };
-            ask((&address, heard::OPEN), &tools::list::all(&[]), &heard, &talk, &with(&[]).0)
+            ask((&address, heard::OPEN), &tools::list::all(&[], false), &heard, &talk, &with(&[]).0)
         };
         assert_eq!(answer("Quanto falta pro Natal?", true), Ok(Some("Faltam 3 dias.".into())));
         assert_eq!(answer("E aí ela saiu.", false), Ok(None));

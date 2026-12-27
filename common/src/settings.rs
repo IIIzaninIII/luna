@@ -52,14 +52,27 @@ pub const SETTINGS: [(&str, Kind); 28] = [
 ];
 
 /// Those that are not of the engine: of the brain, and of what the window downloads.
-pub const BRAIN: [(&str, Kind); 6] = [
+pub const BRAIN: [(&str, Kind); 16] = [
     ("persona", Choice("warm", &["warm", "playful", "brief", "formal"])),
     ("llm", Text(AUTO)), // or a name of llms.rs, or the path of one of the next
     ("llm-files", Text("")), // the models that the user added, with | between them
     ("llm-memory-gb", Number(14.0, 1.0, 64.0, 1.0)),
     ("llm-idle-min", Number(15.0, 0.0, 240.0, 5.0)), // 0: never closes by itself
     ("download-mbps", Number(0.0, 0.0, 10000.0, 5.0)), // 0: no limit
+    ("memory", Flag(true)),
+    // what to do with each kind of thing that the user tells
+    ("memory-password", Choice("never", MAY_KEEP)),
+    ("memory-document", Choice("never", MAY_KEEP)),
+    ("memory-bank", Choice("never", MAY_KEEP)),
+    ("memory-health", Choice("mark", MAY_KEEP)),
+    ("memory-money", Choice("mark", MAY_KEEP)),
+    ("memory-address", Choice("mark", MAY_KEEP)),
+    ("memory-others", Choice("mark", MAY_KEEP)),
+    ("memory-blocked", Text("")), // words of the user, with | between them: what has one of them is never kept
+    ("memory-follow-up", Flag(false)), // also what is said with no "ei luna", which may be of the TV
 ];
+/// Never, only after asking, marked as sensitive, or as anything else.
+const MAY_KEEP: &[&str] = &["never", "ask", "mark", "keep"];
 /// The best model, or the small one when there is not enough memory for it.
 pub const AUTO: &str = "auto";
 

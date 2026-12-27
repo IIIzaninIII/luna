@@ -28,13 +28,16 @@ a language model in this computer, Qwen4 35B in llama.cpp, which also talks and 
 - **Timers and reminders** ("me avisa em 20 minutos", "me lembra amanhã às nove de ligar pro dentista"): a notification of
   Windows and a sound, until "para", "ei luna" or the button in the window. They outlive a restart, and what was missed
   with Luna closed is told when she opens; while she is closed, nothing rings.
+- **Memory**: "ei luna, lembra que a minha irmã se chama Lia" is kept until you say otherwise, and "o que você sabe sobre
+  mim?", "esquece isso" and "esquece tudo" are what they seem. Only with "ei luna", for the TV may also say "lembra que".
+  See [What she remembers](#what-she-remembers).
 - **Volume**: of the computer, or of one program that has its sound open ("abaixa o Chrome", "muta o Discord"). "Diminui
   em 80%" takes 80% of what there is, so 50 becomes 10, and "diminui para 80%" leaves it at 80%.
   Spotify has a volume of its own, and "no Windows" is for the one of the mixer: "abaixa o Spotify no Windows".
 - **Music**: "pausa", "próxima" and "que música é essa?" work with whatever plays, as the keys of the keyboard do. "Toca
   Gal Costa", "põe essa na fila", "curte essa música" and "toca minhas curtidas" are with Spotify: see
   [Spotify](#spotify).
-- **What cannot be undone** (closing programs, erasing all the reminders, turning the computer off, restarting it or
+- **What cannot be undone** (closing programs, erasing all the reminders or all the memory, turning the computer off, restarting it or
   putting it to sleep) waits for its own word, "pode fechar" or "pode desligar", in the next 30 seconds. "Sim" is not
   enough, and neither is a text that Luna is not sure of. The model can only ask for it: in the code, what does it needs a
   value that only that word makes.
@@ -137,6 +140,27 @@ the login again every 180 days.
   the name of what is playing. The same goes for "que música é essa?", with any program.
 - **Their [policy](https://developer.spotify.com/policy) does not allow voice control**, so they may cut the access of your
   app. Pausing and skipping do not depend on it.
+
+### What she remembers
+
+It is in `memory/`, in this folder (git ignores it): one text file for each subject, with one fact in each line, that you may
+read and change with Luna closed. Nothing of it leaves this computer, and whole conversations are never there. It is plain
+text: any program that you run can read it.
+
+What may be kept is decided by the program, and not by the model, for each kind of thing. In `settings.json`, `never`, `ask`,
+`mark` (as sensitive: only told when you ask about it) or `keep`:
+
+| setting | what | default |
+|---|---|---|
+| `memory-password` | passwords and codes | `never` |
+| `memory-document` | CPF, RG and others | `never` |
+| `memory-bank` | cards and accounts | `never` |
+| `memory-health`, `memory-money`, `memory-address` | health, money, address and telephone | `mark` |
+| `memory-others` | of other people | `mark` |
+
+`memory-blocked` has words of yours, with `|` between them: what has one of them is never kept. `"memory": false` turns all of
+it off. The numbers of a CPF or a card are known by their sum, and a password by a word like "senha" in what you said; for
+the rest, the model says which kind it is, and it may be wrong.
 
 ### The file
 

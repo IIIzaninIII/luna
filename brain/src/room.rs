@@ -3,7 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{CloseHandle, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -12,7 +13,8 @@ use windows_sys::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, WS_CAPTION, WS_THICKFRAME,
+    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsIconic,
+    IsWindowVisible, WS_CAPTION, WS_EX_TRANSPARENT, WS_THICKFRAME,
 };
 
 /// Alt+Tab and the like take the whole screen for a moment.
@@ -38,13 +40,35 @@ impl Screen {
 fn full_now() -> bool {
     let mut state = 0;
     let told = unsafe { SHQueryUserNotificationState(&mut state) } == 0;
-    told && [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&state) || foreground_is_full()
+    let sure = [QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&state);
+    // it is also "busy", all the time, when another program draws the desktop instead of the Explorer
+    told && (sure || state == QUNS_BUSY && some_is_full()) || is_full(unsafe { GetForegroundWindow() })
+}
+
+/// Whether any window that can be seen takes the whole screen.
+fn some_is_full() -> bool {
+    unsafe extern "system" fn look(window: HWND, found: LPARAM) -> i32 {
+        unsafe {
+            let mut hidden = 0u32;
+            DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut hidden).cast(), 4);
+            // what lets the clicks through is drawn over the others, like the counters of a game
+            let over = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0;
+            let seen = IsWindowVisible(window) != 0 && IsIconic(window) == 0 && hidden == 0 && !over;
+            if seen && is_full(window) {
+                *(found as *mut bool) = true;
+                return 0;
+            }
+        }
+        1
+    }
+    let mut found = false;
+    unsafe { EnumWindows(Some(look), &raw mut found as LPARAM) };
+    found
 }
 
 /// Windows does not promise to tell of a game in a window with no frame.
-fn foreground_is_full() -> bool {
+fn is_full(window: HWND) -> bool {
     unsafe {
-        let window = GetForegroundWindow();
         let mut rect: RECT = std::mem::zeroed();
         let mut monitor: MONITORINFO = std::mem::zeroed();
         monitor.cbSize = size_of::<MONITORINFO>() as u32;
@@ -123,6 +147,13 @@ mod tests {
         ] {
             assert_eq!(fills(window, screen, style, class), full, "{class}");
         }
+    }
+
+    /// With nothing in full screen: --ignored
+    #[test]
+    #[ignore]
+    fn nothing_is_full() {
+        assert!(!some_is_full() && !full_now());
     }
 
     #[test]

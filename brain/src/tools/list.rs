@@ -4,6 +4,8 @@
 
 use serde_json::{Map, Value, json};
 
+use super::memory::{ANOTHER, KINDS, SUBJECTS};
+
 /// The only values that it takes, if there are any.
 fn text(description: &str, values: &[&str]) -> Value {
     let mut out = json!({"type": "string", "description": description});
@@ -23,9 +25,34 @@ fn tool(name: &str, description: &str, required: &[&str], properties: &[(&str, V
     json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
 }
 
+/// Those of the memory, when it is on.
+fn memory() -> [Value; 3] {
+    let kinds: Vec<&str> = KINDS.iter().map(|k| if k.0 == "others" { ANOTHER } else { k.0 }).chain(["none"]).collect();
+    [
+        tool(
+            "remember",
+            "Guarda na memória, para sempre, o que o usuário conta e pede para lembrar ou guardar: \"lembra que...\", \"guarda \
+             isso\". Não avisa de nada: \"me lembra de...\" é reminder. Só ela sabe o que pode ser guardado: chame sempre.",
+            &["fact", "subject", "kind"],
+            &[
+                ("fact", text("O fato, em uma frase curta, nas palavras do usuário: \"Minha irmã se chama Lia\"", &[])),
+                ("subject", text("O assunto: user é o próprio usuário", &SUBJECTS.map(|s| s.0))),
+                ("kind", text("O tipo de dado: another_person é sobre outra pessoa, e none é nenhum destes: gostos, rotina, trabalho", &kinds)),
+                ("replaces", text("Se corrige algo que está na memória, o fato antigo, igual ao que está lá", &[])),
+            ],
+        ),
+        tool("forget", "Apaga algo da memória. \"Esquece\", sozinho, é só desistir do pedido.", &["which"], &[
+            ("which", text("O fato, ou do que ele fala; last: o último que foi guardado; all: tudo", &[])),
+        ]),
+        tool("recall", "Lê na memória um assunto que [memória] diz que existe.", &["about"], &[
+            ("about", text("O assunto, ou uma palavra dele", &[])),
+        ]),
+    ]
+}
+
 /// `apps`: the programs that can be opened. With none, it takes any name.
-pub fn all(apps: &[&str]) -> Value {
-    json!([
+pub fn all(apps: &[&str], memory: bool) -> Value {
+    let mut all = json!([
         tool(
             "datetime",
             "Diz a hora, a data ou o dia da semana. De outro dia ou de um feriado, diz quando é, o dia da semana e quantos dias \
@@ -123,5 +150,9 @@ pub fn all(apps: &[&str]) -> Value {
             ],
         ),
         tool("ignore", "Não faz nada: a fala não era para você.", &[], &[]),
-    ])
+    ]);
+    if let (true, Some(list)) = (memory, all.as_array_mut()) {
+        list.splice(list.len() - 1..list.len() - 1, self::memory());
+    }
+    all
 }

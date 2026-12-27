@@ -126,7 +126,9 @@ mod tests {
     #[test]
     fn every_setting_is_in_the_window_once() {
         let mut shown: Vec<&str> = MAIN.iter().flat_map(|g| g.2).chain(&ADVANCED).copied().collect();
-        let mut all: Vec<&str> = luna_common::settings::all().map(|s| s.0).filter(|k| *k != "llm-files").collect(); // it is in the tab of Luna
+        // those of the models and of the memory have their own places
+        let own = |k: &&str| *k == "llm-files" || k.starts_with("memory");
+        let mut all: Vec<&str> = luna_common::settings::all().map(|s| s.0).filter(|k| !own(k)).collect();
         shown.sort_unstable();
         all.sort_unstable();
         assert_eq!(shown, all);

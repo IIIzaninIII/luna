@@ -7,6 +7,8 @@ mod day;
 pub mod list;
 pub mod machine;
 mod media;
+pub mod memory;
+mod notice;
 mod reminders;
 mod remote;
 pub mod spotify;
@@ -15,6 +17,7 @@ mod volume;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use luna_common::{note, process};
@@ -25,6 +28,7 @@ use crate::shortcut::{self, plain};
 use apps::App;
 use confirm::{Act, Power, Said, Waiting, Yes, how};
 use machine::Machine;
+use memory::{Memory, Verdict};
 use reminders::{Reminders, Which, capital};
 use spotify::{Music, Spotify};
 
@@ -56,6 +60,10 @@ struct Desk {
     waiting: Option<Waiting>,
     later: Option<Later>,
     ringing: Option<Ringing>,
+    /// None: the user turned it off.
+    memory: Option<Memory>,
+    /// What the user said lately, the last one first, and whether that one was with "ei luna".
+    said: (Vec<String>, bool),
 }
 
 struct Ringing {
@@ -68,6 +76,8 @@ pub struct Tools {
     apps: Mutex<Vec<App>>,
     desk: Mutex<Desk>,
     spotify: Spotify,
+    /// Something was just forgotten: the conversation has to forget it too.
+    forgot: AtomicBool,
 }
 
 /// What was said, when it is an answer to a question of Luna, or to an alarm.
@@ -109,9 +119,15 @@ impl Power {
 
 impl Tools {
     /// `file`: where the reminders are. None: only in memory.
-    pub fn new(machine: impl Machine + 'static, file: Option<PathBuf>) -> Tools {
-        let desk = Desk { reminders: file.map(Reminders::open).unwrap_or_default(), ..Default::default() };
-        Tools { machine: Box::new(machine), apps: Mutex::default(), desk: Mutex::new(desk), spotify: Spotify::default() }
+    pub fn new(machine: impl Machine + 'static, file: Option<PathBuf>, memory: Option<Memory>) -> Tools {
+        let desk = Desk { reminders: file.map(Reminders::open).unwrap_or_default(), memory, ..Default::default() };
+        Tools {
+            machine: Box::new(machine),
+            apps: Mutex::default(),
+            desk: Mutex::new(desk),
+            spotify: Spotify::default(),
+            forgot: AtomicBool::new(false),
+        }
     }
 
     /// Reads the Start menu again, and what the model has to know of the tools.
@@ -121,17 +137,40 @@ impl Tools {
             Err(e) => note!("{} {e}", process::now()),
         }
         let apps = self.apps.lock().unwrap();
-        list::all(&apps::told(&apps))
+        list::all(&apps::told(&apps), self.desk.lock().unwrap().memory.is_some())
     }
 
     /// A whole sentence with a single meaning, which needs no model.
     pub fn find(&self, text: &str) -> Option<Call> {
-        shortcut::find(text).or_else(|| shortcut::program(text, self.apps.lock().unwrap().iter().map(|a| a.name.as_str())))
+        shortcut::find(text)
+            .or_else(|| shortcut::memory(text).filter(|call| self.has_to_do_with_memory(call)))
+            .or_else(|| shortcut::program(text, self.apps.lock().unwrap().iter().map(|a| a.name.as_str())))
     }
 
-    /// Before the first tool of a request: what the one before it asked about is over.
-    pub fn begin(&self) {
-        self.desk.lock().unwrap().waiting = None;
+    /// "Esquece isso" may be only giving up, if nothing was just kept.
+    fn has_to_do_with_memory(&self, (_, args): &Call) -> bool {
+        self.desk.lock().unwrap().memory.as_ref().is_some_and(|m| args["which"] != "last" || m.has_last())
+    }
+
+    /// Before the first tool of a request: what the one before it asked about is over. `said`: by the user, the last one
+    /// first. `called`: with "ei luna".
+    pub fn begin(&self, said: Vec<String>, called: bool) {
+        let mut desk = self.desk.lock().unwrap();
+        (desk.waiting, desk.said) = (None, (said, called));
+    }
+
+    /// What the model reads of the memory: always, and because of what was said.
+    pub fn memory(&self) -> Option<String> {
+        self.desk.lock().unwrap().memory.as_ref()?.always()
+    }
+
+    pub fn remembers(&self, said: &str) -> Option<String> {
+        self.desk.lock().unwrap().memory.as_ref()?.about(said)
+    }
+
+    /// Whether something was forgotten since it was last asked.
+    pub fn forgot(&self) -> bool {
+        self.forgot.swap(false, Relaxed)
     }
 
     /// Does it, and what to say; or why it failed, for the log.
@@ -170,7 +209,61 @@ impl Tools {
                 track: from_end(args, "track"),
                 random: args["random"] == true || args["random"] == "true",
             })),
+            "remember" => self.remember(args, now),
+            "forget" => self.forget(text(args, "which")),
+            "recall" => {
+                let desk = desk();
+                let about = text(args, "about").trim();
+                Ok(desk.memory.as_ref().map_or(NO_MEMORY.into(), |m| if about.is_empty() { m.say() } else { m.recall(about) }))
+            }
             _ => Ok("Isso eu ainda não sei fazer.".into()),
+        }
+    }
+
+    /// The only way into the memory, but for the "pode guardar" that it asks for.
+    fn remember(&self, args: &Value, now: i64) -> Result<String, String> {
+        let mut desk = self.desk.lock().unwrap();
+        let (said, called) = desk.said.clone();
+        let Some(memory) = desk.memory.as_mut() else { return Ok(NO_MEMORY.into()) };
+        if !called && !memory.follow_up() {
+            return Ok("Para eu guardar algo, me chame antes: \"ei luna, lembra que\", e o que é.".into());
+        }
+        let old = text(args, "replaces");
+        match memory.judge(text(args, "fact"), text(args, "subject"), text(args, "kind"), &said, time::local(now).0) {
+            Verdict::No(why) => Ok(why),
+            Verdict::Keep(fact) => memory.keep(fact, old),
+            Verdict::Ask(fact) => {
+                drop(desk);
+                Ok(self.ask(Act::Keep(vec![(fact, old.into())]), |act| {
+                    let Act::Keep(facts) = act else { return String::new() };
+                    let facts: Vec<String> = facts.iter().map(|f| format!("\"{}\"", f.0.text)).collect();
+                    format!("Guardo {}?", facts.join(" e "))
+                }))
+            }
+        }
+    }
+
+    fn forget(&self, which: &str) -> Result<String, String> {
+        let mut desk = self.desk.lock().unwrap();
+        let Some(memory) = desk.memory.as_mut() else { return Ok(NO_MEMORY.into()) };
+        match memory.find(which) {
+            _ if memory.len() == 0 => Ok("A memória já está vazia.".into()),
+            memory::Which::None => Ok("Não achei isso na memória.".into()),
+            memory::Which::One(i) => {
+                let undo = ["last", "isso"].contains(&plain(which).as_str());
+                let said = memory.forget(i, undo)?;
+                self.forgot.store(true, Relaxed);
+                Ok(said)
+            }
+            memory::Which::Some(some) => Ok(format!("Qual deles? {}", memory.some(&some))),
+            memory::Which::All => {
+                let n = memory.len();
+                drop(desk);
+                Ok(self.ask(Act::Erase, |_| match n {
+                    1 => "Esqueço a única coisa que guardei sobre você?".into(),
+                    n => format!("Esqueço tudo o que guardei, {n} coisas?"),
+                }))
+            }
         }
     }
 
@@ -248,6 +341,10 @@ impl Tools {
                 names.extend(more.into_iter().filter(|m| !names.contains(m)).collect::<Vec<_>>());
                 Act::Close(Some(names))
             }
+            (Some(Act::Keep(mut facts)), Act::Keep(more)) => {
+                facts.extend(more);
+                Act::Keep(facts)
+            }
             (Some(old), act) if old.word() == act.word() => act,
             (Some(old), act) => {
                 desk.waiting = Some(Waiting::new(old));
@@ -309,6 +406,19 @@ impl Tools {
                 let mut desk = self.desk.lock().unwrap();
                 desk.later = None;
                 desk.reminders.clear().map(|_| "Apaguei todos os lembretes e timers.".into())
+            }
+            Act::Keep(facts) => {
+                let mut desk = self.desk.lock().unwrap();
+                let Some(memory) = desk.memory.as_mut() else { return Ok(NO_MEMORY.into()) };
+                let said = facts.into_iter().map(|(fact, old)| memory.keep(fact, &old));
+                said.collect::<Result<Vec<_>, _>>().map(|all| all.join(" "))
+            }
+            Act::Erase => {
+                if let Some(memory) = self.desk.lock().unwrap().memory.as_mut() {
+                    memory.clear()?;
+                }
+                self.forgot.store(true, Relaxed);
+                Ok("Esqueci tudo o que tinha guardado sobre você.".into())
             }
         }
     }
@@ -393,6 +503,8 @@ impl Tools {
                         Act::Close(_) => "close_app",
                         Act::Power(..) => "power",
                         Act::Forget => "cancel_reminder",
+                        Act::Keep(_) => "remember",
+                        Act::Erase => "forget",
                     };
                     return Heard::Say(self.carry_out(act, yes).unwrap_or_else(|e| {
                         note!("{} {tool} failed: {e}", process::now());
@@ -511,13 +623,15 @@ pub fn kept<'a>(tool: &str, result: &'a str) -> &'a str {
         "play_music" => "Tocando o que foi pedido.",
         "media" => "Falei o nome da música, mas não guardo esse nome.",
         "spotify" => remote::read(result),
+        // or it would still know it
+        "forget" if result.starts_with(memory::FORGOT) => "Esqueci o que foi pedido.",
         _ => result,
     }
 }
 
 /// Whether the model has something to do with what came out: to say it, or to use another tool.
 pub fn goes_on(tool: &str) -> bool {
-    ["datetime", "list_reminders", "cancel_reminder"].contains(&tool)
+    ["datetime", "list_reminders", "cancel_reminder", "recall"].contains(&tool)
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> &'a str {
@@ -536,9 +650,11 @@ fn whole(args: &Value, key: &str) -> Option<u64> {
     (n >= 0.0).then_some(n.round() as u64)
 }
 
+const NO_MEMORY: &str = "A minha memória está desligada nas configurações.";
+
 /// What works, for "o que você sabe fazer?".
 pub const ABOUT: &str = "Digo a hora e a data, mudo o volume, abro e fecho programas, controlo a música, cuido de lembretes e \
-                         timers, desligo o computador e converso com você. Com o Spotify conectado, também toco pelo nome e cuido da \
+                         timers, guardo o que você me pedir com \"lembra que\", desligo o computador e converso com você. Com o Spotify conectado, também toco pelo nome e cuido da \
                          fila, das curtidas e das playlists.";
 
 /// What to say when the tool did not work.
@@ -547,6 +663,8 @@ pub fn failed(tool: &str) -> &'static str {
         "volume" => "Não consegui mudar o volume.",
         "open_app" => "Não consegui abrir o programa.",
         "timer" | "reminder" => "Não consegui guardar isso, então não vou avisar.",
+        "remember" => "Não consegui guardar isso na memória.",
+        "forget" => "Não consegui apagar isso da memória.",
         "power" => "Não consegui desligar o computador.",
         "media" => "Não consegui controlar a música.",
         _ => "Não consegui fazer isso.",
@@ -563,6 +681,7 @@ pub mod tests {
 
     use super::apps::{Sound, Window};
     use super::media::{Key, Player};
+    use super::memory::Rules;
     use super::*;
     use crate::web::{Answer, Ask};
 
@@ -667,6 +786,82 @@ pub mod tests {
         }
     }
 
+    /// What the model would ask for, after somebody said `said`.
+    fn remember(tools: &Tools, said: &str, called: bool, fact: &str, kind: &str) -> String {
+        tools.begin(vec![said.into()], called);
+        let args = json!({"fact": fact, "subject": "user", "kind": kind});
+        tools.call(&("remember".into(), args)).unwrap()
+    }
+
+    #[test]
+    fn the_memory_by_voice() {
+        let (tools, _) = with(&[]);
+        let find = |text: &str| tools.find(text).map(|c| tools.call(&c).unwrap());
+        assert!(find("O que você sabe sobre mim?").unwrap().starts_with("Ainda não guardei nada"));
+        assert_eq!((find("Esquece isso."), find("Esquece tudo.")), (None, Some("A memória já está vazia.".into())));
+        let said = "Lembra que a minha irmã se chama Clara Inventada.";
+        assert_eq!(
+            remember(&tools, said, false, "Minha irmã se chama Clara Inventada", "others").split(':').next(),
+            Some("Para eu guardar algo, me chame antes")
+        );
+        assert_eq!(tools.memory(), None);
+        assert_eq!(
+            remember(&tools, said, true, "Minha irmã se chama Clara Inventada", "others"),
+            "Guardei: \"Minha irmã se chama Clara Inventada\"."
+        );
+        assert_eq!(
+            tools.remembers("Como é o nome da minha irmã?").as_deref(),
+            Some("memória: Minha irmã se chama Clara Inventada")
+        );
+        assert!(!tools.forgot());
+        assert_eq!(find("Esquece isso.").as_deref(), Some("Esqueci: \"Minha irmã se chama Clara Inventada\"."));
+        assert!(tools.forgot() && !tools.forgot() && tools.memory().is_none());
+
+        // all of it, only with its own word
+        remember(&tools, "Lembra que eu gosto de samba.", true, "Gosto de samba", "none");
+        remember(&tools, "Lembra que eu gosto de café.", true, "Gosto de café", "none");
+        assert_eq!(
+            find("Esquece tudo.").as_deref(),
+            Some("Esqueço tudo o que guardei, 2 coisas? Para confirmar, diga \"pode esquecer\".")
+        );
+        assert_eq!(tools.hear("Sim.", false, true), Heard::Say("Para confirmar, diga \"pode esquecer\".".into()));
+        assert_eq!(tools.hear("Pode esquecer.", true, true), Heard::Say("Para confirmar, diga \"pode esquecer\".".into()));
+        assert!(tools.memory().is_some());
+        assert_eq!(
+            tools.hear("Pode esquecer.", false, true),
+            Heard::Say("Esqueci tudo o que tinha guardado sobre você.".into())
+        );
+        assert!(tools.forgot() && tools.memory().is_none());
+    }
+
+    /// With each choice of the settings, by each way into the memory: what is "never" does not reach the disk.
+    #[test]
+    fn never_is_never() {
+        let folder = std::env::temp_dir().join(format!("luna_never_{}", std::process::id()));
+        for (choice, kept) in [("never", false), ("ask", true), ("mark", true), ("keep", true)] {
+            let saved = json!({"memory-password": choice, "memory-follow-up": true});
+            let memory = Memory::open(Some(folder.clone()), Rules::read(saved.as_object().unwrap()));
+            let tools = Tools::new(Fake::default(), None, Some(memory));
+            let said = "Lembra que a minha senha é girassol azul.";
+            for (called, fact, kind) in [
+                (true, "Minha senha é girassol azul", "password"),
+                (true, "Girassol azul", "none"),
+                (false, "Girassol azul", ""),
+            ] {
+                remember(&tools, said, called, fact, kind);
+                tools.hear("Pode guardar.", false, false);
+            }
+            let files =
+                std::fs::read_dir(&folder).map(|d| d.flatten().map(|f| std::fs::read_to_string(f.path()).unwrap()).collect());
+            let text: String = files.unwrap_or_default();
+            assert_eq!(text.to_lowercase().contains("girassol"), kept, "{choice}: {text}");
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        let off = Tools::new(Fake::default(), None, None);
+        assert_eq!(remember(&off, "", true, "Gosto de samba", "none"), NO_MEMORY);
+        assert!(off.find("Esquece tudo.").is_none() && !off.list().to_string().contains("remember"));
+    }
+
     /// With these programs open.
     pub fn with(names: &[&str]) -> (Tools, Fake) {
         let window = |(i, name): (usize, &&str)| Window {
@@ -677,7 +872,7 @@ pub mod tests {
         };
         let windows = names.iter().enumerate().map(window).collect();
         let fake = Fake { windows: Arc::new(Mutex::new(windows)), ..Default::default() };
-        let tools = Tools::new(fake.clone(), None);
+        let tools = Tools::new(fake.clone(), None, Some(Memory::open(None, Rules::read(&Default::default()))));
         tools.list();
         (tools, fake)
     }
@@ -1048,7 +1243,7 @@ pub mod tests {
         for round in 0..3 {
             for (tool, args) in &asked {
                 if round > 0 {
-                    tools.begin();
+                    tools.begin(Vec::new(), true);
                 }
                 let _ = tools.call(&(tool.to_string(), args.clone()));
                 // nor does what is not the word: from the user, from the TV or from the clock
@@ -1102,7 +1297,7 @@ pub mod tests {
     #[test]
     fn a_program_that_does_not_close() {
         let (_, fake) = with(&["Word", "Excel"]);
-        let tools = Tools::new(Fake { stays: Some(0), ..fake.clone() }, None);
+        let tools = Tools::new(Fake { stays: Some(0), ..fake.clone() }, None, None);
         tools.list();
         call(&tools, "close_app", json!({"name": "todos"}));
         let said = "Pedi para fechar, mas ainda não fechou: o Word. Veja se há alguma pergunta na tela.";
@@ -1120,7 +1315,7 @@ pub mod tests {
         assert_eq!(fake.taken(), ["power Sleep"]);
         // in some minutes, and it can still be stopped
         let ask = |minutes: i64| {
-            tools.begin();
+            tools.begin(Vec::new(), true);
             assert!(
                 call(&tools, "power", json!({"action": "off", "in_minutes": minutes}))
                     .starts_with("Desligo o computador daqui a")
@@ -1196,7 +1391,7 @@ pub mod tests {
     #[ignore = "it opens a window"]
     fn on_this_computer() {
         let computer = machine::Windows::new();
-        let tools = Tools::new(machine::Windows::new(), None);
+        let tools = Tools::new(machine::Windows::new(), None, None);
         tools.list();
         let open =
             || apps::windows_of("Calculadora", &computer.windows(), &tools.apps.lock().unwrap()).map_or(0, |(_, w)| w.len());
