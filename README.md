@@ -234,6 +234,31 @@ folder of each step and in [`engine/REPORT.md`](engine/REPORT.md).
 These come from recordings. The whole chain was tested on 8 commands put together from recordings: all 8 were
 detected, cut and written, one of them with a wrong word. It also worked live, with the microphone (not measured). A very quiet voice still fails to wake it.
 
+## Roadmap
+
+What is planned until 1.0. The order may change, there are no dates, and each version comes out when it reaches its goals in
+tests and in daily use.
+
+| version | what comes | ready when |
+|---|---|---|
+| 0.1 to 0.3 (done) | she listens, understands, does, answers in writing and remembers | |
+| **0.4: she speaks** | a voice in Brazilian Portuguese that runs in this computer; "ei luna" interrupts it, and it can be turned off | she does not wake or answer herself, and speaking leaves the GPU to the language model |
+| **0.5: she looks things up** | search on the internet and the weather, for what a local model does not know or gets wrong. Off until you turn it on | an answer from the internet says where it came from, and nothing of the memory goes along |
+| **0.6: she is always there** | she opens with Windows, stays by the clock, and hears a quiet voice, or one with the TV on, better | days with nobody opening her again, and more than the 15 to 17 of 20 "ei luna" of today with the TV on |
+| **0.7: help from the cloud** | a larger model of OpenAI or Anthropic, with a key of your own, only when you ask for it. Off until you turn it on | she asks before anything sensitive is sent, and everything else works without it |
+| **0.8: more tools** | tools made by others, with MCP | what comes from outside waits for a confirmation until you trust it |
+| **0.9: for other computers** | an installer, updates from the window, and tests on cards and microphones other than the ones of today | somebody who never saw the project installs and uses her with no help |
+| **1.0** | nothing new: only corrections | see below |
+
+1.0 comes out when:
+
+- everything in [Results](#results) was measured again, with more than one speaker, and is at least as good;
+- nothing that cannot be undone was ever done without its own word;
+- she was used every day for a month without losing a reminder or a memory;
+- settings and memory of an older version open in the new one.
+
+Everything that needs the internet stays optional: listening, understanding, answering and remembering are to work without it.
+
 ## Layout
 
 | | |
