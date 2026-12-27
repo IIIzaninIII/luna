@@ -6,7 +6,7 @@ import download
 import run
 import score
 from candidates import CANDIDATES
-from luna import TOOLS, hear, messages, shortcut
+from luna import hear, messages, shortcut
 from run import QUICK, answer
 from serve import buffers
 from score import accepts, asks, cases, interval, judge, summary
@@ -39,16 +39,8 @@ def test_the_cases_are_whole():
     assert len(QUICK) == len(set(QUICK)) == 30 and set(QUICK) <= set(KNOWN)
 
 
-def test_the_expected_calls_exist():
-    tools = {t["function"]["name"]: t["function"]["parameters"] for t in TOOLS}
-    for case in KNOWN.values():
-        assert case["expect"]
-        for name, spec in (c for e in case["expect"] for c in e.get("calls", [])):
-            assert set(spec) <= set(tools[name]["properties"]), case["id"]
-            for key, values in spec.items():
-                if allowed := tools[name]["properties"][key].get("enum"):
-                    assert set(values) - {"", "*"} <= set(allowed), case["id"]
-
+# that the expected calls exist is a test of luna_brain, which has the tools of today: those of luna.py are the ones that the
+# models were compared with
 
 def test_the_examples_of_the_instructions_are_not_cases():
     texts = " ".join(x.get("text", "").lower() for c in KNOWN.values() for x in c["lines"])

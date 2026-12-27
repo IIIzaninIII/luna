@@ -271,6 +271,28 @@ mod tests {
         }
     }
 
+    /// What the cases expect can be asked for: score.py would only say that the model got them wrong.
+    #[test]
+    fn the_expected_calls_exist() {
+        let list = tools::list::all(&apps(), true);
+        let list = list.as_array().unwrap();
+        for file in [include_str!("../brain_bench/cases.jsonl"), include_str!("../brain_bench/memory_cases.jsonl")] {
+            for case in file.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()) {
+                let expect = case["expect"].as_array().filter(|e| !e.is_empty()).unwrap();
+                for call in expect.iter().filter_map(|e| e["calls"].as_array()).flatten() {
+                    let tool = list.iter().find(|t| t["function"]["name"] == call[0]);
+                    let has = &tool.unwrap_or_else(|| panic!("{}: {}", case["id"], call[0]))["function"]["parameters"]["properties"];
+                    for (key, values) in call[1].as_object().unwrap() {
+                        assert!(has[key].is_object(), "{}: {key}", case["id"]);
+                        let Some(allowed) = has[key]["enum"].as_array() else { continue };
+                        let known = |v: &Value| v == "" || v == "*" || allowed.contains(v);
+                        assert!(values.as_array().unwrap().iter().all(known), "{}: {key} {values}", case["id"]);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_full_memory() {
         let memory = full();
